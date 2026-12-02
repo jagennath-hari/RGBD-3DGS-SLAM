@@ -36,13 +36,40 @@ The launcher copies the current X11 authentication cookie into a temporary file
 and removes it on exit. It does not change global X server permissions. Native
 Wayland and remote desktop forwarding are not configured.
 
-For the TUM office sequence, mount the directory containing the extracted
-`rgbd_dataset_freiburg3_long_office_household` folder:
+For the TUM office sequence, select the supplied config. The launcher downloads
+and extracts `rgbd_dataset_freiburg3_long_office_household` into `data/` if it is
+missing, then reuses it on later launches:
+
+```bash
+./scripts/start.sh --gui --config config/tum.yaml
+```
+
+To use another host directory:
 
 ```bash
 ./scripts/start.sh --headless --config config/tum.yaml \
   --data /path/to/tum --output /path/to/results
 ```
+
+Before opening the GUI, the TUM loader estimates fixed intrinsics from the
+first five frames. Set `Dataset.intrinsics_calibration_frames` in `config/tum.yaml`
+to change this positive count (use `1` for the shortest calibration). After this
+short calibration, depth is inferred only when MonoGS requests each frame, using
+the same fixed intrinsics as tracking. Separate progress bars show calibration
+and depth generation during SLAM; the full sequence is not preprocessed first.
+
+Generated metric depths are stored as float32 `.npy` files in `neural_depth/`.
+Repeated frame access during the same run reuses those files. A new run
+regenerates depth as needed so changes to the model or calibration do not reuse
+stale results. Existing files are not deleted at startup. UniDepth remains on
+the GPU while frames are being processed alongside MonoGS, so this mode uses
+more GPU memory during tracking than the previous full preprocessing pass.
+
+Automatic download applies to the bundled `config/tum.yaml` and is skipped for
+live ROS configs and `--shell`. The host needs `tar` and either `curl` or `wget`.
+Downloads are extracted in a temporary directory and moved into place after
+checking the required index files and image directories. An existing incomplete
+sequence is left untouched; move it aside and relaunch for a fresh download.
 
 Additional options:
 
@@ -51,6 +78,8 @@ Additional options:
 ./scripts/start.sh --headless --config config/tum.yaml -- --eval
 ./scripts/start.sh --help
 ```
+
+The launcher runs Docker with `--privileged`, GPU access and host networking.
 
 Every launch builds all three images in order, reusing Docker's cached layers
 where inputs are unchanged. A failed build stops the launch.

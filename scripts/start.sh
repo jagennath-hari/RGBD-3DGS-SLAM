@@ -9,7 +9,7 @@ usage() {
 Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   --headless           Run without a viewer (default)
   --gui                Show the existing viewer using X11/XWayland
-  --config FILE        Host SLAM YAML (default: config/ros.yaml)
+  --config FILE        Host SLAM YAML (default: config/ros.yaml; tum.yaml auto-downloads TUM)
   --data DIR           Host dataset directory (default: data/)
   --output DIR         Host results directory (default: output/)
   --cache DIR          Persistent model cache (default: .cache/docker/)
@@ -22,6 +22,41 @@ settings in config/docker.env or the environment.
 HELP
 }
 fail() { echo "Error: $*" >&2; exit 1; }
+# Download only the sequence used by config/tum.yaml. Extract into a temporary
+# directory so interrupted downloads never appear to be a ready dataset.
+tum_ready() {
+    local dataset="$1"
+    [[ -s "$dataset/rgb.txt" && -s "$dataset/depth.txt" && -s "$dataset/groundtruth.txt" \
+        && -d "$dataset/rgb" && -d "$dataset/depth" ]]
+}
+ensure_tum_dataset() (
+    local sequence=rgbd_dataset_freiburg3_long_office_household
+    local dataset="$data_dir/$sequence"
+    local url="https://vision.in.tum.de/rgbd/dataset/freiburg3/$sequence.tgz"
+    if tum_ready "$dataset"; then
+        echo "Using existing TUM dataset: $dataset"
+        return
+    fi
+    [[ ! -e "$dataset" ]] || fail "TUM dataset is incomplete: $dataset. Move it aside and relaunch to download a fresh copy."
+    command -v tar >/dev/null || fail 'tar is required to extract the TUM dataset'
+    local download_dir
+    download_dir=$(mktemp -d "$data_dir/.tum-download.XXXXXX")
+    trap 'rm -rf -- "$download_dir"' EXIT
+    echo "Downloading TUM office sequence into $data_dir ..."
+    if command -v curl >/dev/null; then
+        curl --fail --location --retry 3 --connect-timeout 30 \
+            --output "$download_dir/dataset.tgz" "$url"
+    elif command -v wget >/dev/null; then
+        wget --tries=3 --timeout=30 --output-document="$download_dir/dataset.tgz" "$url"
+    else
+        fail 'Install curl or wget on the host to download the TUM dataset'
+    fi
+    tar --extract --gzip --no-same-owner --file "$download_dir/dataset.tgz" --directory "$download_dir"
+    tum_ready "$download_dir/$sequence" || fail 'Downloaded TUM archive is missing required dataset files'
+    mv -T -- "$download_dir/$sequence" "$dataset"
+    echo "TUM dataset ready: $dataset"
+)
+
 mode=--headless
 config_path="$ROOT_DIR/config/ros.yaml"
 data_dir="$ROOT_DIR/data"
@@ -77,7 +112,10 @@ mkdir -p -- "$data_dir" "$output_dir" "$cache_dir"
 data_dir=$(realpath -- "$data_dir")
 output_dir=$(realpath -- "$output_dir")
 cache_dir=$(realpath -- "$cache_dir")
-run=(docker run --rm --init --gpus all --network host --shm-size "$SHM_SIZE"
+if ! $shell && [[ "$config_path" == "$(realpath -- "$ROOT_DIR/config/tum.yaml")" ]]; then
+    ensure_tum_dataset
+fi
+run=(docker run --rm --init --privileged --gpus all --network host --shm-size "$SHM_SIZE"
     --user "$host_uid:$host_gid"
     -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
     -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"

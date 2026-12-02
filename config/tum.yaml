@@ -1,5 +1,7 @@
 inherit_from: configs/rgbd/tum/fr3_office.yaml
 Dataset:
+  # Estimate one fixed camera matrix from this many initial RGB frames.
+  intrinsics_calibration_frames: 5
   dataset_path: /data/rgbd_dataset_freiburg3_long_office_household
 Results:
   save_dir: /output
