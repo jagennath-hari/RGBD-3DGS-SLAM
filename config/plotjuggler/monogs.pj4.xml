@@ -82,13 +82,11 @@
     <Tab containers="1" id="monogs-comparison-tab" tab_name="Trajectory comparison (GT green / estimate blue)">
       <Container>
         <DockSplitter count="1" orientation="-" sizes="1.0">
-          <DockArea id="monogs-gt-overlay" name="Ground truth (green) / ATE-aligned estimate (blue)">
-            <scene3d camera_model="orbit" fixed_frame="ground_truth" fixed_frame_mode="explicit" follow_frame="" version="1">
-              <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Ground truth and estimate" object_type="kSceneEntities" order="0" topic_name="/monoGS/trajectory_comparison" visible="true">
-                <markers opacity="1" color_override="false" wireframe="false" />
-              </layer>
-              <scene_controls axes_visible="true" grid_divisions="10" grid_extent_m="10" grid_style="0" grid_visible="true" />
-            </scene3d>
+          <DockArea id="monogs-gt-overlay" name="Trajectory X–Y (metres): ground truth (green) / estimate (blue)">
+            <plot id="monogs-trajectory-xy" line_width="2.0" mode="XYPlot" style="Lines" title="Trajectory: X vs Y (metres)" tracker_enabled="true">
+              <curve color="#1f77e5" markers_visible="false" name="Estimated" visible="true" x_dataset_id="1" x_dataset_path="pj-stream://monogs" x_dataset_source="[stream] ROS 2 Topic Subscriber" x_topic="/monoGS/trajectory_xy/estimated" x_field="x" y_dataset_id="1" y_dataset_path="pj-stream://monogs" y_dataset_source="[stream] ROS 2 Topic Subscriber" y_topic="/monoGS/trajectory_xy/estimated" y_field="y" />
+              <curve color="#2bcc40" markers_visible="false" name="Ground truth" visible="true" x_dataset_id="1" x_dataset_path="pj-stream://monogs" x_dataset_source="[stream] ROS 2 Topic Subscriber" x_topic="/monoGS/trajectory_xy/ground_truth" x_field="x" y_dataset_id="1" y_dataset_path="pj-stream://monogs" y_dataset_source="[stream] ROS 2 Topic Subscriber" y_topic="/monoGS/trajectory_xy/ground_truth" y_field="y" />
+            </plot>
           </DockArea>
         </DockSplitter>
       </Container>
@@ -98,7 +96,7 @@
   <data_processors />
   <previouslyLoaded_StreamingSources>
     <streamInfo id="monogs" source_name="ROS 2 Topic Subscriber">
-      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/monoGS/cloud","type":"sensor_msgs/msg/PointCloud2"},{"name":"/monoGS/trajectory","type":"nav_msgs/msg/Path"},{"name":"/monoGS/rgb","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/depth","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/metrics/frame_idx","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/data_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/frontend_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/gaussian_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/keyframe_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/ate_rmse_m","type":"std_msgs/msg/Float64"},{"name":"/monoGS/trajectory_comparison","type":"visualization_msgs/msg/MarkerArray"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
+      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/monoGS/cloud","type":"sensor_msgs/msg/PointCloud2"},{"name":"/monoGS/trajectory","type":"nav_msgs/msg/Path"},{"name":"/monoGS/rgb","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/depth","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/metrics/frame_idx","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/data_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/frontend_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/gaussian_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/keyframe_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/ate_rmse_m","type":"std_msgs/msg/Float64"},{"name":"/monoGS/trajectory_xy/estimated","type":"geometry_msgs/msg/Point"},{"name":"/monoGS/trajectory_xy/ground_truth","type":"geometry_msgs/msg/Point"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
       <dataset display_offset_ns="0" timeline_order="0" />
     </streamInfo>
   </previouslyLoaded_StreamingSources>

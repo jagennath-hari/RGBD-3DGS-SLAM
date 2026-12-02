@@ -124,19 +124,21 @@ and their first samples become available.
 
 ### Ground-truth trajectory comparison
 
-A third tab overlays the estimated trajectory (blue) and ground truth (green)
-when the dataset supplies ground-truth poses. `/monoGS/trajectory_comparison`
-uses `visualization_msgs/MarkerArray` containing two line strips. Every snapshot
-contains all processed camera positions, so the full geometric paths remain
-visible even though older marker snapshots are trimmed.
+A third tab uses a native **X–Y plot**, with X horizontally and Y vertically
+in metres, overlaying the estimated trajectory (blue) and ground truth (green).
+The topics `/monoGS/trajectory_xy/estimated` and
+`/monoGS/trajectory_xy/ground_truth` publish `geometry_msgs/Point`; each curve
+pairs the `x` and `y` fields of the same topic. No PlotJuggler changes are needed.
 
-The estimate is aligned to ground truth with the same transform used for the
-current ATE evaluation, fitted on the current keyframes. This is rigid alignment
-for RGB-D and includes scale correction for monocular runs. The overlay is
-updated at the ATE cadence and at completion; it appears once enough
-nondegenerate keyframes are available. Alignment can change as tracking proceeds.
-Its separate `ground_truth` frame keeps it distinct from the unaligned map view.
-Live sessions without ground truth leave the comparison empty.
+The comparison freezes the first successful ATE alignment (rigid for RGB-D,
+including scale correction for monocular runs). It appends newly processed
+positions at the ATE cadence and at completion. Historical points are not revised
+when the backend refines old poses. ATE metrics continue to use a fresh alignment
+on every evaluation. The plot appears once enough nondegenerate keyframes are
+available; sessions without ground truth leave it empty.
+
+Like the other native curves, the live X–Y plot retains the configured 999-second
+buffer; it does not retain an unlimited trajectory history.
 
 Closing PlotJuggler stops SLAM. If SLAM finishes normally, the viewer stays open
 for inspection; if either process fails, the container stops. Ctrl+C stops both.
