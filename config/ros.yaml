@@ -9,3 +9,9 @@ ROS_topics:
   camera_info_topic: 'None'
   depth_topic: 'None'
   depth_scale: 1
+
+# ROS telemetry consumed by the PlotJuggler dashboard.
+Telemetry:
+  enabled: True
+  image_every_n_frames: 1
+  ate_every_n_keyframes: 5

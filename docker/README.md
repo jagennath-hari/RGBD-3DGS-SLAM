@@ -62,14 +62,54 @@ The Docker build checks the app version against the submodule's `versions.env`.
 Updating the submodule alone does not rebuild its source: update the release
 artifact pins together when selecting another PlotJuggler release.
 
-The default layout at `config/plotjuggler/monogs.pj4.xml` starts ROS streaming and
-shows `/monoGS/cloud` as colored Gaussian centers and `/monoGS/trajectory` as
-camera poses in the `map` frame. These are the existing MonoGS ROS publications,
-updated when its backend sends a map update. They do not reproduce Gaussian
-splat rendering. The full cloud and trajectory are canonical ROS objects;
-the scalar array clamp does not truncate these rendered objects. No bridge or
-additional host service is required. Discovery can take a few seconds, and
-layers stay empty until MonoGS produces its first map update.
+The default layout at `config/plotjuggler/monogs.pj4.xml` starts ROS streaming.
+The first tab shows the colored Gaussian centers, trajectory as RGB coordinate
+frames, input RGB image and a metric-depth heatmap (initial range 0–5 metres;
+adjust Near/Far in the depth layer for larger scenes). The second tab plots ATE,
+frame rate, frontend timing, tracking loss, Gaussian count and frame/keyframe
+progress. Coordinate frames use all three axes rather than a single arrow;
+these are axis triads, not camera frustums.
+
+| Topic | Message / units | Meaning |
+| --- | --- | --- |
+| `/monoGS/cloud` | `sensor_msgs/PointCloud2` | Gaussian centers and colors, on map updates |
+| `/monoGS/trajectory` | `nav_msgs/Path` | Estimated camera poses in the `map` frame |
+| `/monoGS/rgb` | `sensor_msgs/Image`, `rgb8` | Current RGB frame used by tracking |
+| `/monoGS/depth` | `sensor_msgs/Image`, `32FC1` | Depth supplied to SLAM, in metres; UniDepth predictions for TUM |
+| `/monoGS/metrics/ate_rmse_m` | `std_msgs/Float64`, metres | Aligned keyframe trajectory translation RMSE |
+| `/monoGS/metrics/fps` | `std_msgs/Float64`, Hz | Processed-frame rate, including waits between frontend steps |
+| `/monoGS/metrics/data_ms` | `std_msgs/Float64`, ms | Frame loading, depth inference/cache read and camera construction |
+| `/monoGS/metrics/tracking_ms` | `std_msgs/Float64`, ms | Pose tracking, synchronized with CUDA |
+| `/monoGS/metrics/frontend_ms` | `std_msgs/Float64`, ms | Active frontend work through tracking; excludes later mapping requests, ATE plotting and waits |
+| `/monoGS/metrics/tracking_loss` | `std_msgs/Float64` | Final tracking-iteration loss; not an accuracy percentage |
+| `/monoGS/metrics/gaussian_count` | `std_msgs/Float64` | Gaussian count from the latest backend synchronization |
+| `/monoGS/metrics/keyframe_count` | `std_msgs/Float64` | Current keyframe count |
+| `/monoGS/metrics/frame_idx` | `std_msgs/Float64` | Current processed frame index |
+
+ATE telemetry is computed independently of result-file saving, every five
+keyframes and once at completion. It needs at least three nondegenerate poses
+and is available for TUM, Replica and EuRoC, which provide ground truth. Live
+camera sessions do not publish a fabricated ATE value. Alignment matches the
+existing evo evaluation: rigid alignment for RGB-D, with scale correction for
+monocular runs. Samples represent the current keyframe trajectory, not an
+unaligned instantaneous error for every image.
+
+`Telemetry` in `config/tum.yaml` and `config/ros.yaml` controls publication:
+`enabled`, `image_every_n_frames` (default 1), and `ate_every_n_keyframes`
+(default 5). Image serialization is skipped unless a subscriber is present.
+RGB and depth share a publication timestamp; scalar plots use arrival time.
+Scalar topics retain their latest value for late subscribers. The layout keeps
+a 10-second rolling stream buffer; increase it in PlotJuggler for a longer
+history, at the cost of keeping more image and point-cloud data in memory.
+The ROS depth topic carries input sensor depth when a live camera provides it;
+it is not labelled as a neural prediction in that case.
+
+The cloud is a point representation, not Gaussian splat rendering. The full
+cloud, depth images and trajectory use canonical ROS objects; the scalar array
+clamp does not truncate these rendered objects. No bridge or additional host
+service is required. Discovery can take a few seconds. Saved-layer warnings
+before data arrives describe deferred restores; layers fill after the source
+and their first samples become available.
 
 Closing PlotJuggler stops SLAM. If SLAM finishes normally, the viewer stays open
 for inspection; if either process fails, the container stops. Ctrl+C stops both.
@@ -79,9 +119,11 @@ The saved layout is source-bound and reconnects its selected ROS topics at
 startup. If no data appears, use the Stream panel to check the ROS 2 Topic
 Subscriber and the two topic names; also check `ROS_DOMAIN_ID`.
 
-No MonoGS or UniDepth source changes are needed for this initial cloud and
-trajectory integration. Additional timing/error telemetry and SLAM pause/resume
-controls are not exposed by this integration yet.
+Image and metric publication lives in standalone MonoGS's
+`utils/ros_telemetry.py`, called by `utils/slam_frontend.py`. Commit and push
+those changes from `/home/user/MonoGS`, then update this repository's MonoGS
+submodule reference before building the image. UniDepth needs no changes.
+SLAM pause/resume controls are not exposed by this integration yet.
 
 ## TUM dataset
 

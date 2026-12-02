@@ -7,3 +7,9 @@ Results:
   save_dir: /output
   use_gui: False
   use_wandb: False
+
+# ROS telemetry consumed by the PlotJuggler dashboard.
+Telemetry:
+  enabled: True
+  image_every_n_frames: 1
+  ate_every_n_keyframes: 5
