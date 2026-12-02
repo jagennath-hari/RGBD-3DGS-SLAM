@@ -35,6 +35,18 @@ There is also enviroment.yml file, you can install or use as a reference using
 conda env create -f environment.yml
 ```
 
+## Docker deployment
+
+For Linux x86_64 with NVIDIA GPUs, see [Docker deployment](docker/README.md).
+The launcher builds the images and supports headless and GUI operation:
+
+```bash
+./scripts/start.sh --build --headless
+./scripts/start.sh --gui --config config/ros.yaml
+```
+
+Deployment settings and example SLAM configurations live in `config/`.
+
 ## Downloading TUM dataset
 ```
 cd MonoGS && bash scripts/download_tum.sh

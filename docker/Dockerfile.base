@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+ARG BASE_FROM=nvidia/cuda:12.1.1-runtime-ubuntu22.04
+FROM ${BASE_FROM} AS base
+ARG DEBIAN_FRONTEND=noninteractive
+ARG ROS_APT_SOURCE_VERSION=1.1.0
+ENV TZ=America/Los_Angeles LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
+    VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl locales tzdata python3 python3-venv \
+      libgl1 libegl1 libgl1-mesa-dri libglib2.0-0 libgomp1 libglfw3 \
+      libx11-6 libxext6 libxrender1 libsm6 libxi6 libxrandr2 libxcursor1 \
+    && locale-gen en_US.UTF-8 \
+    && curl -fsSL "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.jammy_all.deb" -o /tmp/ros2-apt-source.deb \
+    && dpkg -i /tmp/ros2-apt-source.deb && rm /tmp/ros2-apt-source.deb \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      ros-humble-ros-base ros-humble-cv-bridge ros-humble-message-filters \
+    && python3 -m venv --system-site-packages /opt/venv
+COPY config/requirements-docker.txt /tmp/requirements-docker.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install pip==24.0 setuptools==69.5.1 wheel==0.43.0 \
+    && pip install torch==2.1.1 torchvision==0.16.1 --index-url https://download.pytorch.org/whl/cu121 \
+    && pip install -r /tmp/requirements-docker.txt

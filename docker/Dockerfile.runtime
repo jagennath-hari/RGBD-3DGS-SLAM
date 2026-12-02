@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+ARG BASE_FROM=rgbd-3dgs-slam/base:latest
+ARG BUILDER_FROM=rgbd-3dgs-slam/builder:latest
+FROM ${BUILDER_FROM} AS builder
+FROM ${BASE_FROM} AS runtime
+ARG USERNAME=appuser
+ARG USER_UID=1000
+ARG USER_GID=1000
+LABEL org.rgbd-slam.uid=${USER_UID} org.rgbd-slam.gid=${USER_GID}
+RUN test "${USER_UID}" -gt 0 && test "${USER_GID}" -gt 0 \
+    && (getent group "${USER_GID}" || groupadd --gid "${USER_GID}" "${USERNAME}") \
+    && useradd --uid "${USER_UID}" --gid "${USER_GID}" --create-home --shell /bin/bash "${USERNAME}" \
+    && mkdir -p /data /output /home/${USERNAME}/.cache \
+    && chown "${USER_UID}:${USER_GID}" /data /output /home/${USERNAME}/.cache
+COPY --from=builder /wheels /tmp/wheels
+RUN pip install --no-deps /tmp/wheels/*.whl && rm -rf /tmp/wheels
+COPY --from=builder /opt/RGBD-3DGS-SLAM/MonoGS /opt/RGBD-3DGS-SLAM/MonoGS
+COPY config /opt/RGBD-3DGS-SLAM/config
+COPY docker/entrypoint.sh /usr/local/bin/slam-entrypoint
+ENV HOME=/home/${USERNAME} XDG_CACHE_HOME=/home/${USERNAME}/.cache \
+    HF_HOME=/home/${USERNAME}/.cache/huggingface \
+    TORCH_HOME=/home/${USERNAME}/.cache/torch \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+WORKDIR /opt/RGBD-3DGS-SLAM/MonoGS
+USER ${USER_UID}:${USER_GID}
+ENTRYPOINT ["/usr/local/bin/slam-entrypoint"]
+CMD ["--headless", "--config", "/opt/RGBD-3DGS-SLAM/config/ros.yaml", "--output", "/output"]

@@ -1,0 +1,28 @@
+# Inference/runtime dependencies; intentionally excludes UniDepth training tools.
+# Keep torch/torchvision in Dockerfile.base matched to this xformers release.
+numpy==1.26.4
+xformers==0.0.23
+matplotlib==3.5.3
+opencv-python==4.9.0.80
+pillow==10.2.0
+scipy==1.13.0
+munch==4.0.0
+trimesh==4.3.2
+plyfile==1.0.3
+evo==1.11.0
+open3d==0.18.0
+torchmetrics==1.4.0
+imgviz==1.7.5
+PyOpenGL==3.1.7
+glfw==2.7.0
+PyGLM==2.7.1
+wandb==0.17.0
+lpips==0.1.4
+rich==13.7.1
+einops==0.7.0
+huggingface-hub==0.23.0
+timm==0.9.16
+safetensors==0.4.3
+h5py==3.11.0
+PyYAML==6.0.1
+ninja==1.11.1.1

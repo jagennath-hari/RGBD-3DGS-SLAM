@@ -1,0 +1,7 @@
+inherit_from: configs/rgbd/tum/fr3_office.yaml
+Dataset:
+  dataset_path: /data/rgbd_dataset_freiburg3_long_office_household
+Results:
+  save_dir: /output
+  use_gui: False
+  use_wandb: False
