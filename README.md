@@ -41,7 +41,7 @@ For Linux x86_64 with NVIDIA GPUs, see [Docker deployment](docker/README.md).
 The launcher builds the images and supports headless and GUI operation:
 
 ```bash
-./scripts/start.sh --build --headless
+./scripts/start.sh --headless
 ./scripts/start.sh --gui --config config/ros.yaml
 ```
 

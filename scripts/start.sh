@@ -13,13 +13,12 @@ Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   --data DIR           Host dataset directory (default: data/)
   --output DIR         Host results directory (default: output/)
   --cache DIR          Persistent model cache (default: .cache/docker/)
-  --build              Rebuild images before launching
-  --build-only         Build images and exit; no GPU/display required
   --shell              Open Bash instead of starting SLAM
   -h, --help           Show this help
 
-Relative paths are resolved from your current directory. Images are built on
-first use. Change shared build settings in config/docker.env or the environment.
+Relative paths are resolved from your current directory. Every launch builds
+all images using Docker's cache, then runs the container. Change shared build
+settings in config/docker.env or the environment.
 HELP
 }
 fail() { echo "Error: $*" >&2; exit 1; }
@@ -28,8 +27,6 @@ config_path="$ROOT_DIR/config/ros.yaml"
 data_dir="$ROOT_DIR/data"
 output_dir="$ROOT_DIR/output"
 cache_dir="$ROOT_DIR/.cache/docker"
-rebuild=false
-build_only=false
 shell=false
 extra=()
 while (($#)); do
@@ -44,8 +41,6 @@ while (($#)); do
                 --cache) cache_dir="$2" ;;
             esac
             shift 2 ;;
-        --build) rebuild=true; shift ;;
-        --build-only) rebuild=true; build_only=true; shift ;;
         --shell) shell=true; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift; extra=("$@"); break ;;
@@ -61,26 +56,21 @@ docker info >/dev/null 2>&1 || fail 'Cannot access Docker; check that the daemon
 base_image="$IMAGE_PREFIX/base:$IMAGE_TAG"
 builder_image="$IMAGE_PREFIX/builder:$IMAGE_TAG"
 runtime_image="$IMAGE_PREFIX/runtime:$IMAGE_TAG"
-image_ids=$(docker image inspect --format '{{index .Config.Labels "org.rgbd-slam.uid"}}:{{index .Config.Labels "org.rgbd-slam.gid"}}' "$runtime_image" 2>/dev/null || true)
-[[ $image_ids == "$host_uid:$host_gid" ]] || rebuild=true
-if $rebuild; then
-    for path in MonoGS/slam.py MonoGS/submodules/simple-knn/setup.py \
-        MonoGS/submodules/diff-gaussian-rasterization/third_party/glm/glm/glm.hpp UniDepth/pyproject.toml; do
-        [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive'
-    done
-    export DOCKER_BUILDKIT=1
-    docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.base" \
-        --build-arg "BASE_FROM=$CUDA_RUNTIME_IMAGE" -t "$base_image" "$ROOT_DIR"
-    docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.build" \
-        --build-arg "BASE_FROM=$base_image" --build-arg "CUDA_DEVEL_IMAGE=$CUDA_DEVEL_IMAGE" \
-        --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" --build-arg "MAX_JOBS=$MAX_JOBS" \
-        -t "$builder_image" "$ROOT_DIR"
-    docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.runtime" \
-        --build-arg "BASE_FROM=$base_image" --build-arg "BUILDER_FROM=$builder_image" \
-        --build-arg USERNAME=appuser --build-arg "USER_UID=$host_uid" --build-arg "USER_GID=$host_gid" \
-        -t "$runtime_image" "$ROOT_DIR"
-fi
-$build_only && exit 0
+for path in MonoGS/slam.py MonoGS/submodules/simple-knn/setup.py \
+    MonoGS/submodules/diff-gaussian-rasterization/third_party/glm/glm/glm.hpp UniDepth/pyproject.toml; do
+    [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive'
+done
+export DOCKER_BUILDKIT=1
+docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.base" \
+    --build-arg "BASE_FROM=$CUDA_RUNTIME_IMAGE" -t "$base_image" "$ROOT_DIR"
+docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.build" \
+    --build-arg "BASE_FROM=$base_image" --build-arg "CUDA_DEVEL_IMAGE=$CUDA_DEVEL_IMAGE" \
+    --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" --build-arg "MAX_JOBS=$MAX_JOBS" \
+    -t "$builder_image" "$ROOT_DIR"
+docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.runtime" \
+    --build-arg "BASE_FROM=$base_image" --build-arg "BUILDER_FROM=$builder_image" \
+    --build-arg USERNAME=appuser --build-arg "USER_UID=$host_uid" --build-arg "USER_GID=$host_gid" \
+    -t "$runtime_image" "$ROOT_DIR"
 [[ -f "$config_path" ]] || fail "Config not found: $config_path"
 config_path=$(realpath -- "$config_path")
 mkdir -p -- "$data_dir" "$output_dir" "$cache_dir"

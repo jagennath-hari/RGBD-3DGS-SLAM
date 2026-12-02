@@ -17,7 +17,6 @@ From the repository root:
 
 ```bash
 git submodule update --init --recursive
-./scripts/start.sh --build-only
 ./scripts/start.sh --headless
 ```
 
@@ -48,11 +47,13 @@ For the TUM office sequence, mount the directory containing the extracted
 Additional options:
 
 ```bash
-./scripts/start.sh --build --gui           # Rebuild, then run
 ./scripts/start.sh --shell                # Interactive Bash with ROS and Python
 ./scripts/start.sh --headless --config config/tum.yaml -- --eval
 ./scripts/start.sh --help
 ```
+
+Every launch builds all three images in order, reusing Docker's cached layers
+where inputs are unchanged. A failed build stops the launch.
 
 The script resolves repository paths from its own location. Paths supplied in
 arguments are relative to your current directory. No Compose file is required.
@@ -73,9 +74,9 @@ Use Ctrl+C to stop the application; containers are removed when they exit.
   a fully locked environment. CUDA tags can be replaced with digest references
   through the environment settings.
 
-The image creates `appuser` with the invoking user's UID/GID. The launcher
-rebuilds automatically if the runtime image is missing or has different IDs.
-Otherwise use `--build` after source, configuration or dependency changes.
+The image creates `appuser` with the invoking user's UID/GID. Each launch
+passes the current IDs to the runtime build, so Docker rebuilds the user layer
+when they change.
 Installed code remains root-owned; mounted results and model caches are owned
 by your host user. Supplementary host groups are passed to the container.
 
@@ -89,7 +90,11 @@ Default host mounts (created on demand):
 | Selected config's parent directory | `/config` (read-only) | SLAM YAML and sibling files |
 
 Model weights download on first use; internet access is needed until all model
-caches are populated. Keep dataset mounts writable because the loader generates
+caches are populated. MonoGS pins the UniDepth model config and weights to
+revision `1d0d3c52f60b5164629d279bb9a7546458e6dcc4`, which matches the pinned
+UniDepth source. Hugging Face `main` uses a newer decoder and configuration;
+updating UniDepth requires updating the source and model revision together.
+Keep dataset mounts writable because the loader generates
 `neural_depth` alongside the input data. Results are saved only when enabled in
 the YAML. `--output` overrides `Results.save_dir` without enabling results.
 
