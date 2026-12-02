@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && curl -fsSL "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.jammy_all.deb" -o /tmp/ros2-apt-source.deb \
     && dpkg -i /tmp/ros2-apt-source.deb && rm /tmp/ros2-apt-source.deb \
     && apt-get update && apt-get install -y --no-install-recommends \
-      ros-humble-ros-base ros-humble-cv-bridge ros-humble-message-filters \
+      ros-humble-ros-base ros-humble-cv-bridge ros-humble-message-filters ros-humble-visualization-msgs \
     && python3 -m venv --system-site-packages /opt/venv
 COPY config/requirements-docker.txt /tmp/requirements-docker.txt
 RUN --mount=type=cache,target=/root/.cache/pip \

@@ -96,11 +96,22 @@ unaligned instantaneous error for every image.
 
 `Telemetry` in `config/tum.yaml` and `config/ros.yaml` controls publication:
 `enabled`, `image_every_n_frames` (default 1), and `ate_every_n_keyframes`
-(default 5). Image serialization is skipped unless a subscriber is present.
+(default 5), `history_csv` and the fallback `history_dir`. Image serialization is skipped unless a subscriber is present.
 RGB and depth share a publication timestamp; scalar plots use arrival time.
-Scalar topics retain their latest value for late subscribers. The layout keeps
-a 10-second rolling stream buffer; increase it in PlotJuggler for a longer
-history, at the cost of keeping more image and point-cloud data in memory.
+Scalar topics retain their latest value for late subscribers. The layout uses
+PlotJuggler's native maximum live buffer of 999 seconds (16 minutes 39 seconds).
+This remains a rolling window and also applies to images and clouds, subject
+to the viewer's existing memory limits. The unmodified viewer does not provide
+unlimited live scalar history.
+
+MonoGS also saves every published metric to `metrics.csv` in the run's results
+directory, independently of the live buffer. Load that CSV in PlotJuggler to
+review the full run after it finishes. Its `time` column is elapsed seconds;
+rows hold the latest known metric values between updates, with `nan` before a
+metric's first observation. CSV history is written when
+`Telemetry.history_csv` is true (the default). If result-file saving is disabled,
+a unique telemetry directory is created beneath the configured results path
+(or `results/` when no path was supplied).
 The ROS depth topic carries input sensor depth when a live camera provides it;
 it is not labelled as a neural prediction in that case.
 
@@ -110,6 +121,22 @@ clamp does not truncate these rendered objects. No bridge or additional host
 service is required. Discovery can take a few seconds. Saved-layer warnings
 before data arrives describe deferred restores; layers fill after the source
 and their first samples become available.
+
+### Ground-truth trajectory comparison
+
+A third tab overlays the estimated trajectory (blue) and ground truth (green)
+when the dataset supplies ground-truth poses. `/monoGS/trajectory_comparison`
+uses `visualization_msgs/MarkerArray` containing two line strips. Every snapshot
+contains all processed camera positions, so the full geometric paths remain
+visible even though older marker snapshots are trimmed.
+
+The estimate is aligned to ground truth with the same transform used for the
+current ATE evaluation, fitted on the current keyframes. This is rigid alignment
+for RGB-D and includes scale correction for monocular runs. The overlay is
+updated at the ATE cadence and at completion; it appears once enough
+nondegenerate keyframes are available. Alignment can change as tracking proceeds.
+Its separate `ground_truth` frame keeps it distinct from the unaligned map view.
+Live sessions without ground truth leave the comparison empty.
 
 Closing PlotJuggler stops SLAM. If SLAM finishes normally, the viewer stays open
 for inspection; if either process fails, the container stops. Ctrl+C stops both.
@@ -187,8 +214,9 @@ Use Ctrl+C to stop the application; containers are removed when they exit.
   extension wheels, and copies the MonoGS application source.
 - `docker/Dockerfile.runtime` copies the wheels and application onto the base.
   Compilers and CUDA headers are left in the builder image.
-- `docker/Dockerfile.plotjuggler` adds the optional PlotJuggler application and
-  ROS 2 plugins to the runtime.
+- `docker/Dockerfile.plotjuggler` adds the optional official PlotJuggler release
+  package and ROS 2 plugins to the runtime. No PlotJuggler source changes or
+  application compilation are needed.
 - `config/docker.env` holds image names, CUDA images, CUDA architecture targets,
   compilation parallelism, shared memory size and the ROS domain.
 - `config/requirements-docker.txt` contains selected inference dependencies.

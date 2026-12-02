@@ -79,15 +79,29 @@
         </DockSplitter>
       </Container>
     </Tab>
+    <Tab containers="1" id="monogs-comparison-tab" tab_name="Trajectory comparison (GT green / estimate blue)">
+      <Container>
+        <DockSplitter count="1" orientation="-" sizes="1.0">
+          <DockArea id="monogs-gt-overlay" name="Ground truth (green) / ATE-aligned estimate (blue)">
+            <scene3d camera_model="orbit" fixed_frame="ground_truth" fixed_frame_mode="explicit" follow_frame="" version="1">
+              <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Ground truth and estimate" object_type="kSceneEntities" order="0" topic_name="/monoGS/trajectory_comparison" visible="true">
+                <markers opacity="1" color_override="false" wireframe="false" />
+              </layer>
+              <scene_controls axes_visible="true" grid_divisions="10" grid_extent_m="10" grid_style="0" grid_visible="true" />
+            </scene3d>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
     <currentTabIndex index="0" />
   </tabbed_widget>
   <data_processors />
   <previouslyLoaded_StreamingSources>
     <streamInfo id="monogs" source_name="ROS 2 Topic Subscriber">
-      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/monoGS/cloud","type":"sensor_msgs/msg/PointCloud2"},{"name":"/monoGS/trajectory","type":"nav_msgs/msg/Path"},{"name":"/monoGS/rgb","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/depth","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/metrics/frame_idx","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/data_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/frontend_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/gaussian_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/keyframe_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/ate_rmse_m","type":"std_msgs/msg/Float64"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
+      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/monoGS/cloud","type":"sensor_msgs/msg/PointCloud2"},{"name":"/monoGS/trajectory","type":"nav_msgs/msg/Path"},{"name":"/monoGS/rgb","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/depth","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/metrics/frame_idx","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/data_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/frontend_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/gaussian_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/keyframe_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/ate_rmse_m","type":"std_msgs/msg/Float64"},{"name":"/monoGS/trajectory_comparison","type":"visualization_msgs/msg/MarkerArray"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
       <dataset display_offset_ns="0" timeline_order="0" />
     </streamInfo>
   </previouslyLoaded_StreamingSources>
-  <left_panel_state sources_tab="stream" streaming_buffer="10" streaming_source="ROS 2 Topic Subscriber" />
+  <left_panel_state sources_tab="stream" streaming_buffer="999" streaming_source="ROS 2 Topic Subscriber" />
   <curve_list_state custom_filter="" datasets_filter="" show_topics="true" show_values="false" />
 </root>

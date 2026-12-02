@@ -13,3 +13,5 @@ Telemetry:
   enabled: True
   image_every_n_frames: 1
   ate_every_n_keyframes: 5
+  history_csv: True
+  history_dir: /output
