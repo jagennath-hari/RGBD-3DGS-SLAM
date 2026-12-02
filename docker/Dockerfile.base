@@ -20,5 +20,5 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY config/requirements-docker.txt /tmp/requirements-docker.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install pip==24.0 setuptools==69.5.1 wheel==0.43.0 \
-    && pip install torch==2.1.1 torchvision==0.16.1 --index-url https://download.pytorch.org/whl/cu121 \
+    && pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121 \
     && pip install -r /tmp/requirements-docker.txt

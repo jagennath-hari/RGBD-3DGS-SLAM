@@ -7,8 +7,8 @@ sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
 needed. A compatible NVIDIA driver is required to run SLAM.
 
 The initial stack is Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
-PyTorch 2.1.1, torchvision 0.16.1 and xformers 0.0.23. This follows the exported
-project environment and PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
+PyTorch 2.4.1, torchvision 0.19.1 and xformers 0.0.28.post1. This meets UniDepth's
+PyTorch minimum and uses PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
 It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 
 ## Build and run
@@ -70,7 +70,9 @@ Use Ctrl+C to stop the application; containers are removed when they exit.
   compilation parallelism, shared memory size and the ROS domain.
 - `config/requirements-docker.txt` contains selected inference dependencies.
   The legacy install script and full training/development dependency list are
-  not used. Direct dependencies are pinned; transitive and apt packages are not
+  not used. NumPy stays at 1.26.4 for the ROS `cv_bridge` binary ABI and MonoGS
+  loaders, instead of upstream's full training environment's NumPy 2.x requirement.
+  Direct dependencies are pinned; transitive and apt packages are not
   a fully locked environment. CUDA tags can be replaced with digest references
   through the environment settings.
 
@@ -90,13 +92,15 @@ Default host mounts (created on demand):
 | Selected config's parent directory | `/config` (read-only) | SLAM YAML and sibling files |
 
 Model weights download on first use; internet access is needed until all model
-caches are populated. MonoGS pins the UniDepth model config and weights to
-revision `1d0d3c52f60b5164629d279bb9a7546458e6dcc4`, which matches the pinned
-UniDepth source. Hugging Face `main` uses a newer decoder and configuration;
-updating UniDepth requires updating the source and model revision together.
-Keep dataset mounts writable because the loader generates
-`neural_depth` alongside the input data. Results are saved only when enabled in
-the YAML. `--output` overrides `Results.save_dir` without enabling results.
+caches are populated. MonoGS uses `torch.hub.load(..., source="local")` with the
+UniDepth submodule's `hubconf.py` and bundled V2 configuration. It does not fetch
+moving source code from GitHub at runtime. The upstream Hub entrypoint still
+downloads `pytorch_model.bin` from Hugging Face, using the persistent cache.
+The previous historical model revision pin is no longer used.
+
+Keep dataset mounts writable because the loader generates `neural_depth`
+alongside the input data. Results are saved only when enabled in the YAML.
+`--output` overrides `Results.save_dir` without enabling results.
 
 SLAM YAML paths, including `inherit_from`, resolve relative to
 `/opt/RGBD-3DGS-SLAM/MonoGS`. Use built-in paths such as
@@ -108,12 +112,17 @@ SLAM YAML paths, including `inherit_from`, resolve relative to
 The MonoGS submodule's `feat/docker` branch adds mutually exclusive `--headless`
 and `--gui` flags, plus `--output`. Explicit display flags override live-mode and
 evaluation defaults. Without a display flag the application retains its
-existing behavior. UniDepth needs no source changes.
+existing behavior.
 
-Commit and push the MonoGS changes first, then commit the updated MonoGS
-submodule reference in this repository together with the Docker files.
-Changes must be committed from the `MonoGS/` submodule checkout used by this
-repository.
+The UniDepth submodule's `feat/docker` branch merges upstream `main` through
+`8d8cfe4` (all nine upstream commits missing from the original fork). Merge
+conflicts use upstream's requirements, demo, ignore rules and demo asset. The
+manual decoder backport is replaced by the full upstream update. MonoGS loads
+the current V2 model through Torch Hub and sets it to evaluation mode.
+
+Commit and push changes in each modified submodule first, then commit its
+updated reference in this repository. Use the `MonoGS/` and `UniDepth/` submodule
+checkouts inside this repository.
 
 A full SLAM run needs a working host GPU driver and camera topics or a prepared
 dataset. `MAX_JOBS=2` limits CUDA build memory use by default. Increase it if the

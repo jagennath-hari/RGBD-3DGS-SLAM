@@ -15,6 +15,8 @@ RUN test "${USER_UID}" -gt 0 && test "${USER_GID}" -gt 0 \
 COPY --from=builder /wheels /tmp/wheels
 RUN pip install --no-deps /tmp/wheels/*.whl && rm -rf /tmp/wheels
 COPY --from=builder /opt/RGBD-3DGS-SLAM/MonoGS /opt/RGBD-3DGS-SLAM/MonoGS
+# Torch Hub needs hubconf.py and the JSON configs, which are outside the wheel.
+COPY --from=builder /build/UniDepth /opt/RGBD-3DGS-SLAM/UniDepth
 COPY config /opt/RGBD-3DGS-SLAM/config
 COPY docker/entrypoint.sh /usr/local/bin/slam-entrypoint
 ENV HOME=/home/${USERNAME} XDG_CACHE_HOME=/home/${USERNAME}/.cache \

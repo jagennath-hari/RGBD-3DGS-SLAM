@@ -1,7 +1,8 @@
 # Inference/runtime dependencies; intentionally excludes UniDepth training tools.
 # Keep torch/torchvision in Dockerfile.base matched to this xformers release.
+# Keep NumPy 1.x for the Ubuntu ROS cv_bridge ABI and MonoGS dataset loaders.
 numpy==1.26.4
-xformers==0.0.23
+xformers==0.0.28.post1
 matplotlib==3.5.3
 opencv-python==4.9.0.80
 pillow==10.2.0

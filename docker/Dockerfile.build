@@ -17,8 +17,8 @@ WORKDIR /build
 COPY MonoGS/submodules/diff-gaussian-rasterization rasterization
 COPY MonoGS/submodules/simple-knn simple-knn
 COPY UniDepth UniDepth
-# UniDepth's upstream requirements mix development tools and older pins. The
-# inference dependencies are installed explicitly in the shared base instead.
+# Install selected inference dependencies from the base, rather than the full
+# upstream training environment (including its incompatible NumPy 2.x pin).
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip wheel --no-deps --no-build-isolation -w /wheels ./rasterization ./simple-knn ./UniDepth
 COPY MonoGS /opt/RGBD-3DGS-SLAM/MonoGS
