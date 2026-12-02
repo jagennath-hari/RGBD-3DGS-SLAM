@@ -43,6 +43,7 @@ The launcher builds the images and supports headless and GUI operation:
 ```bash
 ./scripts/start.sh --headless
 ./scripts/start.sh --gui --config config/ros.yaml
+./scripts/start.sh --viewer plotjuggler --config config/tum.yaml
 ```
 
 Deployment settings and example SLAM configurations live in `config/`.

@@ -8,7 +8,8 @@ usage() {
     cat <<'HELP'
 Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   --headless           Run without a viewer (default)
-  --gui                Show the existing viewer using X11/XWayland
+  --gui                Show the existing Open3D viewer using X11/XWayland
+  --viewer NAME        none, open3d, or plotjuggler (default: none)
   --config FILE        Host SLAM YAML (default: config/ros.yaml; tum.yaml auto-downloads TUM)
   --data DIR           Host dataset directory (default: data/)
   --output DIR         Host results directory (default: output/)
@@ -17,7 +18,7 @@ Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   -h, --help           Show this help
 
 Relative paths are resolved from your current directory. Every launch builds
-all images using Docker's cache, then runs the container. Change shared build
+the selected images using Docker's cache, then runs the container. Change shared build
 settings in config/docker.env or the environment.
 HELP
 }
@@ -58,6 +59,7 @@ ensure_tum_dataset() (
 )
 
 mode=--headless
+viewer=none
 config_path="$ROOT_DIR/config/ros.yaml"
 data_dir="$ROOT_DIR/data"
 output_dir="$ROOT_DIR/output"
@@ -66,7 +68,16 @@ shell=false
 extra=()
 while (($#)); do
     case "$1" in
-        --headless|--gui) mode="$1"; shift ;;
+        --headless) mode=--headless; viewer=none; shift ;;
+        --gui) mode=--gui; viewer=open3d; shift ;;
+        --viewer)
+            (($# >= 2)) || fail '--viewer requires none, open3d, or plotjuggler'
+            case "$2" in
+                none|plotjuggler) viewer="$2"; mode=--headless ;;
+                open3d) viewer=open3d; mode=--gui ;;
+                *) fail "Unknown viewer: $2" ;;
+            esac
+            shift 2 ;;
         --config|--data|--output|--cache)
             (($# >= 2)) && [[ -n "$2" && "$2" != --* ]] || fail "$1 requires a path"
             case "$1" in
@@ -91,6 +102,10 @@ docker info >/dev/null 2>&1 || fail 'Cannot access Docker; check that the daemon
 base_image="$IMAGE_PREFIX/base:$IMAGE_TAG"
 builder_image="$IMAGE_PREFIX/builder:$IMAGE_TAG"
 runtime_image="$IMAGE_PREFIX/runtime:$IMAGE_TAG"
+run_image="$runtime_image"
+if [[ $viewer == plotjuggler ]]; then
+    [[ -f "$ROOT_DIR/PlotJuggler/versions.env" ]] || fail 'Missing PlotJuggler submodule. Run: git submodule update --init --recursive'
+fi
 for path in MonoGS/slam.py MonoGS/submodules/simple-knn/setup.py \
     MonoGS/submodules/diff-gaussian-rasterization/third_party/glm/glm/glm.hpp UniDepth/pyproject.toml; do
     [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive'
@@ -106,6 +121,13 @@ docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.runtime" \
     --build-arg "BASE_FROM=$base_image" --build-arg "BUILDER_FROM=$builder_image" \
     --build-arg USERNAME=appuser --build-arg "USER_UID=$host_uid" --build-arg "USER_GID=$host_gid" \
     -t "$runtime_image" "$ROOT_DIR"
+if [[ $viewer == plotjuggler ]]; then
+    run_image="$IMAGE_PREFIX/plotjuggler:$IMAGE_TAG"
+    docker build --platform linux/amd64 -f "$ROOT_DIR/docker/Dockerfile.plotjuggler" \
+        --build-arg "BASE_FROM=$runtime_image" \
+        --build-arg "USER_UID=$host_uid" --build-arg "USER_GID=$host_gid" \
+        -t "$run_image" "$ROOT_DIR"
+fi
 [[ -f "$config_path" ]] || fail "Config not found: $config_path"
 config_path=$(realpath -- "$config_path")
 mkdir -p -- "$data_dir" "$output_dir" "$cache_dir"
@@ -121,6 +143,8 @@ run=(docker run --rm --init --privileged --gpus all --network host --shm-size "$
     -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"
     -v "$data_dir:/data" -v "$output_dir:/output"
     -v "$cache_dir:/home/appuser/.cache"
+    -e XDG_CONFIG_HOME=/home/appuser/.cache/desktop/config
+    -e XDG_DATA_HOME=/home/appuser/.cache/desktop/data
     -v "$(dirname -- "$config_path"):/config:ro")
 # The explicit group list also supports host display/device permissions.
 for gid in $(id -G); do
@@ -131,10 +155,10 @@ done
 auth_dir=''
 cleanup() { [[ -z "$auth_dir" ]] || rm -rf -- "$auth_dir"; }
 trap cleanup EXIT
-if [[ $mode == --gui ]]; then
+if [[ $viewer != none ]]; then
     [[ -n ${DISPLAY:-} ]] || fail 'DISPLAY is unset; use --headless or run from an X11/XWayland desktop'
     [[ -d /tmp/.X11-unix ]] || fail 'Local X11 socket directory is missing'
-    command -v xauth >/dev/null || fail 'Install xauth on the host to use --gui'
+    command -v xauth >/dev/null || fail 'Install xauth on the host to use a graphical viewer'
     auth_dir=$(mktemp -d)
     touch "$auth_dir/Xauthority"
     # FamilyWild allows the host cookie to match the container hostname.
@@ -150,8 +174,11 @@ else
     run+=(-e MPLBACKEND=Agg)
 fi
 if $shell; then
-    "${run[@]}" "$runtime_image" bash "${extra[@]}"
+    "${run[@]}" "$run_image" bash "${extra[@]}"
+elif [[ $viewer == plotjuggler ]]; then
+    "${run[@]}" "$run_image" plotjuggler --headless --config "/config/$(basename -- "$config_path")" \
+        --output /output "${extra[@]}"
 else
-    "${run[@]}" "$runtime_image" "$mode" --config "/config/$(basename -- "$config_path")" \
+    "${run[@]}" "$run_image" "$mode" --config "/config/$(basename -- "$config_path")" \
         --output /output "${extra[@]}"
 fi
