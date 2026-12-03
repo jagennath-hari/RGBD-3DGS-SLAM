@@ -203,6 +203,22 @@ missing, then reuses it on later launches:
 ./scripts/start.sh --gui --config config/tum.yaml
 ```
 
+To run the Freiburg 3 office sequence with PlotJuggler:
+
+```bash
+./scripts/start-tum-fr3-office.sh --output output/fr3-office
+```
+
+To run the Freiburg 1 desk sequence with PlotJuggler:
+
+```bash
+./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
+```
+
+This downloads `rgbd_dataset_freiburg1_desk` into `data/` on the first run
+and reuses it afterwards. It uses `config/tum-fr1-desk.yaml` and accepts the
+same options as `start.sh`, for example `--headless` or `--output output/fr1-desk`.
+
 To use another host directory:
 
 ```bash
@@ -224,7 +240,8 @@ stale results. Existing files are not deleted at startup. UniDepth remains on
 the GPU while frames are being processed alongside MonoGS, so this mode uses
 more GPU memory during tracking than the previous full preprocessing pass.
 
-Automatic download applies to the bundled `config/tum.yaml` and is skipped for
+Automatic download applies to the bundled `config/tum.yaml` and
+`config/tum-fr1-desk.yaml` configs and is skipped for
 live ROS configs and `--shell`. The host needs `tar` and either `curl` or `wget`.
 Downloads are extracted in a temporary directory and moved into place after
 checking the required index files and image directories. An existing incomplete

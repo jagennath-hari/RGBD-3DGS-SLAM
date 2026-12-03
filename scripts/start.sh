@@ -10,7 +10,7 @@ Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   --headless           Run without a viewer (default)
   --gui                Show the existing Open3D viewer using X11/XWayland
   --viewer NAME        none, open3d, or plotjuggler (default: none)
-  --config FILE        Host SLAM YAML (default: config/ros.yaml; tum.yaml auto-downloads TUM)
+  --config FILE        Host SLAM YAML (default: config/ros.yaml; bundled TUM configs auto-download)
   --data DIR           Host dataset directory (default: data/)
   --output DIR         Host results directory (default: output/)
   --cache DIR          Persistent model cache (default: .cache/docker/)
@@ -23,7 +23,7 @@ settings in config/docker.env or the environment.
 HELP
 }
 fail() { echo "Error: $*" >&2; exit 1; }
-# Download only the sequence used by config/tum.yaml. Extract into a temporary
+# Download the sequence selected by a bundled TUM config. Extract into a temporary
 # directory so interrupted downloads never appear to be a ready dataset.
 tum_ready() {
     local dataset="$1"
@@ -31,9 +31,10 @@ tum_ready() {
         && -d "$dataset/rgb" && -d "$dataset/depth" ]]
 }
 ensure_tum_dataset() (
-    local sequence=rgbd_dataset_freiburg3_long_office_household
+    local sequence="$1"
+    local family="$2"
     local dataset="$data_dir/$sequence"
-    local url="https://vision.in.tum.de/rgbd/dataset/freiburg3/$sequence.tgz"
+    local url="https://vision.in.tum.de/rgbd/dataset/$family/$sequence.tgz"
     if tum_ready "$dataset"; then
         echo "Using existing TUM dataset: $dataset"
         return
@@ -134,8 +135,13 @@ mkdir -p -- "$data_dir" "$output_dir" "$cache_dir"
 data_dir=$(realpath -- "$data_dir")
 output_dir=$(realpath -- "$output_dir")
 cache_dir=$(realpath -- "$cache_dir")
-if ! $shell && [[ "$config_path" == "$(realpath -- "$ROOT_DIR/config/tum.yaml")" ]]; then
-    ensure_tum_dataset
+if ! $shell; then
+    case "$config_path" in
+        "$ROOT_DIR/config/tum.yaml")
+            ensure_tum_dataset rgbd_dataset_freiburg3_long_office_household freiburg3 ;;
+        "$ROOT_DIR/config/tum-fr1-desk.yaml")
+            ensure_tum_dataset rgbd_dataset_freiburg1_desk freiburg1 ;;
+    esac
 fi
 run=(docker run --rm --init --privileged --gpus all --network host --pid host --ipc host
     --name "$CONTAINER_NAME" --label "org.rgbd-slam.viewer=$viewer"
