@@ -37,27 +37,27 @@ conda env create -f environment.yml
 
 ## Docker deployment
 
-For Linux x86_64 with NVIDIA GPUs, see [Docker deployment](docker/README.md).
-The launcher builds the images and supports headless and GUI operation:
+On Linux x86_64 with an NVIDIA GPU and Docker, run either sequence from the repo root:
 
 ```bash
-./scripts/start.sh --headless
-./scripts/start.sh --gui --config config/ros.yaml
-./scripts/start.sh --viewer plotjuggler --config config/tum.yaml
+# Freiburg 3 office
+./scripts/start-tum-fr3-office.sh --output output/fr3-office
+
+# Freiburg 1 desk
+./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
 ```
 
-Deployment settings and example SLAM configurations live in `config/`.
+Run one at a time. Each script builds the Docker images, downloads its dataset
+if needed, and opens PlotJuggler. Results go into the selected output folder.
 
-With a PlotJuggler viewer running, open a second terminal and launch host Codex
-with its MCP connection configured automatically:
+To use Codex with the running viewer, open a second terminal in the repo:
 
 ```bash
 ./scripts/codex.sh
 ```
 
-Requires Codex CLI, Python 3 and Docker access on the host. The script opens
-Codex sign-in if needed; no API keys or manual MCP registration are required.
-See [host Codex setup](docker/README.md#host-codex-integration).
+Requires Codex CLI and Python 3 on the host. Sign in if prompted; MCP connects
+automatically with no API keys. See [Docker setup](docker/README.md) for details.
 
 ## Downloading TUM dataset
 ```
