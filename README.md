@@ -2,13 +2,8 @@
 RGBD-3DGS-SLAM is a sophisticated SLAM system that employs 3D Gaussian Splatting (3DGS) from Guassian Splatting SLAM (MonoGS) for precise point cloud and visual odometry estimations. It leverages neural network Universal Monocular Metric Depth Estimation (UniDepthV2) to infer depth and camera intrinsics from RGB images, and can also utilize additional camera information and depth maps if available. The system outputs high-quality point clouds and visual odometry data, making RGBD-3DGS-SLAM a versatile tool for a wide range of applications in robotics and computer vision.
 
 <div align="center">
-    <img src="assets/monGS_UniDepthV2.gif" alt="Real-Time MonoGS UniDepthV2 ROS 2" width="800"/>
-    <p>Real-Time MonoGS with UniDepthV2 for Depth and camera intrinsics with ROS 2</p>
-</div>
-
-<div align="center">
-    <img src="assets/TUM_ROS.png" alt="SLAM" width="800"/>
-    <p>MonoGS with UniDepthV2 and ROS 2</p>
+    <img src="assets/plotjuggler4_slam_map.png" alt="PlotJuggler showing the SLAM map, camera trajectory, RGB input and predicted depth" width="1000"/>
+    <p>SLAM map, trajectory, RGB input and UniDepth predictions in PlotJuggler.</p>
 </div>
 
 ## 🏁 Dependencies
@@ -50,6 +45,13 @@ On Linux x86_64 with an NVIDIA GPU and Docker, run either sequence from the repo
 Run one at a time. Each script builds the Docker images, downloads its dataset
 if needed, and opens PlotJuggler. Results go into the selected output folder.
 
+<div align="center">
+    <img src="assets/plotjuggler4_slam_metrics.png" alt="PlotJuggler dashboard with trajectory error, FPS, timing, tracking loss, Gaussian count and progress" width="1000"/>
+    <p>Live SLAM metrics in PlotJuggler.</p>
+</div>
+
+### Codex via MCP
+
 To use Codex with the running viewer, open a second terminal in the repo:
 
 ```bash
@@ -58,6 +60,24 @@ To use Codex with the running viewer, open a second terminal in the repo:
 
 Requires Codex CLI and Python 3 on the host. Sign in if prompted; MCP connects
 automatically with no API keys. See [Docker setup](docker/README.md) for details.
+
+For example, ask Codex to plot the full trajectory after a run:
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="assets/plotjuggler4_mcp_codex_chat1.png" alt="Asking Codex to display the full trajectory and checking the PlotJuggler session over MCP" width="480"/>
+    </td>
+    <td align="center">
+      <img src="assets/plotjuggler4_mcp_codex_chat2.png" alt="Codex using MCP to display the trajectory and capture the result" width="480"/>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+    <img src="assets/plotjuggler4_mcp_codex_output.png" alt="Trajectory plot created by Codex in PlotJuggler, comparing the final estimate in blue with ground truth in green" width="1000"/>
+    <p>Trajectory plot created through MCP: final estimate in blue, ground truth in green.</p>
+</div>
 
 ## Downloading TUM dataset
 ```
@@ -101,44 +121,8 @@ python slam.py --config configs/rgbd/tum/fr3_office.yaml
 </table>
 
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/original_MonoGS_result.png" width="400" height="350" alt="Original MonoGS Result" />
-      <br>
-      <i>Original MonoGS Result</i>
-    </td>
-    <td align="center">
-      <img src="assets/MonoGS_UniDepthV2_result.png" width="400" height="350" alt="MonoGS with UniDepthV2 Result" />
-      <br>
-      <i>MonoGS with UniDepthV2 Result</i>
-    </td>
-  </tr>
-</table>
-
-
-<div align="center">
-    <img src="assets/monoGS_rviz.png" alt="monoGS_rviz" width="800"/>
-    <p>Final Cloud in RVIZ 2</p>
-</div>
-
 ##### Cloud Viewer
 An online [Guassian Viewer](https://antimatter15.com/splat/) can be used to view the cloud in the `result` directory.
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/MonoGS_TUM_orginal_cloud.gif" width="400" height="350" alt="Original MonoGS Cloud" />
-      <br>
-      <i>Original MonoGS Cloud</i>
-    </td>
-    <td align="center">
-      <img src="assets/MonoGS_UniDepthV2_TUM_cloud.gif" width="400" height="350" alt="MonoGS with UniDepthV2 Cloud" />
-      <br>
-      <i>MonoGS with UniDepthV2 Cloud</i>
-    </td>
-  </tr>
-</table>
 
 
 ## 📈 Running Real-Time using ROS 2
@@ -197,13 +181,7 @@ Depth Maps can be of different scales, make sure to set the depth scale in the R
 
 UniDepthV2 is not perfect and the estimated intrinsics and Depth Maps may not be accurate, it is advised to use a calibrated camera and use Depth Maps if available.
 
-### Real-Time ROS 2 output Viewer and in RVIZ 2
-<div align="center">
-    <img src="assets/real_time_ROS.png" alt="SLAM" width="800"/>
-    <p>MonoGS with UniDepthV2 and ROS 2</p>
-</div>
-
-#### ROS 2 message outputs
+### ROS 2 message outputs
 During operation the system will output two topics when a new keyframe is created:
 1) /monoGS/cloud (sensor_msgs/PointCloud2)
 2) /monoGS/trajectory (nav_msgs/Path)
