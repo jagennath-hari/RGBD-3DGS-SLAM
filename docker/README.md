@@ -165,18 +165,26 @@ PlotJuggler's MCP server inside Docker:
 Host Codex → scripts/plotjuggler-mcp.sh → docker exec → PlotJuggler MCP
 ```
 
-The host needs Python 3 and Docker access. Start the viewer:
+Install Codex CLI on the host. The bridge also needs Python 3 and Docker access.
+Start a viewer in one terminal:
 
 ```bash
-./scripts/start.sh --viewer plotjuggler --config config/tum.yaml
+./scripts/start-tum-fr3-office.sh --output output/fr3-office
+# or ./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
 ```
 
-Register the bridge once from the repository root, then start a new host Codex
-session:
+In a second terminal, launch Codex with MCP connected automatically:
 
 ```bash
-codex mcp add plotjuggler -- "$PWD/scripts/plotjuggler-mcp.sh"
-codex
+./scripts/codex.sh
+```
+
+The script opens the host sign-in flow if needed and configures the MCP bridge
+for that launch. It leaves `~/.codex/config.toml` unchanged. Codex starts in the
+checkout directory and accepts options or an initial prompt:
+
+```bash
+./scripts/codex.sh "Read FPS, tracking time and data-processing time from the live session and plot them."
 ```
 
 Use `/mcp` to check the connection. Ask Codex to inspect the live topics, read
@@ -187,8 +195,14 @@ The default container name is `rgbd-3dgs-slam`. Set `CONTAINER_NAME` in
 `config/docker.env` or use the same environment override for the launcher and
 bridge. The viewer must remain running while Codex uses its tools.
 
-For custom timeouts, use `config/plotjuggler/codex.toml.example` instead of the
-registration command, replacing the example path with your checkout's path.
+For use with plain `codex` instead of the launcher, register the bridge once:
+
+```bash
+codex mcp add plotjuggler -- "$PWD/scripts/plotjuggler-mcp.sh"
+```
+
+For persistent custom timeouts, use `config/plotjuggler/codex.toml.example`
+instead, replacing the example path with your checkout's path.
 The Python adapter handles the initialization compatibility between
 PlotJuggler 4.2.1 and Codex 0.172. Authentication stays on the host; the bridge
 requires no API keys, credential mounts, or Codex installation in the image.

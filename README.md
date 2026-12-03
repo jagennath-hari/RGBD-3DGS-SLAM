@@ -48,6 +48,17 @@ The launcher builds the images and supports headless and GUI operation:
 
 Deployment settings and example SLAM configurations live in `config/`.
 
+With a PlotJuggler viewer running, open a second terminal and launch host Codex
+with its MCP connection configured automatically:
+
+```bash
+./scripts/codex.sh
+```
+
+Requires Codex CLI, Python 3 and Docker access on the host. The script opens
+Codex sign-in if needed; no API keys or manual MCP registration are required.
+See [host Codex setup](docker/README.md#host-codex-integration).
+
 ## Downloading TUM dataset
 ```
 cd MonoGS && bash scripts/download_tum.sh
