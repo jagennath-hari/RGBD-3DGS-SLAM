@@ -232,6 +232,8 @@ This software is released under BSD-3-Clause license. You can view a license sum
 
 ## 🙏 Acknowledgement
 This work incorporates many open-source codes.
+
+- [PlotJuggler](https://github.com/PlotJuggler/PlotJuggler) — provides the live SLAM visualization, timing plots, and MCP server used by our host Codex integration. Thanks to the PlotJuggler maintainers and contributors.
 - [Gaussian Splatting SLAM](https://github.com/muskie82/MonoGS)
 - [UniDepth: Universal Monocular Metric Depth Estimation](https://github.com/lpiccinelli-eth/UniDepth)
 - [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting)
