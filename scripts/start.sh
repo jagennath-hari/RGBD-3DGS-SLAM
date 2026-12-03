@@ -137,7 +137,8 @@ cache_dir=$(realpath -- "$cache_dir")
 if ! $shell && [[ "$config_path" == "$(realpath -- "$ROOT_DIR/config/tum.yaml")" ]]; then
     ensure_tum_dataset
 fi
-run=(docker run --rm --init --privileged --gpus all --network host --shm-size "$SHM_SIZE"
+run=(docker run --rm --init --privileged --gpus all --network host --pid host --ipc host
+    --name "$CONTAINER_NAME" --label "org.rgbd-slam.viewer=$viewer"
     --user "$host_uid:$host_gid"
     -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
     -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"

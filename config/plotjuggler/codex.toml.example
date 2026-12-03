@@ -1,0 +1,7 @@
+# Merge this section into your local Codex config when you want to enable it.
+# Replace the command with the absolute path to this checkout's bridge script.
+# This example contains no credentials and is not enabled automatically.
+[mcp_servers.plotjuggler]
+command = "/absolute/path/to/RGBD-3DGS-SLAM/scripts/plotjuggler-mcp.sh"
+startup_timeout_sec = 20
+tool_timeout_sec = 900

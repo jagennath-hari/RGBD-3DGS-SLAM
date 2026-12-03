@@ -25,6 +25,8 @@ Edit that file to match your camera. The launcher uses host networking, so DDS
 shares the host network. Match `ROS_DOMAIN_ID` and `RMW_IMPLEMENTATION` to your
 ROS deployment. Host camera drivers may publish topics independently; direct
 USB/RealSense passthrough is not configured by this launcher.
+The container also uses `--pid host` and `--ipc host`, sharing the host process
+and IPC namespaces and host shared memory. There is no separate `--shm-size` setting.
 
 For the existing GUI, run from an X11 or XWayland desktop with `xauth` installed:
 
@@ -153,6 +155,43 @@ Image and metric publication lives in standalone MonoGS's
 those changes from `/home/user/MonoGS`, then update this repository's MonoGS
 submodule reference before building the image. UniDepth needs no changes.
 SLAM pause/resume controls are not exposed by this integration yet.
+
+### Host Codex integration
+
+Codex runs on the host using your existing sign-in. It connects over stdio to
+PlotJuggler's MCP server inside Docker:
+
+```text
+Host Codex → scripts/plotjuggler-mcp.sh → docker exec → PlotJuggler MCP
+```
+
+The host needs Python 3 and Docker access. Start the viewer:
+
+```bash
+./scripts/start.sh --viewer plotjuggler --config config/tum.yaml
+```
+
+Register the bridge once from the repository root, then start a new host Codex
+session:
+
+```bash
+codex mcp add plotjuggler -- "$PWD/scripts/plotjuggler-mcp.sh"
+codex
+```
+
+Use `/mcp` to check the connection. Ask Codex to inspect the live topics, read
+measured FPS and timing values, and create plots in a new tab. Paths passed to
+PlotJuggler are container paths: `/output` for results and `/data` for datasets.
+
+The default container name is `rgbd-3dgs-slam`. Set `CONTAINER_NAME` in
+`config/docker.env` or use the same environment override for the launcher and
+bridge. The viewer must remain running while Codex uses its tools.
+
+For custom timeouts, use `config/plotjuggler/codex.toml.example` instead of the
+registration command, replacing the example path with your checkout's path.
+The Python adapter handles the initialization compatibility between
+PlotJuggler 4.2.1 and Codex 0.172. Authentication stays on the host; the bridge
+requires no API keys, credential mounts, or Codex installation in the image.
 
 ## TUM dataset
 
