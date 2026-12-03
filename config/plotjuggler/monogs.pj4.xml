@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root binding="source" format="PlotJuggler" pj4_version="5">
+  <tabbed_widget id="" name="main" parent="main_window">
+    <Tab containers="1" id="monogs-map-tab" tab_name="SLAM map and images">
+      <Container>
+        <DockSplitter count="2" orientation="-" sizes="0.65;0.35">
+          <DockArea id="monogs-map-area" name="Map and trajectory">
+            <scene3d camera_model="orbit" fixed_frame="map" fixed_frame_mode="explicit" follow_frame="" version="1">
+              <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Gaussian centers" object_type="kPointCloud" order="0" topic_name="/monoGS/cloud" visible="true">
+                <pointcloud auto_range="true" color_choice_explicit="true" color_type="rgb" colormap="turbo" invert_lut="false" outside_range_opacity="1" outside_range_visible="true" range_max="1" range_min="0" shape="sphere" size_meters="0.01" size_pixels="2" solid_color="#ffffff" />
+              </layer>
+              <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Camera trajectory" object_type="kPosesInFrame" order="1" topic_name="/monoGS/trajectory" visible="true">
+                <poses_in_frame gizmo_size="0.05" gizmo_opacity="1" x_arrow_only="0" override_color="0" override_color_value="#00ffff" />
+              </layer>
+              <scene_controls axes_visible="true" grid_divisions="10" grid_extent_m="10" grid_style="0" grid_visible="true" />
+            </scene3d>
+          </DockArea>
+          <DockSplitter count="2" orientation="|" sizes="0.5;0.5">
+            <DockArea id="monogs-image-area" name="RGB input">
+              <scene2d version="1">
+                <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="RGB input" layer_kind="image" object_type="kImage" order="0" topic_name="/monoGS/rgb" visible="true">
+                  <scene2d_layer rectify_enabled="false" />
+                </layer>
+                <view pan_x="0" pan_y="0" zoom="1" />
+              </scene2d>
+            </DockArea>
+            <DockArea id="monogs-depth-area" name="Predicted depth (m)">
+              <scene2d version="1">
+                <layer dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Predicted depth (m)" layer_kind="depth" object_type="kImage" order="0" topic_name="/monoGS/depth" visible="true">
+                  <scene2d_layer colormap="turbo" invert="false" near_m="0" far_m="5" opacity="1" />
+                </layer>
+                <view pan_x="0" pan_y="0" zoom="1" />
+              </scene2d>
+            </DockArea>
+          </DockSplitter>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab containers="1" id="monogs-metrics-tab" tab_name="SLAM metrics">
+      <Container>
+        <DockSplitter count="2" orientation="-" sizes="0.5;0.5">
+          <DockSplitter count="3" orientation="|" sizes="0.333333;0.333333;0.333334">
+            <DockArea id="monogs-metric-area-0" name="ATE RMSE (m)">
+              <plot id="monogs-metric-plot-0" line_width="1.5" mode="TimeSeries" style="Lines" title="ATE RMSE (m)" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#e15759" field="data" markers_visible="true" topic="/monoGS/metrics/ate_rmse_m" visible="true" />
+              </plot>
+            </DockArea>
+            <DockArea id="monogs-metric-area-1" name="Processed frame rate (Hz)">
+              <plot id="monogs-metric-plot-1" line_width="1.5" mode="TimeSeries" style="Lines" title="Processed frame rate (Hz)" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#59a14f" field="data" markers_visible="true" topic="/monoGS/metrics/fps" visible="true" />
+              </plot>
+            </DockArea>
+            <DockArea id="monogs-metric-area-2" name="Frontend timing (ms)">
+              <plot id="monogs-metric-plot-2" line_width="1.5" mode="TimeSeries" style="Lines" title="Frontend timing (ms)" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#4e79a7" field="data" markers_visible="true" topic="/monoGS/metrics/data_ms" visible="true" />
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#f28e2b" field="data" markers_visible="true" topic="/monoGS/metrics/tracking_ms" visible="true" />
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#76b7b2" field="data" markers_visible="true" topic="/monoGS/metrics/frontend_ms" visible="true" />
+              </plot>
+            </DockArea>
+          </DockSplitter>
+          <DockSplitter count="3" orientation="|" sizes="0.333333;0.333333;0.333334">
+            <DockArea id="monogs-metric-area-3" name="Tracking loss">
+              <plot id="monogs-metric-plot-3" line_width="1.5" mode="TimeSeries" style="Lines" title="Tracking loss" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#b07aa1" field="data" markers_visible="true" topic="/monoGS/metrics/tracking_loss" visible="true" />
+              </plot>
+            </DockArea>
+            <DockArea id="monogs-metric-area-4" name="Gaussian count">
+              <plot id="monogs-metric-plot-4" line_width="1.5" mode="TimeSeries" style="Lines" title="Gaussian count" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#edc949" field="data" markers_visible="true" topic="/monoGS/metrics/gaussian_count" visible="true" />
+              </plot>
+            </DockArea>
+            <DockArea id="monogs-metric-area-5" name="Progress (frames / keyframes)">
+              <plot id="monogs-metric-plot-5" line_width="1.5" mode="TimeSeries" style="Lines" title="Progress (frames / keyframes)" tracker_enabled="true">
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#4e79a7" field="data" markers_visible="true" topic="/monoGS/metrics/frame_idx" visible="true" />
+                <curve dataset_id="1" dataset_path="pj-stream://monogs" dataset_source="[stream] ROS 2 Topic Subscriber" color="#f28e2b" field="data" markers_visible="true" topic="/monoGS/metrics/keyframe_count" visible="true" />
+              </plot>
+            </DockArea>
+          </DockSplitter>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab containers="1" id="monogs-comparison-tab" tab_name="Trajectory comparison (GT green / estimate blue)">
+      <Container>
+        <DockSplitter count="1" orientation="-" sizes="1.0">
+          <DockArea id="monogs-gt-overlay" name="Trajectory X–Y (metres): ground truth (green) / estimate (blue)">
+            <plot id="monogs-trajectory-xy" line_width="2.0" mode="XYPlot" style="Lines" title="Trajectory: X vs Y (metres)" tracker_enabled="true">
+              <curve color="#1f77e5" markers_visible="false" name="Estimated" visible="true" x_dataset_id="1" x_dataset_path="pj-stream://monogs" x_dataset_source="[stream] ROS 2 Topic Subscriber" x_topic="/monoGS/trajectory_xy/estimated" x_field="x" y_dataset_id="1" y_dataset_path="pj-stream://monogs" y_dataset_source="[stream] ROS 2 Topic Subscriber" y_topic="/monoGS/trajectory_xy/estimated" y_field="y" />
+              <curve color="#2bcc40" markers_visible="false" name="Ground truth" visible="true" x_dataset_id="1" x_dataset_path="pj-stream://monogs" x_dataset_source="[stream] ROS 2 Topic Subscriber" x_topic="/monoGS/trajectory_xy/ground_truth" x_field="x" y_dataset_id="1" y_dataset_path="pj-stream://monogs" y_dataset_source="[stream] ROS 2 Topic Subscriber" y_topic="/monoGS/trajectory_xy/ground_truth" y_field="y" />
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <currentTabIndex index="0" />
+  </tabbed_widget>
+  <data_processors />
+  <previouslyLoaded_StreamingSources>
+    <streamInfo id="monogs" source_name="ROS 2 Topic Subscriber">
+      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/monoGS/cloud","type":"sensor_msgs/msg/PointCloud2"},{"name":"/monoGS/trajectory","type":"nav_msgs/msg/Path"},{"name":"/monoGS/rgb","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/depth","type":"sensor_msgs/msg/Image"},{"name":"/monoGS/metrics/frame_idx","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/data_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/frontend_ms","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/gaussian_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/keyframe_count","type":"std_msgs/msg/Float64"},{"name":"/monoGS/metrics/ate_rmse_m","type":"std_msgs/msg/Float64"},{"name":"/monoGS/trajectory_xy/estimated","type":"geometry_msgs/msg/Point"},{"name":"/monoGS/trajectory_xy/ground_truth","type":"geometry_msgs/msg/Point"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
+      <dataset display_offset_ns="0" timeline_order="0" />
+    </streamInfo>
+  </previouslyLoaded_StreamingSources>
+  <left_panel_state sources_tab="stream" streaming_buffer="999" streaming_source="ROS 2 Topic Subscriber" />
+  <curve_list_state custom_filter="" datasets_filter="" show_topics="true" show_values="false" />
+</root>

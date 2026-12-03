@@ -4,3 +4,6 @@
 [submodule "UniDepth"]
 	path = UniDepth
 	url = https://github.com/jagennath-hari/UniDepth
+[submodule "PlotJuggler"]
+	path = PlotJuggler
+	url = https://github.com/PlotJuggler/PlotJuggler.git

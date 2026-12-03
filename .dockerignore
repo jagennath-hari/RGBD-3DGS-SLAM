@@ -1,0 +1,17 @@
+.git
+**/.git
+.agents
+.codex
+.aws
+**/__pycache__
+**/*.pyc
+**/.venv
+**/build
+**/*.egg-info
+**/datasets
+**/results
+**/neural_depth
+data
+output
+.cache
+assets

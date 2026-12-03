@@ -1,0 +1,353 @@
+# Docker deployment
+
+Linux x86_64 with an NVIDIA GPU. Install Docker Engine with Buildx and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+on the host. Run the launcher as your regular user with Docker access, without
+sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
+needed. A compatible NVIDIA driver is required to run SLAM.
+
+The initial stack is Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
+PyTorch 2.4.1, torchvision 0.19.1 and xformers 0.0.28.post1. This meets UniDepth's
+PyTorch minimum and uses PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
+It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
+
+## Build and run
+
+From the repository root:
+
+```bash
+git submodule update --init --recursive
+./scripts/start.sh --headless
+```
+
+The default config subscribes to the ROS camera topics in `config/ros.yaml`.
+Edit that file to match your camera. The launcher uses host networking, so DDS
+shares the host network. Match `ROS_DOMAIN_ID` and `RMW_IMPLEMENTATION` to your
+ROS deployment. Host camera drivers may publish topics independently; direct
+USB/RealSense passthrough is not configured by this launcher.
+The container also uses `--pid host` and `--ipc host`, sharing the host process
+and IPC namespaces and host shared memory. There is no separate `--shm-size` setting.
+
+For the existing GUI, run from an X11 or XWayland desktop with `xauth` installed:
+
+```bash
+./scripts/start.sh --gui
+```
+
+The launcher copies the current X11 authentication cookie into a temporary file
+and removes it on exit. It does not change global X server permissions. Native
+Wayland and remote desktop forwarding are not configured.
+
+## PlotJuggler viewer
+
+PlotJuggler runs inside Docker; no host PlotJuggler installation is required.
+Use the same X11/XWayland desktop and host `xauth` setup as the Open3D viewer:
+
+```bash
+git submodule update --init PlotJuggler
+./scripts/start.sh --viewer plotjuggler --config config/tum.yaml
+```
+
+For live ROS input, omit `--config` or select `config/ros.yaml`. Viewer choices
+are `--viewer none` (default), `--viewer open3d` (equivalent to `--gui`) and
+`--viewer plotjuggler`. Display options follow command-line order; the last one
+wins. With PlotJuggler selected, MonoGS always runs with `--headless`.
+
+The launcher builds an additional `rgbd-3dgs-slam/plotjuggler` image on top of
+the SLAM runtime. `PlotJuggler/` is an upstream submodule pinned to release
+4.2.1. The image installs that version's official Linux Debian package instead
+of compiling Qt and the full application from source. The package includes an
+isolated Qt runtime. `config/plotjuggler/releases.env` pins SHA256 digests for
+the application, ROS CDR parser and ROS 2 Topic Subscriber plugins. The plugin
+bundle includes its Humble implementation; older PJ3 ROS plugins are not used.
+The Docker build checks the app version against the submodule's `versions.env`.
+Updating the submodule alone does not rebuild its source: update the release
+artifact pins together when selecting another PlotJuggler release.
+
+The default layout at `config/plotjuggler/monogs.pj4.xml` starts ROS streaming.
+The first tab shows the colored Gaussian centers, trajectory as RGB coordinate
+frames, input RGB image and a metric-depth heatmap (initial range 0–5 metres;
+adjust Near/Far in the depth layer for larger scenes). The second tab plots ATE,
+frame rate, frontend timing, tracking loss, Gaussian count and frame/keyframe
+progress. Coordinate frames use all three axes rather than a single arrow;
+these are axis triads, not camera frustums.
+
+| Topic | Message / units | Meaning |
+| --- | --- | --- |
+| `/monoGS/cloud` | `sensor_msgs/PointCloud2` | Gaussian centers and colors, on map updates |
+| `/monoGS/trajectory` | `nav_msgs/Path` | Estimated camera poses in the `map` frame |
+| `/monoGS/rgb` | `sensor_msgs/Image`, `rgb8` | Current RGB frame used by tracking |
+| `/monoGS/depth` | `sensor_msgs/Image`, `32FC1` | Depth supplied to SLAM, in metres; UniDepth predictions for TUM |
+| `/monoGS/metrics/ate_rmse_m` | `std_msgs/Float64`, metres | Aligned keyframe trajectory translation RMSE |
+| `/monoGS/metrics/fps` | `std_msgs/Float64`, Hz | Processed-frame rate, including waits between frontend steps |
+| `/monoGS/metrics/data_ms` | `std_msgs/Float64`, ms | Frame loading, depth inference/cache read and camera construction |
+| `/monoGS/metrics/tracking_ms` | `std_msgs/Float64`, ms | Pose tracking, synchronized with CUDA |
+| `/monoGS/metrics/frontend_ms` | `std_msgs/Float64`, ms | Active frontend work through tracking; excludes later mapping requests, ATE plotting and waits |
+| `/monoGS/metrics/tracking_loss` | `std_msgs/Float64` | Final tracking-iteration loss; not an accuracy percentage |
+| `/monoGS/metrics/gaussian_count` | `std_msgs/Float64` | Gaussian count from the latest backend synchronization |
+| `/monoGS/metrics/keyframe_count` | `std_msgs/Float64` | Current keyframe count |
+| `/monoGS/metrics/frame_idx` | `std_msgs/Float64` | Current processed frame index |
+
+ATE telemetry is computed independently of result-file saving, every five
+keyframes and once at completion. It needs at least three nondegenerate poses
+and is available for TUM, Replica and EuRoC, which provide ground truth. Live
+camera sessions do not publish a fabricated ATE value. Alignment matches the
+existing evo evaluation: rigid alignment for RGB-D, with scale correction for
+monocular runs. Samples represent the current keyframe trajectory, not an
+unaligned instantaneous error for every image.
+
+`Telemetry` in `config/tum.yaml` and `config/ros.yaml` controls publication:
+`enabled`, `image_every_n_frames` (default 1), and `ate_every_n_keyframes`
+(default 5), `history_csv` and the fallback `history_dir`. Image serialization is skipped unless a subscriber is present.
+RGB and depth share a publication timestamp; scalar plots use arrival time.
+Scalar topics retain their latest value for late subscribers. The layout uses
+PlotJuggler's native maximum live buffer of 999 seconds (16 minutes 39 seconds).
+This remains a rolling window and also applies to images and clouds, subject
+to the viewer's existing memory limits. The unmodified viewer does not provide
+unlimited live scalar history.
+
+MonoGS also saves every published metric to `metrics.csv` in the run's results
+directory, independently of the live buffer. Load that CSV in PlotJuggler to
+review the full run after it finishes. Its `time` column is elapsed seconds;
+rows hold the latest known metric values between updates, with `nan` before a
+metric's first observation. CSV history is written when
+`Telemetry.history_csv` is true (the default). If result-file saving is disabled,
+a unique telemetry directory is created beneath the configured results path
+(or `results/` when no path was supplied).
+The ROS depth topic carries input sensor depth when a live camera provides it;
+it is not labelled as a neural prediction in that case.
+
+The cloud is a point representation, not Gaussian splat rendering. The full
+cloud, depth images and trajectory use canonical ROS objects; the scalar array
+clamp does not truncate these rendered objects. No bridge or additional host
+service is required. Discovery can take a few seconds. Saved-layer warnings
+before data arrives describe deferred restores; layers fill after the source
+and their first samples become available.
+
+### Ground-truth trajectory comparison
+
+A third tab uses a native **X–Y plot**, with X horizontally and Y vertically
+in metres, overlaying the estimated trajectory (blue) and ground truth (green).
+The topics `/monoGS/trajectory_xy/estimated` and
+`/monoGS/trajectory_xy/ground_truth` publish `geometry_msgs/Point`; each curve
+pairs the `x` and `y` fields of the same topic. No PlotJuggler changes are needed.
+
+The comparison freezes the first successful ATE alignment (rigid for RGB-D,
+including scale correction for monocular runs). It appends newly processed
+positions at the ATE cadence and at completion. Historical points are not revised
+when the backend refines old poses. ATE metrics continue to use a fresh alignment
+on every evaluation. The plot appears once enough nondegenerate keyframes are
+available; sessions without ground truth leave it empty.
+
+Like the other native curves, the live X–Y plot retains the configured 999-second
+buffer; it does not retain an unlimited trajectory history.
+
+Closing PlotJuggler stops SLAM. If SLAM finishes normally, the viewer stays open
+for inspection; if either process fails, the container stops. Ctrl+C stops both.
+Qt settings and installed extensions persist below the selected `--cache`
+directory. Save customized layouts to `/output` to keep them on the host.
+The saved layout is source-bound and reconnects its selected ROS topics at
+startup. If no data appears, use the Stream panel to check the ROS 2 Topic
+Subscriber and the two topic names; also check `ROS_DOMAIN_ID`.
+
+Image and metric publication lives in standalone MonoGS's
+`utils/ros_telemetry.py`, called by `utils/slam_frontend.py`. Commit and push
+those changes from `/home/user/MonoGS`, then update this repository's MonoGS
+submodule reference before building the image. UniDepth needs no changes.
+SLAM pause/resume controls are not exposed by this integration yet.
+
+### Host Codex integration
+
+Codex runs on the host using your existing sign-in. It connects over stdio to
+PlotJuggler's MCP server inside Docker:
+
+```text
+Host Codex → scripts/plotjuggler-mcp.sh → docker exec → PlotJuggler MCP
+```
+
+Install Codex CLI on the host. The bridge also needs Python 3 and Docker access.
+Start a viewer in one terminal:
+
+```bash
+./scripts/start-tum-fr3-office.sh --output output/fr3-office
+# or ./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
+```
+
+In a second terminal, launch Codex with MCP connected automatically:
+
+```bash
+./scripts/codex.sh
+```
+
+The script opens the host sign-in flow if needed and configures the MCP bridge
+for that launch. It leaves `~/.codex/config.toml` unchanged. Codex starts in the
+checkout directory and accepts options or an initial prompt:
+
+```bash
+./scripts/codex.sh "Read FPS, tracking time and data-processing time from the live session and plot them."
+```
+
+Use `/mcp` to check the connection. Ask Codex to inspect the live topics, read
+measured FPS and timing values, and create plots in a new tab. Paths passed to
+PlotJuggler are container paths: `/output` for results and `/data` for datasets.
+
+The default container name is `rgbd-3dgs-slam`. Set `CONTAINER_NAME` in
+`config/docker.env` or use the same environment override for the launcher and
+bridge. The viewer must remain running while Codex uses its tools.
+
+For use with plain `codex` instead of the launcher, register the bridge once:
+
+```bash
+codex mcp add plotjuggler -- "$PWD/scripts/plotjuggler-mcp.sh"
+```
+
+For persistent custom timeouts, use `config/plotjuggler/codex.toml.example`
+instead, replacing the example path with your checkout's path.
+The Python adapter handles the initialization compatibility between
+PlotJuggler 4.2.1 and Codex 0.172. Authentication stays on the host; the bridge
+requires no API keys, credential mounts, or Codex installation in the image.
+
+## TUM dataset
+
+For the TUM office sequence, select the supplied config. The launcher downloads
+and extracts `rgbd_dataset_freiburg3_long_office_household` into `data/` if it is
+missing, then reuses it on later launches:
+
+```bash
+./scripts/start.sh --gui --config config/tum.yaml
+```
+
+To run the Freiburg 3 office sequence with PlotJuggler:
+
+```bash
+./scripts/start-tum-fr3-office.sh --output output/fr3-office
+```
+
+To run the Freiburg 1 desk sequence with PlotJuggler:
+
+```bash
+./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
+```
+
+This downloads `rgbd_dataset_freiburg1_desk` into `data/` on the first run
+and reuses it afterwards. It uses `config/tum-fr1-desk.yaml` and accepts the
+same options as `start.sh`, for example `--headless` or `--output output/fr1-desk`.
+
+To use another host directory:
+
+```bash
+./scripts/start.sh --headless --config config/tum.yaml \
+  --data /path/to/tum --output /path/to/results
+```
+
+Before opening the GUI, the TUM loader estimates fixed intrinsics from the
+first five frames. Set `Dataset.intrinsics_calibration_frames` in `config/tum.yaml`
+to change this positive count (use `1` for the shortest calibration). After this
+short calibration, depth is inferred only when MonoGS requests each frame, using
+the same fixed intrinsics as tracking. Separate progress bars show calibration
+and depth generation during SLAM; the full sequence is not preprocessed first.
+
+Generated metric depths are stored as float32 `.npy` files in `neural_depth/`.
+Repeated frame access during the same run reuses those files. A new run
+regenerates depth as needed so changes to the model or calibration do not reuse
+stale results. Existing files are not deleted at startup. UniDepth remains on
+the GPU while frames are being processed alongside MonoGS, so this mode uses
+more GPU memory during tracking than the previous full preprocessing pass.
+
+Automatic download applies to the bundled `config/tum.yaml` and
+`config/tum-fr1-desk.yaml` configs and is skipped for
+live ROS configs and `--shell`. The host needs `tar` and either `curl` or `wget`.
+Downloads are extracted in a temporary directory and moved into place after
+checking the required index files and image directories. An existing incomplete
+sequence is left untouched; move it aside and relaunch for a fresh download.
+
+Additional options:
+
+```bash
+./scripts/start.sh --shell                # Interactive Bash with ROS and Python
+./scripts/start.sh --headless --config config/tum.yaml -- --eval
+./scripts/start.sh --help
+```
+
+The launcher runs Docker with `--privileged`, GPU access and host networking.
+
+Every launch builds the three SLAM images in order, plus the PlotJuggler image
+when selected, reusing Docker's cached layers
+where inputs are unchanged. A failed build stops the launch.
+
+The script resolves repository paths from its own location. Paths supplied in
+arguments are relative to your current directory. No Compose file is required.
+Use Ctrl+C to stop the application; containers are removed when they exit.
+
+## Files and permissions
+
+- `docker/Dockerfile.base` installs runtime libraries, ROS and Python packages.
+- `docker/Dockerfile.build` uses the matching CUDA development image to compile
+  extension wheels, and copies the MonoGS application source.
+- `docker/Dockerfile.runtime` copies the wheels and application onto the base.
+  Compilers and CUDA headers are left in the builder image.
+- `docker/Dockerfile.plotjuggler` adds the optional official PlotJuggler release
+  package and ROS 2 plugins to the runtime. No PlotJuggler source changes or
+  application compilation are needed.
+- `config/docker.env` holds image names, CUDA images, CUDA architecture targets,
+  compilation parallelism, shared memory size and the ROS domain.
+- `config/requirements-docker.txt` contains selected inference dependencies.
+  The legacy install script and full training/development dependency list are
+  not used. NumPy stays at 1.26.4 for the ROS `cv_bridge` binary ABI and MonoGS
+  loaders, instead of upstream's full training environment's NumPy 2.x requirement.
+  Direct dependencies are pinned; transitive and apt packages are not
+  a fully locked environment. CUDA tags can be replaced with digest references
+  through the environment settings.
+
+The image creates `appuser` with the invoking user's UID/GID. Each launch
+passes the current IDs to the runtime build, so Docker rebuilds the user layer
+when they change.
+Installed code remains root-owned; mounted results and model caches are owned
+by your host user. Supplementary host groups are passed to the container.
+
+Default host mounts (created on demand):
+
+| Host | Container | Purpose |
+| --- | --- | --- |
+| `data/` or `--data` | `/data` | Datasets, including generated neural depth maps |
+| `output/` or `--output` | `/output` | Results when enabled in the SLAM config |
+| `.cache/docker/` or `--cache` | `/home/appuser/.cache` | Hugging Face, Torch, and other caches |
+| Selected config's parent directory | `/config` (read-only) | SLAM YAML and sibling files |
+
+Model weights download on first use; internet access is needed until all model
+caches are populated. MonoGS uses `torch.hub.load(..., source="local")` with the
+UniDepth submodule's `hubconf.py` and bundled V2 configuration. It does not fetch
+moving source code from GitHub at runtime. The upstream Hub entrypoint still
+downloads `pytorch_model.bin` from Hugging Face, using the persistent cache.
+The previous historical model revision pin is no longer used.
+
+Keep dataset mounts writable because the loader generates `neural_depth`
+alongside the input data. Results are saved only when enabled in the YAML.
+`--output` overrides `Results.save_dir` without enabling results.
+
+SLAM YAML paths, including `inherit_from`, resolve relative to
+`/opt/RGBD-3DGS-SLAM/MonoGS`. Use built-in paths such as
+`configs/live/ROS.yaml`, absolute `/config/...` for sibling config files, and
+`/data/...` for datasets. The two supplied configs illustrate these conventions.
+
+## MonoGS changes
+
+The MonoGS submodule's `feat/docker` branch adds mutually exclusive `--headless`
+and `--gui` flags, plus `--output`. Explicit display flags override live-mode and
+evaluation defaults. Without a display flag the application retains its
+existing behavior.
+
+The UniDepth submodule's `feat/docker` branch merges upstream `main` through
+`8d8cfe4` (all nine upstream commits missing from the original fork). Merge
+conflicts use upstream's requirements, demo, ignore rules and demo asset. The
+manual decoder backport is replaced by the full upstream update. MonoGS loads
+the current V2 model through Torch Hub and sets it to evaluation mode.
+
+Commit and push changes in each modified submodule first, then commit its
+updated reference in this repository. Use the `MonoGS/` and `UniDepth/` submodule
+checkouts inside this repository.
+
+A full SLAM run needs a working host GPU driver and camera topics or a prepared
+dataset. `MAX_JOBS=2` limits CUDA build memory use by default. Increase it if the
+build host has sufficient memory. GPU architectures can be changed through
+`TORCH_CUDA_ARCH_LIST`, but must be supported by CUDA 12.1 and PyTorch.

@@ -1,0 +1,15 @@
+inherit_from: configs/rgbd/tum/fr1_desk.yaml
+Dataset:
+  intrinsics_calibration_frames: 5
+  dataset_path: /data/rgbd_dataset_freiburg1_desk
+Results:
+  save_dir: /output
+  use_gui: False
+  use_wandb: False
+
+Telemetry:
+  enabled: True
+  image_every_n_frames: 1
+  ate_every_n_keyframes: 5
+  history_csv: True
+  history_dir: /output
