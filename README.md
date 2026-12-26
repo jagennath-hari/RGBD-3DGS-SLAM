@@ -35,8 +35,9 @@ conda env create -f environment.yml
 This branch integrates [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
 through a [pinned fork](https://github.com/jagennath-hari/SplatSLAM).
 The launcher takes RGB frames and timestamps. [UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth)
-predicts metric depth and camera intrinsics from each image. The tracker
-estimates camera motion by rendering the existing Gaussian map, then the
+predicts metric depth and camera intrinsics from each image. A
+[differentiable CUDA tracker](docs/raster-tracking.md) estimates camera
+motion by rendering RGB and depth from the existing Gaussian map, then the
 mapper inserts, optimizes and prunes Gaussians. Every optimization step uses
 RGB and predicted depth. No calibration file, sensor depth or ground-truth
 trajectory is mounted.
@@ -59,7 +60,10 @@ camera prediction. The first run builds a plan on the selected GPU. Use
 `--depth-backend pytorch` for the original model. See the
 [performance and tracking measurements](docs/tensorrt-tuning.md) before
 comparing trajectories or choosing another precision profile.
-See the [Docker guide](docker/README.md#online-splatslam) and
+For a fixed lens, `./scripts/start-splatslam.sh --fixed-camera` estimates
+one camera from the first five RGB frames and uses it to condition depth
+and rendering. See the [matched MonoGS comparison](docs/monogs-comparison.md),
+[Docker guide](docker/README.md#online-splatslam) and
 [online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).
 
 ## Docker deployment

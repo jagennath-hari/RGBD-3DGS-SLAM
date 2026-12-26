@@ -10,7 +10,7 @@ be compared directly with this replay.
 ## Scope and checkout
 
 The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
-at [b03868d](https://github.com/jagennath-hari/SplatSLAM/tree/b03868d8acb43b49aaffeedd339735f70ff89bb9).
+at [c5e6973](https://github.com/jagennath-hari/SplatSLAM/tree/c5e6973056b053d4574da8c4bb6ba3a094584ed3).
 It adds an online mapper and a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
 at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
 identifies the project as MIT licensed. This revision has no standalone license file.
@@ -43,7 +43,7 @@ calibration files or MonoGS prediction cache are read.
 
 The design draws on [MonoGS pose and exposure tracking](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L140-L209)
 and its [RGB-D tracking loss](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_utils.py#L87-L121).
-The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/b03868d8acb43b49aaffeedd339735f70ff89bb9/gaussian_splatting_slam/raster_tracking.py)
+The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/raster_tracking.py)
 runs before each mapping update after initialization.
 
 1. Define the origin at the first camera. Start the next pose at the previous
@@ -56,7 +56,8 @@ runs before each mapping update after initialization.
    and rotations about the current camera centre. Differentiating through
    the transformed Gaussians gives both translation and rotation gradients
    while keeping the map fixed.
-3. Rasterize RGB and camera-axis depth together at half resolution. Keep
+3. Rasterize RGB and camera-axis depth together at half resolution with the
+   [tracking CUDA extension](raster-tracking.md). Keep
    equal-depth groups in stable compositing order during a local solve.
    The depth feature retains the actual projected z. Normalize by opacity.
 4. Optimize the six motion parameters and exposure gain and bias with Adam.
@@ -72,7 +73,7 @@ relocalization or live ROS ingestion.
 
 ### Map updates
 
-The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/b03868d8acb43b49aaffeedd339735f70ff89bb9/gaussian_splatting_slam/online.py)
+The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/online.py)
 uses the fork's metric Splatfacto model, Gaussian learning rates and RGB-D
 objective. A causal update loop replaces the original full-dataset sampler
 and periodic split callbacks.
@@ -106,7 +107,7 @@ and periodic split callbacks.
 
 The [audit script](../tests/verify-splatslam-replay.py) checks every input
 timestamp against the trajectory, proper rigid transforms, tracking losses,
-step counts, the replay window, Gaussian insertions and removals, and final
+coverage, median tracking time, step counts, the replay window, Gaussian insertions and removals, and final
 artifacts. Run it with Python 3.8+ against a completed full replay.
 
 ```bash
@@ -115,6 +116,10 @@ python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
 ```
 
 ### Freiburg 3 office results
+
+See the [CUDA tracker evaluation](raster-tracking.md#full-sequence-results) for the latest
+image quality, offline trajectory errors, repeatability and latency measurements.
+The results below use earlier revisions.
 
 The [full replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/0f710796ed152457f2e1d3154b0162fc9e7babd8)
 passed the audit using an RGB-only dataset directory and one RTX A6000.
@@ -248,7 +253,7 @@ when building the reproduction image. The comparison below uses the parent
 | Other dependencies | Selected UniDepth inference packages | nerfacc 0.5.2, viser 0.1.21, protobuf ≤3.20.3 excluding 3.20.0 | Full [UniDepth training requirements](https://github.com/lpiccinelli-eth/UniDepth/blob/ca501ce2c621132d62090e6b1e4805b2d79593f4/requirements.txt) also require protobuf ≥4.25.3, Torch ≥2.4 and NumPy ≥2. The [builder](../docker/Dockerfile) deliberately skips them. |
 
 **Stage 4 build.** The [isolated Dockerfile](../docker/splatslam/Dockerfile)
-compiles the legacy extension in a CUDA 11.8 development stage. The final
+compiles the legacy extension and `_splatslam_rgbd` in a CUDA 11.8 development stage. The final
 stage uses the CUDA base image with the prebuilt module installed as
 `gsplat.csrc`, which [gsplat's loader](https://github.com/nerfstudio-project/gsplat/blob/v0.1.3/gsplat/cuda/_backend.py#L54-L97)
 tries first. The [launcher](../scripts/start-splatslam.sh) can verify this

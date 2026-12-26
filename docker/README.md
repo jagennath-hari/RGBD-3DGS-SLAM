@@ -34,8 +34,9 @@ A pipe carries timestamped RGB, predicted depth and estimated camera intrinsics.
 The mapper has no dataset mount. No display or host ROS environment is required.
 
 - `--build-only` builds the images without inference or training.
-- `--check` runs UniDepthV2 on synthetic input and checks the stream, raster tracking,
-  depth gradients, visibility, optimizer state and bounded mapping. No dataset
+- `--check` runs UniDepthV2 on synthetic input and checks the stream, CUDA
+  compositing, six-axis camera gradients, RGB and depth tracking, visibility,
+  optimizer state and bounded mapping. No dataset
   is needed. Weights download at first use.
 - `--gpu 1` selects device 1 for both containers. The default is 0.
 - `--cache` sets the mapper cache (default `.cache/splatslam`). The separate
@@ -86,10 +87,24 @@ the last frame. Frame selection and computation are independent.
 | `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
 | `--frames` | All | Optional limit for a short debug replay |
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion and exposure per frame after the first |
+| `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame |
 | `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
 
-The first frame defines the world origin. In the default run the mapper
+The first frame defines the world origin. Each later image gets one depth
+prediction and one output pose. At the default `--tracking-steps 12`, the
+tracker can refine its pose estimate 12 times against the same RGB and
+predicted depth. It scores the final correction with one more render and
+keeps the lowest supported loss. See the [tracking benchmarks](../docs/raster-tracking.md).
+
+With `--fixed-camera` the predictor buffers up to five images before the
+first mapping update. It processes those images again with the shared
+camera and uses its rays for every subsequent depth prediction. No images
+are skipped. Both tracker and mapper receive the same intrinsics. This
+mode assumes a fixed lens. See the [MonoGS comparison](../docs/monogs-comparison.md)
+for the evaluation protocol and accuracy results.
+
+In the default run the mapper
 performs 10,400 updates. Both pose tracking and mapping use RGB and predicted
 depth. The launcher accepts `--mode rgbd` for compatibility.
 
@@ -124,9 +139,10 @@ Coverage reports the fraction scored. These measurements cannot establish
 absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 
 The [Dockerfile](splatslam/Dockerfile) installs the [locked dependencies](splatslam/requirements.lock)
-and compiles gsplat 0.1.3 in the CUDA development stage. The runtime copies
-the virtual environment and compiled extension into a CUDA base image.
-BuildKit caches the compiler layer independently of changes to the plugin and
+and compiles gsplat 0.1.3 and the SplatSLAM RGB-D tracker in separate layers
+of the CUDA development stage. The runtime copies the virtual environment and
+both compiled extensions into a CUDA base image. BuildKit caches the compiler
+layers independently of changes to the Python plugin and
 experiment scripts. `MAX_JOBS` limits compiler parallelism. The default
 `TORCH_CUDA_ARCH_LIST` includes SM 8.6 and 8.9. To build only for an RTX 4070,
 use `TORCH_CUDA_ARCH_LIST=8.9 ./scripts/start-splatslam.sh`. Operating system
