@@ -55,13 +55,19 @@ def local_motion(a, b, lag):
     return dict(lag_frames=lag, windows=len(a) - lag, **pose_differences(relative_a, relative_b))
 
 
-def compare(reference, candidate, lag=30):
+def compare(reference, candidate, lag=30, *, allow_tracker_change=False, allow_camera_change=False):
     ref, times, a = load(reference)
     run, stamps, b = load(candidate)
     if times != stamps:
         raise ValueError("RGB timestamps differ")
+    if allow_tracker_change or allow_camera_change:
+        if ref.get("depth_backend", "pytorch") != run.get("depth_backend", "pytorch"):
+            raise ValueError("Different depth_backend in tracking or camera comparison")
+    if not allow_tracker_change and ref["splatslam"] != run["splatslam"]:
+        raise ValueError("Different splatslam")
+    if not allow_camera_change and ref.get("intrinsics_source") != run.get("intrinsics_source"):
+        raise ValueError("Different intrinsics_source")
     for key in (
-        "splatslam",
         "unidepth",
         "weights",
         "seed",
@@ -76,6 +82,10 @@ def compare(reference, candidate, lag=30):
             raise ValueError(f"Different {key}")
     return dict(
         frames=len(times),
+        reference_splatslam=ref["splatslam"],
+        candidate_splatslam=run["splatslam"],
+        reference_camera=ref.get("intrinsics_source"),
+        candidate_camera=run.get("intrinsics_source"),
         reference=ref.get("depth_backend", "pytorch"),
         candidate=run.get("depth_backend", "pytorch"),
         **pose_differences(a, b),
@@ -88,9 +98,26 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument(
+        "--allow-camera-change",
+        action="store_true",
+        help="Allow a different intrinsics policy with the same depth backend",
+    )
+    parser.add_argument(
+        "--allow-tracker-change",
+        action="store_true",
+        help="Allow different SplatSLAM revisions and require matching depth backends",
+    )
+    parser.add_argument(
         "--lag", type=int, default=30, help="Local motion interval in replay frames (default 30)"
     )
     args = parser.parse_args()
     if args.lag < 1:
         parser.error("--lag must be positive")
-    print(json.dumps(compare(args.reference, args.candidate, args.lag), indent=2, allow_nan=False))
+    result = compare(
+        args.reference,
+        args.candidate,
+        args.lag,
+        allow_tracker_change=args.allow_tracker_change,
+        allow_camera_change=args.allow_camera_change,
+    )
+    print(json.dumps(result, indent=2, allow_nan=False))

@@ -4,7 +4,7 @@ import argparse
 import json
 import math
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 
 
 def require(condition, problem):
@@ -35,12 +35,16 @@ def verify(run, index):
     require(len(rows) == len(stamps) == report["frames"] > 1, "Incomplete RGB sequence")
     count = added = removed = unsupported = 0
     losses = []
+    tracking_ms = []
+    fixed_camera = report.get("intrinsics_source", "").startswith("UniDepthV2 fixed")
     for i, (stamp, row) in enumerate(zip(stamps, rows)):
         require(row["timestamp"] == stamp and row["index"] == i, f"RGB mismatch at row {i}")
         require(rigid(row["world_from_cv"]), f"Invalid rigid pose at row {i}")
         require(
             all(math.isfinite(x) and x > 0 for x in row["intrinsics"]), f"Invalid camera at {i}"
         )
+        if fixed_camera:
+            require(row["intrinsics"] == rows[0]["intrinsics"], f"Fixed camera changed at {i}")
         require(row["step"] == 60 + (i + 1) * report["mapping_steps"], f"Update mismatch at {i}")
         require(row["window"] == min(i + 1, report["window"]), f"Replay window mismatch at {i}")
         require(
@@ -48,10 +52,16 @@ def verify(run, index):
             f"Invalid mapping losses at {i}",
         )
         if i:
+            timing = row["ms"]
+            require(
+                len(timing) == 4 and all(math.isfinite(ms) and ms >= 0 for ms in timing),
+                f"Invalid stage timings at {i}",
+            )
+            tracking_ms.append(timing[2])
             require(
                 math.isfinite(row["tracking_initial"])
                 and 0 <= row["tracking_loss"] <= row["tracking_initial"]
-                and row["tracking_support"] > 0,
+                and row["tracking_support"] >= 0.025,
                 f"Invalid tracking result at {i}",
             )
             losses.append(row["tracking_loss"])
@@ -65,6 +75,10 @@ def verify(run, index):
         require(0 <= row["unsupported_pruned"] <= row["removed"], f"Invalid removals at {i}")
     require(
         count == report["gaussians"] and report["steps"] == rows[-1]["step"], "Final map mismatch"
+    )
+    require(
+        math.isclose(median(tracking_ms), report["median_ms"]["tracking"]),
+        "Reported median tracking time differs from the trajectory",
     )
     for name in ("map.pt", "last-frame.png", "last-frame-depth.png", "last-frame-depth-m.npy"):
         require((run / name).stat().st_size > 0, f"Missing {name}")
@@ -81,6 +95,14 @@ def verify(run, index):
                 median_tracking_loss=median(losses),
                 worst_tracking_loss=max(losses),
                 median_ms=report["median_ms"],
+                tracking_p95_ms=(
+                    quantiles(tracking_ms, n=100, method="inclusive")[94]
+                    if len(tracking_ms) > 1
+                    else tracking_ms[0]
+                ),
+                loop_seconds=report["mapping_seconds"],
+                loop_fps=len(rows) / report["mapping_seconds"],
+                sampled_device_peak_mib=report["sampled_device_peak_mib"],
             ),
             indent=2,
         )

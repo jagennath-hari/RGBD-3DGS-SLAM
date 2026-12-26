@@ -82,6 +82,28 @@ class ReplayComparisonTest(unittest.TestCase):
             (b / "metrics.json").write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "Different seed"):
                 compare(a, b)
+            report["seed"] -= 1
+            report["splatslam"] = "new"
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different splatslam"):
+                compare(a, b)
+            with self.assertRaisesRegex(ValueError, "Different depth_backend"):
+                compare(a, b, allow_tracker_change=True)
+            report["depth_backend"] = "pytorch"
+            (b / "metrics.json").write_text(json.dumps(report))
+            result = compare(a, b, allow_tracker_change=True)
+            self.assertEqual(result["reference_splatslam"], "a")
+            self.assertEqual(result["candidate_splatslam"], "new")
+            report["tracking_steps"] -= 1
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different tracking_steps"):
+                compare(a, b, allow_tracker_change=True)
+            report.update(tracking_steps=12, splatslam="a", intrinsics_source="fixed")
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different intrinsics_source"):
+                compare(a, b, allow_tracker_change=True)
+            result = compare(a, b, allow_camera_change=True)
+            self.assertEqual(result["candidate_camera"], "fixed")
 
 
 if __name__ == "__main__":

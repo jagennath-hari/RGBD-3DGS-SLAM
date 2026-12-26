@@ -21,6 +21,7 @@ Usage: scripts/start-splatslam.sh [options]
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
   --tracking-steps N  Pose updates per frame after initialization (default 12)
+  --fixed-camera  Estimate one camera from the first five selected RGB images
   --mapping-steps N   RGB-D updates per frame (default 4, plus 60 bootstrap updates)
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
@@ -37,6 +38,7 @@ backend=
 gpu=0
 steps=
 tracking_steps=12
+camera=()
 mapping_steps=
 mode=rgbd
 frames=
@@ -49,6 +51,7 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --fixed-camera) camera=(--fixed-camera); shift ;;
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
@@ -88,6 +91,7 @@ fi
 target=unidepth
 comparison=()
 if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
+    ((${#camera[@]} == 0)) || fail 'Fixed camera requires replay or --check'
     [[ $action == --probe-depth ]] || target=unidepth-trt
     comparison=("$action")
     if [[ -n $backend ]]; then
@@ -119,8 +123,9 @@ run=(docker run --rm --init --gpus "device=$gpu" --user "$host_uid:$host_gid"
      --cap-drop=ALL --security-opt=no-new-privileges)
 predict=("${run[@]}" -e "UNIDEPTH_REVISION=$depth_revision" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
 map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
-    "${predict[@]}" "$depth_image" --backend "$backend" --check
+    "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
     exec "${map_rgbd[@]}" "$image" python experiment.py --check
 fi
 
@@ -137,6 +142,6 @@ if ((${#comparison[@]})); then
         -u benchmark.py "${comparison[@]}" "${selection[@]}"
 fi
 # Only the predictor sees RGB. The mapper reads a bounded binary pipe and has no dataset mount.
-"${predict[@]}" "$depth_image" --backend "$backend" "${selection[@]}" | \
+"${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" "${selection[@]}" | \
     "${map_rgbd[@]}" -i -v "$out:/output" \
     "$image" python experiment.py --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"

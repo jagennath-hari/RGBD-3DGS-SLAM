@@ -3,6 +3,7 @@
 import argparse
 import os
 import time
+from itertools import chain, islice
 from pathlib import Path
 
 from stream import HEIGHT, WEIGHTS, WIDTH, finish, validate_intrinsics, write_frame
@@ -84,6 +85,7 @@ def main(pipe):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--backend", default="pytorch")
+    parser.add_argument("--fixed-camera", action="store_true")
     args = parser.parse_args()
     if args.backend.startswith("trt-"):
         torch.cuda.set_stream(torch.cuda.Stream())
@@ -95,18 +97,32 @@ def main(pipe):
     torch.cuda.reset_peak_memory_stats()
     count = 0
     with torch.inference_mode():
-        infer = model.infer
+        stream = iter(images(args))
+        fixed_k = None
+        if args.fixed_camera:
+            # Buffer only the initial observations. Reprocess them with
+            # the shared rays so every RGB frame still reaches the mapper.
+            initial = list(islice(stream, min(5, args.frames or 5)))
+            if not initial:
+                raise ValueError("No images for camera estimation")
+            cameras = [
+                model.infer(torch.from_numpy(rgb).permute(2, 0, 1))["intrinsics"].clone()
+                for _, rgb in initial
+            ]
+            fixed_k = torch.stack(cameras).mean(dim=0)
+            stream = chain(initial, stream)
+            print(f"Fixed camera estimated from {len(initial)} RGB images", flush=True)
         if use_graph:
             from cuda_graph import SlamGraph
 
-            infer = SlamGraph(model)
+            infer = SlamGraph(model, fixed_k)
             torch.cuda.empty_cache()
-        for stamp, rgb in images(args):
+        for stamp, rgb in stream:
             start = time.perf_counter()
-            # No input calibration or look-ahead. Use the camera predicted with this depth.
-            result = infer(torch.from_numpy(rgb).permute(2, 0, 1))
+            image = torch.from_numpy(rgb).permute(2, 0, 1)
+            result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
             depth = result["depth"][0, 0].float().cpu().numpy()
-            k = result["intrinsics"][0].float().cpu().numpy()
+            k = (result["intrinsics"] if fixed_k is None else fixed_k)[0].float().cpu().numpy()
             intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
             validate_intrinsics(intrinsics)
             elapsed = (time.perf_counter() - start) * 1000

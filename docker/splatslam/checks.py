@@ -2,13 +2,15 @@
 
 import io
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import torch
 from gaussian_splatting_slam.metric import depth_loss, render_depth
 from gaussian_splatting_slam.online import OnlineMapper, candidates, observation_masks, resize_map
-from gaussian_splatting_slam.raster_tracking import FrozenMap, track
+from gaussian_splatting_slam.raster_tracking import FrozenMap, _PoseTransform, track
+from gsplat._torch_impl import quat_to_rotmat
 from nerfstudio.cameras.cameras import Cameras
 
 from scene import MapTracker, make_view
@@ -89,8 +91,90 @@ class MetricChecks(unittest.TestCase):
     def test_raster_tracking(self):
         self.check_pose(tilted=True)
 
+    def test_pose_transform_against_autograd(self):
+        # A nonzero update exercises the rotation parameterization away from identity.
+        generator = torch.Generator(device="cuda").manual_seed(37)
+
+        def sample(cols):
+            return torch.randn((513, cols), generator=generator, device="cuda")
+
+        means = sample(3)
+        quats = torch.nn.functional.normalize(sample(4))
+        delta = self.pose.new_tensor([0.12, -0.08, 0.05, -0.07, 0.02, 0.13], requires_grad=True)
+        xyz, rotated = _PoseTransform.apply(means, quats, delta)
+        q = torch.nn.functional.normalize(torch.cat((delta.new_ones(1), delta[:3] / 2)), dim=0)
+        expected_xyz = means @ quat_to_rotmat(q[None])[0].T + delta[3:]
+        a, b = q[:1], q[1:].expand_as(quats[:, 1:])
+        c, d = quats[:, :1], quats[:, 1:]
+        expected_rotated = torch.cat(
+            (a * c - (b * d).sum(1, keepdim=True), a * d + c * b + torch.cross(b, d, dim=1)), 1
+        )
+        torch.testing.assert_close(xyz, expected_xyz)
+        torch.testing.assert_close(rotated, expected_rotated)
+        grads = sample(3), sample(4)
+        actual = torch.autograd.grad((xyz, rotated), delta, grads)[0]
+        reference = torch.autograd.grad((expected_xyz, expected_rotated), delta, grads)[0]
+        torch.testing.assert_close(actual, reference, rtol=2e-5, atol=2e-5)
+
     def test_coplanar_tracking(self):
         self.check_pose(tilted=False)
+
+    def test_six_axis_raster_gradient(self):
+        # Two overlapping, anisotropic splats at distinct depths. Sample an
+        # interior patch so neither sort order nor visibility changes under
+        # the small central-difference perturbations.
+        model = SimpleNamespace(
+            means=self.pose.new_tensor([[0.08, 0.05, 2.0], [-0.05, -0.03, 2.5]]),
+            scales=self.pose.new_tensor([[0.18, 0.12, 0.10], [0.19, 0.15, 0.11]]).log(),
+            quats=self.pose.new_tensor([[0.96, 0, 0, 0.28], [1, 0, 0, 0]]),
+            opacities=self.pose.new_zeros(2, 1),
+            features_dc=self.pose.new_tensor([[1.4, -1, -1], [-1.4, -1, 1]]),
+            features_rest=self.pose.new_zeros(2, 15, 3),
+            config=SimpleNamespace(sh_degree_interval=1, sh_degree=0),
+            step=0,
+        )
+        scene = FrozenMap(model, self.pose, (48, 48, 16, 16), 32, 32, downsample=1)
+
+        def objective(delta):
+            rgb, z, alpha = scene.render(delta)
+            patch = (slice(15, 19), slice(16, 20))
+            return (0.7 * rgb[patch][..., 0] + 0.2 * z[patch] + 0.13 * alpha[patch]).mean()
+
+        delta = self.pose.new_zeros(6, requires_grad=True)
+        gradient = torch.autograd.grad(objective(delta), delta)[0]
+        h = 5e-4
+        with torch.no_grad():
+            offsets = torch.eye(6, device=delta.device) * h
+            numeric = torch.stack([(objective(d) - objective(-d)) / (2 * h) for d in offsets])
+        torch.testing.assert_close(gradient, numeric, rtol=0.02, atol=0.002)
+
+    def test_depth_drives_forward_motion(self):
+        # A black, frontoparallel plane provides no RGB cue for forward motion.
+        self.batch["image"].zero_()
+        mapper = OnlineMapper()
+        mapper.extend(make_view(self.pose, self.intrinsics, self.batch), self.batch)
+        model = mapper.model
+        with torch.no_grad():
+            model.opacities.zero_()
+            # Clamp the rendered color to exact zero, avoiding exposure updates
+            # from roundoff in the RGB to spherical harmonics conversion.
+            model.features_dc.fill_(-2)
+        scene = FrozenMap(model, self.pose, self.intrinsics, HEIGHT, WIDTH)
+        delta = self.pose.new_zeros(6, requires_grad=True)
+        _, depth, alpha = scene.render(delta)
+        distance = 0.012
+        self.batch["depth_image"].sub_(distance)
+        valid = alpha.detach() > 0.5
+        self.assertTrue(valid.any())
+        residual = depth[valid] - (2.0 - distance)
+        gradient = torch.autograd.grad(residual.abs().mean(), delta)[0]
+        self.assertTrue(torch.isfinite(gradient).all())
+        # The optimizer moves the splats toward the camera. The recovered
+        # camera-to-world transform must move in the opposite direction.
+        self.assertGreater(gradient[5].item(), 0)
+        pose, stats = track(model, self.pose, self.intrinsics, self.batch, 12)
+        self.assertLess(stats["tracking_loss"], stats["tracking_initial"])
+        self.assertAlmostEqual(pose[2, 3].item(), distance, delta=distance / 2)
 
     def check_pose(self, tilted):
         tracker = MapTracker(40)
@@ -134,7 +218,13 @@ class MetricChecks(unittest.TestCase):
         scene = FrozenMap(model, self.pose, self.intrinsics, HEIGHT, WIDTH)
         delta = self.pose.new_zeros(6, requires_grad=True)
         rendered, z, _ = scene.render(delta)
-        ((rendered - rgb).abs().mean() + 0.2 * (z - depth).abs().mean()).backward()
+        # The combined objective could hide a disconnected RGB branch.
+        photo = (rendered - rgb).abs().mean()
+        photo_grad = torch.autograd.grad(photo, delta, retain_graph=True)[0]
+        self.assertTrue(torch.isfinite(photo_grad).all())
+        self.assertGreater(photo_grad[:3].norm().item(), 0)
+        self.assertGreater(photo_grad[3:].norm().item(), 0)
+        (photo + 0.2 * (z - depth).abs().mean()).backward()
         self.assertTrue(torch.isfinite(delta.grad).all())
         self.assertGreater(delta.grad[:3].norm().item(), 0)
         self.assertGreater(delta.grad[3:].norm().item(), 0)

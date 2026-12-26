@@ -8,7 +8,7 @@ from stream import HEIGHT, WIDTH
 class SlamGraph:
     """Own the graph, static inputs, constants and buffers until the last replay."""
 
-    def __init__(self, model):
+    def __init__(self, model, fixed_k=None):
         from unidepth.models.unidepthv2.unidepthv2 import get_paddings, get_resize_factor
         from unidepth.utils.constants import IMAGENET_DATASET_MEAN, IMAGENET_DATASET_STD
 
@@ -18,6 +18,13 @@ class SlamGraph:
         if any(padding) or scale != 1.0 or model.training:
             raise ValueError("CUDA replay requires unpadded batch-one FR3 inference")
         self.model = model
+        self.fixed_k = fixed_k
+        if fixed_k is not None:
+            from unidepth.utils.camera import Pinhole
+
+            # Match infer(image, camera=K) for the unpadded scale-one graph.
+            rays = Pinhole(K=fixed_k.clone()).get_rays((1, *self.shape))
+            self.fixed_rays = rays.flatten(2).transpose(1, 2)
         self.mean = torch.tensor(IMAGENET_DATASET_MEAN, device="cuda").view(1, 3, 1, 1)
         self.std = torch.tensor(IMAGENET_DATASET_STD, device="cuda").view(1, 3, 1, 1)
         self.rgb = torch.zeros((HEIGHT, WIDTH, 3), dtype=torch.uint8, device="cuda")
@@ -34,7 +41,7 @@ class SlamGraph:
         pattern = torch.arange(self.rgb.numel(), device="cuda").byte().reshape_as(self.rgb)
         hook = camera.register_forward_pre_hook(save_positions, with_kwargs=True)
         try:
-            expected = model.infer(pattern.permute(2, 0, 1))
+            expected = model.infer(pattern.permute(2, 0, 1), camera=fixed_k)
         finally:
             hook.remove()
 
@@ -56,8 +63,12 @@ class SlamGraph:
             camera.fill_intrinsics = original
         self.rgb.copy_(pattern)
         self.graph.replay()
-        for name, value in self.output.items():
-            torch.testing.assert_close(value, expected[name])
+        torch.testing.assert_close(self.output["depth"], expected["depth"])
+        # The upstream camera head reports its own prediction even when
+        # given rays. Downstream geometry must use the K that produced rays.
+        torch.testing.assert_close(
+            self.output["intrinsics"], expected["intrinsics"] if fixed_k is None else fixed_k
+        )
         print("CUDA graph captured and verified against eager depth and intrinsics", flush=True)
 
     def fill_intrinsics(self, x):
@@ -71,14 +82,17 @@ class SlamGraph:
         features, tokens = self.model.pixel_encoder(image)
         decoder = self.model.pixel_decoder
         features = decoder.input_adapter([x.contiguous() for x in features])
-        camera_tokens = decoder.camera_token_adapter([x.contiguous() for x in tokens])
-        k, rays = decoder.run_camera(
-            torch.cat(camera_tokens, dim=1),
-            torch.stack(features, dim=-1),
-            self.pos_embed,
-            self.shape,
-            None,
-        )
+        if self.fixed_k is None:
+            camera_tokens = decoder.camera_token_adapter([x.contiguous() for x in tokens])
+            k, rays = decoder.run_camera(
+                torch.cat(camera_tokens, dim=1),
+                torch.stack(features, dim=-1),
+                self.pos_embed,
+                self.shape,
+                None,
+            )
+        else:
+            k, rays = self.fixed_k, self.fixed_rays
         head = decoder.depth_layer
         with torch.autocast("cuda", dtype=torch.float16):
             outputs, _ = head.process(features, head.embed_rays(rays))

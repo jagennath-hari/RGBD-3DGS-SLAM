@@ -46,10 +46,16 @@ paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 "$launcher" "${paths[@]}" --depth-cache "$work/ud"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 grep -Fxq -- DEPTH_BACKEND=trt-tuned-graph "$DOCKER_LOG"
+if grep -Eq '^(--fixed-camera|FIXED_CAMERA=1)$' "$DOCKER_LOG"; then exit 1; fi
 for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
     grep -Fxq -- "${pair#* }" "$DOCKER_LOG"
 done
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --fixed-camera
+grep -Fxq -- --fixed-camera "$DOCKER_LOG"
+grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
+if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
 for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do

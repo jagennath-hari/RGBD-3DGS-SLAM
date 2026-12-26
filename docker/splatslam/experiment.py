@@ -129,8 +129,13 @@ def train(args, run, report):
         depth_source="UniDepthV2 vitl14",
         depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
         weights=WEIGHTS,
-        intrinsics_source="UniDepthV2 per-frame",
+        intrinsics_source=(
+            "UniDepthV2 fixed from first up to 5 frames"
+            if os.environ.get("FIXED_CAMERA") == "1"
+            else "UniDepthV2 per-frame"
+        ),
         pose_source="3DGS RGB-D raster tracking",
+        tracking_renderer="gsplat projection + SplatSLAM RGB-D CUDA",
         depth_loss_weight=mapper.config.pipeline.model.depth_loss_weight,
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
@@ -226,7 +231,7 @@ def main():
             check=True,
             stdout=subprocess.DEVNULL,
         )
-        subprocess.run(["python", "checks.py"], check=True)
+        subprocess.run(["python", "-m", "unittest", "-v", "checks", "raster_checks"], check=True)
         check_renderer()
         print("RGB-D mapping checks passed")
         return
