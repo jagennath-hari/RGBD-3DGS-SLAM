@@ -114,6 +114,64 @@ python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
     data/rgbd_dataset_freiburg3_long_office_household/rgb.txt
 ```
 
+### Freiburg 3 office results
+
+The [full replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/0f710796ed152457f2e1d3154b0162fc9e7babd8)
+passed the audit using an RGB-only dataset directory and one RTX A6000.
+The two containers shared GPU 0. Other tests ran on a separate GPU on
+the same host during part of this run. Timing and map counts vary between runs.
+
+| Measurement | Result |
+| --- | ---: |
+| RGB timestamps processed in order | 2,585 / 2,585 |
+| Initial camera / tracked poses | 1 / 2,584 |
+| Mapping updates | 10,400 |
+| Mapping loop including input, warmup and snapshots | 403.97 s (6.40 frames/s) |
+| Median prediction / packet wait / tracking / mapping | 62.72 / 1.60 / 67.10 / 39.69 ms |
+| Gaussians initialized or added / removed | 97,357 / 85,591 |
+| Removed for repeated depth contradictions | 11,122 |
+| Peak / final active Gaussians | 12,179 / 11,766 |
+| Peak sampled device memory | 3,813 MiB |
+| Final-frame reconstruction PSNR / SSIM | 20.44 dB / 0.701 |
+| Final-frame depth agreement RMSE | 0.478 m |
+
+Tracking reduced its objective on 2,367 transitions. On 217 transitions it
+retained the initial estimate. The predicted horizontal focal length ranged
+from 488 to 665 pixels for a single camera, a potential source of drift.
+The audit checks consistency. Absolute trajectory and depth accuracy remain
+unmeasured. Device memory samples can miss short peaks. The RTX 4070 remains
+untested.
+
+![Freiburg 3 office timing, active map size and RGB-D tracking loss over all frames](splatslam-fr3-profile.png)
+
+### Would TensorRT help?
+
+I tested GPU contention on one RTX A6000 by sending the first 128 predictions
+to the mapper and saving the same binary packets. I replayed the packets
+through the same mapper image on that device with the inference process
+absent. Both runs used the default tracking and mapping budgets. The table
+excludes initialization and checkpoint writes.
+
+| Measurement | Live UniDepthV2 | Cached packets |
+| --- | ---: | ---: |
+| Median packet wait and transfer | 1.65 ms | 1.52 ms |
+| Median tracking time | 75.81 ms | 60.01 ms |
+| Median mapping time | 37.87 ms | 35.99 ms |
+| Median total time per frame | 115.76 ms | 100.41 ms |
+| 90th percentile total time | 226.86 ms | 120.23 ms |
+
+The total is computed per frame before taking percentiles. Inference
+overlaps mapping and took a median of 60.37 ms on the live run. Removing
+concurrent inference reduced median processing time by 13.3% in this pair.
+A short packet wait can hide GPU contention. Timing varies with the scene
+and system load. The two runs ended with slightly different Gaussian counts.
+
+Profile the raster tracker first. To decide on TensorRT, benchmark the
+complete pipeline on the target GPU. Compare throughput, tail latency and
+memory while checking predicted depth, camera intrinsics and tracked poses
+against the PyTorch implementation. This experiment used PyTorch and cached
+predictions. No TensorRT engine was built or measured.
+
 ## What runs during one original RGB training step
 
 | Component | Behavior at `a2c79d0` | Implication |
