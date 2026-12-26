@@ -67,13 +67,18 @@ def compare(reference, candidate, lag=30, *, allow_tracker_change=False, allow_c
         raise ValueError("Different splatslam")
     if not allow_camera_change and ref.get("intrinsics_source") != run.get("intrinsics_source"):
         raise ValueError("Different intrinsics_source")
+    profile = ref.get("profile", "splatslam")
+    if profile != run.get("profile", "splatslam"):
+        raise ValueError("Different profile")
+    # An adaptive run may select more keyframes and perform more total updates.
+    budgets = ("init_steps", "keyframe_steps") if profile != "splatslam" else ("steps",)
     for key in (
         "unidepth",
         "weights",
         "seed",
         "tracking_steps",
         "mapping_steps",
-        "steps",
+        *budgets,
         "window",
         "max_points",
         "depth_loss_weight",

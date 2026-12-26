@@ -62,7 +62,16 @@ camera prediction. The first run builds a plan on the selected GPU. Use
 comparing trajectories or choosing another precision profile.
 For a fixed lens, `./scripts/start-splatslam.sh --fixed-camera` estimates
 one camera from the first five RGB frames and uses it to condition depth
-and rendering. See the [matched MonoGS comparison](docs/monogs-comparison.md),
+and rendering.
+
+Run `./scripts/start-splatslam.sh --profile monogs-window` for the
+[MonoGS-style SplatSLAM profile](docs/monogs-profile.md). It estimates a
+fixed camera, tracks at full resolution and revisits overlapping keyframes.
+Use `--profile monogs` to replay those views one at a time. All SplatSLAM
+profiles optimize only the current pose and keep accepted poses fixed.
+They omit exposure adjustment and bundle adjustment.
+
+See the [earlier MonoGS comparison](docs/monogs-comparison.md),
 [Docker guide](docker/README.md#online-splatslam) and
 [online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).
 

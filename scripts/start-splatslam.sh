@@ -21,6 +21,8 @@ Usage: scripts/start-splatslam.sh [options]
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
   --tracking-steps N  Pose updates per frame after initialization (default 12)
+  --profile NAME splatslam (default) or monogs / monogs-window (fixed predicted camera)
+  --keyframe-steps N  Total mapping steps per later keyframe (monogs 150 single-view, monogs-window 10 joint)
   --fixed-camera  Estimate one camera from the first five selected RGB images
   --mapping-steps N   RGB-D updates per frame (default 4, plus 60 bootstrap updates)
   --steps N      Legacy total mapping budget for a limited --frames run
@@ -37,7 +39,9 @@ action=train
 backend=
 gpu=0
 steps=
-tracking_steps=12
+tracking_steps=
+profile=splatslam
+keyframe_steps=
 camera=()
 mapping_steps=
 mode=rgbd
@@ -55,9 +59,11 @@ while (($#)); do
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --profile|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --profile) profile="$2" ;;
+                --keyframe-steps) keyframe_steps="$2" ;;
                 --tracking-steps) tracking_steps="$2" ;;
                 --mapping-steps) mapping_steps="$2" ;;
                 --depth-backend) backend="$2" ;;
@@ -79,6 +85,26 @@ done
 [[ $mode == rgbd ]] || fail 'Only UniDepthV2 RGB-D supervision is supported'
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
+profile_args=(--profile "$profile")
+case "$profile" in
+    monogs|monogs-window)
+        camera=(--fixed-camera)
+        tracking_steps=${tracking_steps:-100}
+        mapping_steps=${mapping_steps:-1}
+        if [[ $profile == monogs-window ]]; then
+            keyframe_steps=${keyframe_steps:-10}
+        else
+            keyframe_steps=${keyframe_steps:-150}
+        fi
+        [[ -z $steps && $keyframe_steps =~ ^[1-9][0-9]*$ && $mapping_steps =~ ^[1-9][0-9]*$ ]] \
+            || fail 'Use positive per-frame and keyframe budgets with monogs'
+        ((keyframe_steps >= mapping_steps)) || fail 'Keyframe steps must cover mapping steps'
+        profile_args+=(--keyframe-steps "$keyframe_steps") ;;
+    splatslam)
+        [[ -z $keyframe_steps ]] || fail '--keyframe-steps requires --profile monogs'
+        tracking_steps=${tracking_steps:-12} ;;
+    *) fail 'Unknown profile (see --help)' ;;
+esac
 [[ $tracking_steps =~ ^[1-9][0-9]*$ && ${mapping_steps:-4} =~ ^[1-9][0-9]*$ ]] || fail 'Use positive tracking and mapping steps'
 budget=(--mapping-steps "${mapping_steps:-4}")
 if [[ -n $steps ]]; then
@@ -126,7 +152,7 @@ map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
-    exec "${map_rgbd[@]}" "$image" python experiment.py --check
+    exec "${map_rgbd[@]}" "$image" python experiment.py --check "${profile_args[@]}" "${budget[@]}"
 fi
 
 mkdir -p -- "$data_dir" "$output_dir"
@@ -144,4 +170,4 @@ fi
 # Only the predictor sees RGB. The mapper reads a bounded binary pipe and has no dataset mount.
 "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" "${selection[@]}" | \
     "${map_rgbd[@]}" -i -v "$out:/output" \
-    "$image" python experiment.py --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"
+    "$image" python experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"

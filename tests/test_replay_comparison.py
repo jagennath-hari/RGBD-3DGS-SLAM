@@ -104,6 +104,18 @@ class ReplayComparisonTest(unittest.TestCase):
                 compare(a, b, allow_tracker_change=True)
             result = compare(a, b, allow_camera_change=True)
             self.assertEqual(result["candidate_camera"], "fixed")
+            report.update(profile="monogs", init_steps=1050, keyframe_steps=150)
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different profile"):
+                compare(a, b, allow_camera_change=True)
+            (a / "metrics.json").write_text(json.dumps(report))
+            report["steps"] += 149
+            (b / "metrics.json").write_text(json.dumps(report))
+            self.assertEqual(compare(a, b)["frames"], 32)
+            report["keyframe_steps"] -= 1
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different keyframe_steps"):
+                compare(a, b)
 
 
 if __name__ == "__main__":

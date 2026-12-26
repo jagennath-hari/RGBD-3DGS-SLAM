@@ -86,10 +86,18 @@ the last frame. Frame selection and computation are independent.
 | `--start` | 0 | First RGB row, counting from zero after comments |
 | `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
 | `--frames` | All | Optional limit for a short debug replay |
-| `--tracking-steps` | 12 | Maximum Adam updates for camera motion and exposure per frame after the first |
+| `--profile` | `splatslam` | Use `monogs-window` for full-resolution tracking and joint keyframe updates, or `monogs` for single-view replay |
+| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Defaults to 100 for both keyframe profiles. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
-| `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame |
+| `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In both keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
+| `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for `monogs-window` or 150 for `monogs`. Must cover `--mapping-steps`. |
 | `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
+
+Use `./scripts/start-splatslam.sh --profile monogs-window` for the
+[joint keyframe experiment](../docs/monogs-profile.md). Both keyframe
+profiles enable `--fixed-camera` and require per-frame budgets, so
+`--steps` is unavailable in these modes. All profiles leave exposure and
+previous poses unchanged.
 
 The first frame defines the world origin. Each later image gets one depth
 prediction and one output pose. At the default `--tracking-steps 12`, the

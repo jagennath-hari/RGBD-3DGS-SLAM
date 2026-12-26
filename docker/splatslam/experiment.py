@@ -118,10 +118,22 @@ def train(args, run, report):
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
-    mapper = OnlineMapper()
-    tracker = MapTracker(args.tracking_steps)
+    monogs = args.profile != "splatslam"
+    extra = args.keyframe_steps - args.mapping_steps if monogs else 0
+    mapper = OnlineMapper(
+        monogs=monogs, keyframe_steps=extra, joint_window=args.profile == "monogs-window"
+    )
+    tracker = MapTracker(args.tracking_steps, monogs=monogs)
+    init_steps = 1050 if monogs else 60 + args.mapping_steps
+    if args.steps:
+        init_steps = (args.steps + args.frames - 1) // args.frames
     report.update(
         seed=42,
+        profile=args.profile,
+        exposure_adjustment=False,
+        bundle_adjustment=False,
+        init_steps=init_steps,
+        keyframe_steps=args.keyframe_steps if monogs else None,
         tracking_steps=args.tracking_steps,
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
@@ -163,7 +175,7 @@ def train(args, run, report):
             if args.steps:
                 iterations = args.steps // args.frames + int(i < args.steps % args.frames)
             else:
-                iterations = args.mapping_steps + (60 if i == 0 else 0)
+                iterations = args.mapping_steps if i else report["init_steps"]
             entry = dict(
                 index=i, timestamp=stamp, world_from_cv=pose, intrinsics=intrinsics, **stats
             )
@@ -199,6 +211,8 @@ def train(args, run, report):
         gaussians=mapper.model.num_points,
         mapping_seconds=time.perf_counter() - start,
     )
+    if monogs:
+        report["keyframes"] = mapper.keyframes
     report["median_ms"] = dict(
         zip(
             ["inference", "wait", "tracking", "mapping"],
@@ -213,13 +227,31 @@ def train(args, run, report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--profile", choices=["splatslam", "monogs", "monogs-window"], default="splatslam"
+    )
+    parser.add_argument("--keyframe-steps", type=int)
     parser.add_argument("--steps", type=int)
-    parser.add_argument("--tracking-steps", type=int, default=12)
-    parser.add_argument("--mapping-steps", type=int, default=4)
+    parser.add_argument("--tracking-steps", type=int)
+    parser.add_argument("--mapping-steps", type=int)
     parser.add_argument("--frames", type=int)
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
+    if args.keyframe_steps is None:
+        args.keyframe_steps = 10 if args.profile == "monogs-window" else 150
+    if args.tracking_steps is None:
+        args.tracking_steps = 100 if args.profile != "splatslam" else 12
+    if args.mapping_steps is None:
+        args.mapping_steps = 1 if args.profile != "splatslam" else 4
+    if min(args.tracking_steps, args.mapping_steps) < 1:
+        parser.error("Tracking and mapping budgets must be positive")
+    if args.profile != "splatslam" and (
+        args.steps is not None
+        or args.keyframe_steps < args.mapping_steps
+        or os.environ.get("FIXED_CAMERA") != "1"
+    ):
+        parser.error("MonoGS requires fixed predicted intrinsics and a valid keyframe budget")
     if args.steps is not None and (not args.frames or args.steps < args.frames):
         parser.error("Each mapping frame requires at least one update")
     Path.home().mkdir(exist_ok=True)
@@ -231,7 +263,10 @@ def main():
             check=True,
             stdout=subprocess.DEVNULL,
         )
-        subprocess.run(["python", "-m", "unittest", "-v", "checks", "raster_checks"], check=True)
+        subprocess.run(
+            ["python", "-m", "unittest", "-v", "checks", "raster_checks", "replica_checks"],
+            check=True,
+        )
         check_renderer()
         print("RGB-D mapping checks passed")
         return

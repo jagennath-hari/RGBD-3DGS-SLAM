@@ -1,5 +1,9 @@
 # MonoGS and SplatSLAM on Freiburg 3 office
 
+These measurements use earlier SplatSLAM revisions with exposure
+optimization. See the [pose-only comparison](monogs-profile.md) for the
+new keyframe profile and its control.
+
 The saved MonoGS run follows the office loop much more closely. The
 [CUDA tracker](raster-tracking.md) improves SplatSLAM latency, but the
 version that predicts a different camera for every frame still has
@@ -91,7 +95,7 @@ It requires no supplied calibration.
 
 ### Fixed-camera experiment
 
-Run `./scripts/start-splatslam.sh --fixed-camera` to reproduce this test.
+These runs used `./scripts/start-splatslam.sh --fixed-camera` at parent revision `dc34f1e`.
 Both RTX A6000 runs processed all 2,585 RGB frames with the TensorRT
 graph and estimated a single camera of (511.85, 516.13, 323.89, 251.52)
 pixels. The CUDA tracker, motion prior, mapping and pruning settings were
@@ -124,8 +128,11 @@ LPIPS. The matched keyframe scores above show a similarly small change.
 [MonoGS](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L130-L205) uses the reference
 pose to initialize the map, starts subsequent frames from the last pose
 and composes small increments with separate rotation and translation
-learning rates. This run allowed up to 100 tracking iterations, 1,050
-initialization updates and 150 mapping iterations per keyframe. SplatSLAM
+learning rates. This run allowed up to 100 tracking iterations and 1,050
+initialization updates. Although the configuration lists 150 mapping
+steps, the [threaded backend](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_backend.py#L418-L433)
+uses 10 steps on each new RGB-D keyframe and performs extra updates
+while waiting for input. SplatSLAM
 starts at identity and uses no reference poses during replay. Its
 [motion predictor](../docker/splatslam/scene.py#L36-L54) extrapolates
 80% of the previous motion. The [tracker](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/raster_tracking.py)
@@ -145,12 +152,10 @@ freezes accepted poses. Its four updates visit offsets 0, 1, 0 and 2
 because the index resets on every frame. The two oldest slots in the
 five-frame window never contribute at the default budget.
 
-The next mapping experiment should preserve current-frame RGB-D updates
-and spend replay steps on distinct, overlapping keyframes, including
-older views. Then test local pose and exposure refinement with an anchored
-keyframe and propagate corrections to the predictor and trajectory.
-Compare both local motion error and final-map reconstruction after each
-change. The per-frame camera runs peaked below 19,000 active Gaussians,
+The [keyframe profile](monogs-profile.md) preserves current-frame RGB-D
+updates and spends replay steps on distinct, overlapping keyframes,
+including older views. It freezes all accepted poses. The per-frame
+camera runs peaked below 19,000 active Gaussians,
 well below the 60,000 limit. Raising the limit alone would not have
 retained more geometry.
 

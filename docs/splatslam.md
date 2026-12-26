@@ -10,7 +10,7 @@ be compared directly with this replay.
 ## Scope and checkout
 
 The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
-at [c5e6973](https://github.com/jagennath-hari/SplatSLAM/tree/c5e6973056b053d4574da8c4bb6ba3a094584ed3).
+at [180effe](https://github.com/jagennath-hari/SplatSLAM/tree/180effedf1a65f0a4b6af1e19ce921099a0c2a73).
 It adds an online mapper and a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
 at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
 identifies the project as MIT licensed. This revision has no standalone license file.
@@ -31,6 +31,11 @@ The current [launcher](../scripts/start.sh) still starts MonoGS.
 
 ## Incremental RGB-D mapping
 
+The following describes the default `splatslam` profile. The
+[MonoGS-style profiles](monogs-profile.md) change the pose solver, loss
+functions, camera policy and mapping schedule. All use the same Gaussian
+renderer for tracking, insert and prune points, and freeze accepted poses.
+
 ### Prediction and camera tracking
 
 The [predictor](../docker/splatslam/predict.py) passes the current RGB image
@@ -41,9 +46,9 @@ mapper use the same estimates for that frame. The end marker distinguishes a
 completed sequence from a broken pipe. No sensor depth, ground-truth poses,
 calibration files or MonoGS prediction cache are read.
 
-The design draws on [MonoGS pose and exposure tracking](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L140-L209)
+The design draws on [MonoGS pose tracking](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L140-L209)
 and its [RGB-D tracking loss](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_utils.py#L87-L121).
-The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/raster_tracking.py)
+The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/180effedf1a65f0a4b6af1e19ce921099a0c2a73/gaussian_splatting_slam/raster_tracking.py)
 runs before each mapping update after initialization.
 
 1. Define the origin at the first camera. Start the next pose at the previous
@@ -60,7 +65,7 @@ runs before each mapping update after initialization.
    [tracking CUDA extension](raster-tracking.md). Keep
    equal-depth groups in stable compositing order during a local solve.
    The depth feature retains the actual projected z. Normalize by opacity.
-4. Optimize the six motion parameters and exposure gain and bias with Adam.
+4. Optimize the six motion parameters with Adam.
    Weight RGB L1 and clipped depth L1 by squared opacity on valid predictions.
    The depth term has weight 0.2 and a 0.5 m residual cap. Use the best
    supported loss observed in the iteration budget. If initial weighted
@@ -73,7 +78,7 @@ relocalization or live ROS ingestion.
 
 ### Map updates
 
-The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/online.py)
+The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/180effedf1a65f0a4b6af1e19ce921099a0c2a73/gaussian_splatting_slam/online.py)
 uses the fork's metric Splatfacto model, Gaussian learning rates and RGB-D
 objective. A causal update loop replaces the original full-dataset sampler
 and periodic split callbacks.
@@ -117,7 +122,7 @@ python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
 
 ### Freiburg 3 office results
 
-See the [CUDA tracker evaluation](raster-tracking.md#full-sequence-results) for the latest
+See the [MonoGS profile evaluation](monogs-profile.md) for the latest
 image quality, offline trajectory errors, repeatability and latency measurements.
 The results below use earlier revisions.
 

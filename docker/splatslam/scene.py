@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 from nerfstudio.cameras.cameras import Cameras
 
-from gaussian_splatting_slam.raster_tracking import track
+from gaussian_splatting_slam.raster_tracking import track, track_monogs
 
 
 def make_view(pose, intrinsics, batch):
@@ -24,7 +24,8 @@ def make_view(pose, intrinsics, batch):
 
 
 class MapTracker:
-    def __init__(self, iterations):
+    def __init__(self, iterations, *, monogs=False):
+        self.monogs = monogs
         self.iterations = iterations
         self.pose = None
         self.previous = None
@@ -36,6 +37,8 @@ class MapTracker:
         if self.pose is None:
             pose = torch.eye(4, device=batch["image"].device)
             stats = {}
+        elif self.monogs:
+            pose, stats = track_monogs(model, self.pose, intrinsics, batch, self.iterations)
         else:
             initial = self.pose
             if self.previous is not None:

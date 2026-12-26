@@ -1,5 +1,9 @@
 # Differentiable RGB-D camera tracking
 
+This page describes the default tracker. Benchmarks below predate removal
+of exposure optimization. See the [current comparison](monogs-profile.md)
+for two pose-only replays and the full-resolution tracking variant.
+
 The [online replay](../docker/README.md#online-splatslam) estimates one
 camera pose per RGB frame. UniDepthV2 predicts axial depth in metres and
 intrinsics once per image. The first image initializes the map at the
@@ -12,12 +16,12 @@ previous pose or a damped prediction from the two preceding poses.
    the inverse of the proposed camera motion. Project with the predicted
    intrinsics and render RGB, axial depth and opacity at 320 × 240.
 2. Compare rendered color to the current image and rendered depth to
-   the current prediction. Exposure gain and bias adjust for brightness.
+   the current prediction.
    Valid depth pixels contribute in proportion to squared opacity. The
    depth penalty is 0.2 times absolute error clipped at 0.5 m.
 3. Backpropagate through the render and take an Adam step on three
-   translation parameters, three rotation parameters and two exposure
-   parameters. The map stays frozen throughout this solve.
+   translation parameters and three rotation parameters. The map stays
+   frozen throughout this solve.
 
 With the default `--tracking-steps 12` the tracker can make 12 corrections.
 It also scores the last correction without backpropagation, for up to 13

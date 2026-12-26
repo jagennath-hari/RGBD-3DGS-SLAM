@@ -18,7 +18,14 @@ chmod +x "$work/docker"
 cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
-for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth --probe-depth' '--probe-depth --depth-backend fp32' --unknown '--mode baseline' '--mode rgb' '--mode depth-init' '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' '--gpu -1' --cache '--build-only --check'; do
+for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth --probe-depth' \
+    '--probe-depth --depth-backend fp32' --unknown '--mode baseline' '--mode rgb' '--mode depth-init' \
+    '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' \
+    '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' \
+    '--gpu -1' --cache '--build-only --check' '--profile bad' '--keyframe-steps 10' \
+    '--profile monogs-window --mapping-steps 11' '--profile monogs-window --steps 9 --frames 4' \
+    '--profile monogs --steps 123 --frames 10' '--profile monogs --keyframe-steps 0' \
+    '--profile monogs --mapping-steps 5 --keyframe-steps 3' '--profile monogs --probe-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -56,6 +63,24 @@ done
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --profile monogs
+grep -Fxq -- --fixed-camera "$DOCKER_LOG"
+grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
+if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
+for pair in "--profile monogs" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 150"; do
+    grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
+done
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --tracking-steps 22 --profile monogs --keyframe-steps 6
+grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 22
+grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 6
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --profile monogs-window
+grep -Fxq -- --fixed-camera "$DOCKER_LOG"
+grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
+grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq monogs-window
+grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 10
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
 for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do

@@ -1,4 +1,4 @@
-"""Audit a default full-sequence SplatSLAM run against the RGB index only."""
+"""Audit a full-sequence SplatSLAM run against the RGB index only."""
 
 import argparse
 import json
@@ -37,6 +37,20 @@ def verify(run, index):
     losses = []
     tracking_ms = []
     fixed_camera = report.get("intrinsics_source", "").startswith("UniDepthV2 fixed")
+    profile = report.get("profile", "splatslam")
+    require(profile in ("splatslam", "monogs", "monogs-window"), "Unknown tracking profile")
+    reference = profile != "splatslam"
+    if reference:
+        require(fixed_camera and report["window"] == 8, "Invalid reference camera or window")
+        require(report["init_steps"] == 1050, "Invalid initialization budget")
+        require(report["keyframe_steps"] >= report["mapping_steps"], "Invalid keyframe budget")
+    if "profile" in report:
+        require(
+            report["exposure_adjustment"] is False and report["bundle_adjustment"] is False,
+            "Unexpected pose or exposure refinement",
+        )
+    updates = keyframes = renders = 0
+    refinements = []
     for i, (stamp, row) in enumerate(zip(stamps, rows)):
         require(row["timestamp"] == stamp and row["index"] == i, f"RGB mismatch at row {i}")
         require(rigid(row["world_from_cv"]), f"Invalid rigid pose at row {i}")
@@ -45,8 +59,39 @@ def verify(run, index):
         )
         if fixed_camera:
             require(row["intrinsics"] == rows[0]["intrinsics"], f"Fixed camera changed at {i}")
-        require(row["step"] == 60 + (i + 1) * report["mapping_steps"], f"Update mismatch at {i}")
-        require(row["window"] == min(i + 1, report["window"]), f"Replay window mismatch at {i}")
+        if reference:
+            new = row["keyframe"]
+            require(type(new) is bool and (i > 0 or new), f"Invalid keyframe flag at {i}")
+            keyframes += int(new)
+            require(row["keyframes"] == keyframes, f"Keyframe count mismatch at {i}")
+            before = rows[i - 1]["window"] if i else 0
+            require(
+                1 <= row["window"] <= min(keyframes, report["window"])
+                and before <= row["window"] <= before + int(new),
+                f"Invalid active window at {i}",
+            )
+            budget = report["keyframe_steps"] if new else report["mapping_steps"]
+            if i == 0:
+                budget = report["init_steps"]
+            require(row["mapping_iterations"] == budget, f"Invalid mapping budget at {i}")
+            if profile == "monogs-window":
+                views = row["window"] + min(2, keyframes - row["window"]) if new else 1
+                require(row["mapping_views"] == views * budget, f"Invalid window replay at {i}")
+            else:
+                require(row.get("mapping_views", budget) == budget, f"Invalid replay at {i}")
+            renders += row.get("mapping_views", budget)
+            updates += budget
+            if i:
+                n = row["tracking_iterations"]
+                require(
+                    type(n) is int and 1 <= n <= report["tracking_steps"],
+                    f"Invalid tracking budget at {i}",
+                )
+                refinements.append(n)
+        else:
+            updates = 60 + (i + 1) * report["mapping_steps"]
+            require(row["window"] == min(i + 1, report["window"]), f"Replay window mismatch at {i}")
+        require(row["step"] == updates, f"Update mismatch at {i}")
         require(
             all(math.isfinite(row[key]) for key in ("rgb_loss", "weighted_depth_loss")),
             f"Invalid mapping losses at {i}",
@@ -73,6 +118,8 @@ def verify(run, index):
             count == row["gaussians"] and 0 < count <= report["max_points"], f"Map mismatch at {i}"
         )
         require(0 <= row["unsupported_pruned"] <= row["removed"], f"Invalid removals at {i}")
+    if reference:
+        require(report["keyframes"] == keyframes, "Final keyframe count mismatch")
     require(
         count == report["gaussians"] and report["steps"] == rows[-1]["step"], "Final map mismatch"
     )
@@ -85,9 +132,13 @@ def verify(run, index):
     print(
         json.dumps(
             dict(
+                profile=profile,
+                keyframes=keyframes if reference else None,
+                median_pose_updates=median(refinements) if refinements else None,
                 frames=len(rows),
                 tracked=len(losses),
                 updates=report["steps"],
+                mapping_views=renders if reference else updates,
                 gaussians=count,
                 added_including_seed=added,
                 removed=removed,
