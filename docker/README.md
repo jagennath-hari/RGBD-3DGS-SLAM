@@ -6,84 +6,76 @@ on the host. Run the launcher as your regular user with Docker access, without
 sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
 needed. A compatible NVIDIA driver is required to run SLAM.
 
-There are two independent multi-stage builds. [SplatSLAM](#splatslam-offline-baseline)
-uses CUDA 11.8 and Nerfstudio for offline reconstruction. The MonoGS stack
+There are two independent multi-stage builds. [SplatSLAM](#online-splatslam)
+uses CUDA 11.8 and Nerfstudio for incremental mapping. The MonoGS stack
 uses Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
 PyTorch 2.4.1, torchvision 0.19.1 and xformers 0.0.28.post1. This meets UniDepth's
 PyTorch minimum and uses PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
 It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 
-## SplatSLAM offline baseline
+## Online SplatSLAM
 
-To try only the SplatSLAM mapper from a fresh checkout, run the following.
+Only the SplatSLAM and UniDepth submodules are required for this launcher.
 
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-git submodule update --init -- SplatSLAM
+git submodule update --init -- SplatSLAM UniDepth
 ./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh --mode rgbd
+./scripts/start-splatslam.sh
 ```
 
-The first launch builds the image. Use `--build-only` to stop there.
-`--check` verifies discovery of Alessandro Potenza's original
-[SplatSLAM](https://github.com/alepot55/SplatSLAM) and the RGB-D plugin,
-tests synthetic camera and depth inputs, and runs RGB and depth gradient
-checks on GPU 0. Select another card with `--gpu 1`. No dataset is required.
+The launcher builds two images. The `unidepth` target in the
+[shared Dockerfile](Dockerfile) reuses the CUDA 12.1 base and skips the
+MonoGS extension builder. The [mapper image](splatslam/Dockerfile) contains
+the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
+Both run on the same GPU with your UID/GID and dropped capabilities.
+A pipe carries one timestamped RGB image and its predicted depth per packet.
+The mapper has no dataset mount. No display or host ROS environment is required.
 
-The training command uses the existing `data/rgbd_dataset_freiburg3_long_office_household`
-or downloads the TUM archive (about 1.5 GB). It mounts just that sequence
-read-only. The host needs tar and curl or wget for automatic download.
-Model weights download on first training. Override the dataset parent,
-output parent and cache with `--data`, `--output` and `--cache`.
-The cache defaults to `.cache/splatslam`. The container runs with your UID/GID,
-one GPU, no extra capabilities and Docker's default network and IPC isolation.
-No ROS installation or display is needed.
+- `--build-only` builds the images without inference or training.
+- `--check` runs UniDepthV2 on synthetic input and checks the stream, odometry,
+  depth gradients, visibility, optimizer state and bounded mapping. No dataset
+  is needed. Weights download at first use.
+- `--gpu 1` selects device 1 for both containers. The default is 0.
+- `--cache` sets the mapper cache (default `.cache/splatslam`). The separate
+  `--depth-cache` defaults to `.cache/docker` to reuse existing UniDepth weights.
 
-The [scene preparation](splatslam/scene.py) takes RGB rows 60 through 156
-at stride six, associates ground-truth poses within 20 ms and sets aside the
-middle view before making the seed cloud. All modes use fixed poses.
+The launcher reads only `rgb.txt` and `rgb/` from
+`data/rgbd_dataset_freiburg3_long_office_household`. An RGB-only copy is
+sufficient. If the directory is missing, the launcher downloads the TUM
+archive (about 1.5 GB) using tar and curl or wget. Only the two RGB inputs
+are mounted read-only in the prediction container. Set `--data` to the dataset
+parent. Use Freiburg 3 office RGB at its native 640 × 480 calibration.
 
-| `--mode` | Coordinate frame | Seed points | Training loss |
-| --- | --- | --- | --- |
-| `baseline` (default) | Original plugin normalization | Triangulated SIFT | RGB |
-| `rgb` | TUM metres | Triangulated SIFT | RGB |
-| `depth-init` | TUM metres | Backprojected sensor depth | RGB |
-| `rgbd` | TUM metres | Backprojected sensor depth | RGB + 0.2 × masked depth L1 |
-
-To isolate the contribution of each change, run all three metric modes.
-They require the original registered TUM depth PNGs for evaluation. The
-`rgb` control uses no depth for seeding or optimization.
+By default, mapping starts at zero-based RGB row 60, takes every sixth frame,
+and divides 1,500 updates among 16 mapping frames. The next selected frame
+is used only for evaluation. Every mapping update includes predicted depth.
+The optional `--mode rgbd` is accepted for compatibility. Other modes fail.
+Try a short test and then a longer replay with the following commands.
 
 ```bash
-for mode in rgb depth-init rgbd; do
-    ./scripts/start-splatslam.sh --mode "$mode"
-done
+./scripts/start-splatslam.sh --frames 4 --steps 24
+./scripts/start-splatslam.sh --frames 64 --start 60 --stride 3 --steps 640
 ```
 
-The default 1,500 steps cross the first eligible refinement at step 1,393.
-Use `--steps 20` for a quick checkpoint test or `--steps 60000` to run the
-original iteration budget on the same clip. Each run creates a fresh
-`output/splatslam/fr3-*/` directory. A successful run writes the following.
+Each run creates `output/splatslam/fr3-online-*/`. Change its parent with
+`--output`. If there are too few RGB rows or motion tracking fails, the
+launcher stops with an error. Reduce the stride to increase visual overlap.
 
 | File | Contents |
 | --- | --- |
-| `metrics.json` | Revision, GPU, versions, losses, train time, Gaussian counts, memory and held-out PSNR, SSIM and LPIPS |
-| `held-out.png` | Reference on the left and the render from the reloaded checkpoint on the right |
-| `held-out-depth.png` | Metric modes only. Sensor on the left and render on the right, black to white over 0–5 m |
-| `held-out-depth-m.npy` | Metric modes only. Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
-| `scene/` | Prepared RGB, split, poses, sparse points and, in metric modes, timestamped depth arrays |
-| `fr3/<method>/<mode>/` | Nerfstudio config, logs and final checkpoint |
-| `packages.txt` | Installed Python versions |
+| `map.pt` | Latest completed map, step, timestamp, calibration and estimated camera-to-world pose. Replaced atomically after each frame. This snapshot is for rendering and excludes optimizer and replay state. |
+| `trajectory.jsonl` | Ordered estimated poses, PnP inliers, frame role, map size, additions, removals and final update losses per mapping frame |
+| `metrics.json` | Source revisions, settings, GPU usage, map size, elapsed time, next-view image quality and agreement with UniDepthV2 |
+| `held-out.png` | Next RGB image on the left, reloaded map render on the right |
+| `held-out-depth.png` | UniDepthV2 prediction on the left, rendered depth on the right, black to white over 0–5 m |
+| `held-out-depth-m.npy` | Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
+| `packages.txt` | Mapper Python dependencies |
 
-Metric runs report depth RMSE and MAE in metres over positive finite sensor
-pixels with valid renders. Coverage is the fraction of valid sensor pixels
-scored. Compare errors alongside coverage. See the [reference measurements](../docs/splatslam.md#stage-5-metric-depth).
-
-Training time includes periodic evaluations and checkpoint writing. The first
-and last losses can come from different cameras. PyTorch peak allocated and
-reserved memory exclude the CUDA context. Device-wide usage sampled every ten
-iterations includes other processes and can miss short peaks.
+Depth agreement uses valid predicted depth pixels with render opacity ≥ 0.5.
+Coverage reports the fraction scored. These measurements cannot establish
+absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 
 The [Dockerfile](splatslam/Dockerfile) installs the [locked dependencies](splatslam/requirements.lock)
 and compiles gsplat 0.1.3 in the CUDA development stage. The runtime copies

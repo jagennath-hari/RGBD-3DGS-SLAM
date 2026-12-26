@@ -1,80 +1,103 @@
-"""Dataset-free regression checks for the fixed-pose RGB-D mapper."""
+"""Dataset-free regression checks for incremental RGB-D mapping."""
 
-import json
-import tempfile
+import io
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 
-import cv2
 import numpy as np
 import torch
-from gaussian_splatting_slam.metric import MetricDataset, depth_loss, render_depth
+from gaussian_splatting_slam.metric import depth_loss, render_depth
+from gaussian_splatting_slam.online import OnlineMapper, candidates, resize_map
 from nerfstudio.cameras.cameras import Cameras
 
-from scene import CV_TO_GL, K, associate_depth, backproject, prepare, sensor_depth
+from scene import Odometry, make_view
+from stream import HEIGHT, K, WIDTH, read_frame, write_frame
 
 
 class MetricChecks(unittest.TestCase):
-    def test_held_out_surface_excluded(self):
-        with tempfile.TemporaryDirectory() as directory:
-            dataset = Path(directory)
-            indices = range(60, 160, 6)
-            (dataset / "rgb.txt").write_text("".join(f"{i} rgb.png\n" for i in range(160)))
-            (dataset / "depth.txt").write_text("".join(f"{i} {i}.png\n" for i in indices))
-            (dataset / "groundtruth.txt").write_text(
-                "".join(f"{i} 0 0 0 0 0 0 1\n" for i in indices)
-            )
-            self.assertTrue(
-                cv2.imwrite(str(dataset / "rgb.png"), np.zeros((480, 640, 3), np.uint8))
-            )
-            for i in indices:
-                # Only the held-out image contains a surface at two metres.
-                raw = np.full((480, 640), 10000 if i == 108 else 5000, np.uint16)
-                self.assertTrue(cv2.imwrite(str(dataset / f"{i}.png"), raw))
-            scene = dataset / "scene"
-            prepare(dataset, scene, "rgbd")
-            meta = json.loads((scene / "transforms.json").read_text())
-            self.assertEqual(meta["test_filenames"], ["images/108.png"])
-            self.assertNotIn("images/108.png", meta["train_filenames"])
-            np.testing.assert_array_equal(np.load(scene / "depth/108.npy"), 2)
-            points = np.loadtxt(scene / "sparse.ply", skiprows=10)
-            np.testing.assert_array_equal(points[:, 2], 1)
+    def setUp(self):
+        self.rgb = np.random.default_rng(42).integers(0, 256, (HEIGHT, WIDTH, 3), np.uint8)
+        self.depth = np.full((HEIGHT, WIDTH), 2, dtype=np.float32)
 
-    def test_association(self):
-        rgb = np.array([["1.0", "a"], ["1.01", "b"]])
-        depth = np.array([["1.009", "second"], ["0.999", "first"]])
-        self.assertEqual([p for _, p in associate_depth(rgb, depth)], ["first", "second"])
-        with self.assertRaisesRegex(ValueError, "Repeated depth"):
-            associate_depth(rgb, depth[:1])
-        with self.assertRaisesRegex(ValueError, "20 ms"):
-            associate_depth(rgb, np.array([["1.021", "late"]]))
+    def test_stream(self):
+        pipe = io.BytesIO()
+        self.depth[0, 0] = np.nan
+        write_frame(pipe, 1.0, self.rgb, self.depth, 100, 200)
+        pipe.seek(0)
+        stamp, rgb, depth, peak, used = read_frame(pipe)
+        self.assertEqual((stamp, peak, used), (1, 100, 200))
+        np.testing.assert_array_equal(rgb, self.rgb)
+        self.assertEqual(depth[0, 0], 0)
+        self.assertEqual(depth[1, 1], 2)
+        with self.assertRaises(EOFError):
+            read_frame(pipe)
 
-    def test_registered_metres(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "frame.png"
-            raw = np.zeros((480, 640), dtype=np.uint16)
-            raw[4, 12] = 5000
-            self.assertTrue(cv2.imwrite(str(path), raw))
-            depth = sensor_depth(path)
-            self.assertEqual(depth[4, 12], 1)
-            image = np.zeros((480, 640, 3), np.uint8)
-            image[4, 12] = [10, 20, 30]
-            pose = np.eye(4)
-            pose[:3, 3] = [1, 2, 3]
-            points = backproject(depth, image, pose)
-            self.assertEqual(points.shape, (1, 6))
-            np.testing.assert_allclose(K @ (points[0, :3] - pose[:3, 3]), [12, 4, 1])
-            np.testing.assert_array_equal(points[0, 3:], [30, 20, 10])
-            array = path.with_suffix(".npy")
-            dataset = SimpleNamespace(metadata={"depth_filenames": [array]})
-            frame = {"image_idx": 0, "image": image}
-            np.save(array, depth.T)
-            with self.assertRaisesRegex(ValueError, "registered"):
-                MetricDataset.get_metadata(dataset, frame)
-            np.save(array, depth)
-            loaded = MetricDataset.get_metadata(dataset, frame)["depth_image"]
-            self.assertEqual(loaded[4, 12, 0].item(), 1)
+    def test_odometry(self):
+        odom = Odometry()
+        pose, _ = odom.update(1, self.rgb, self.depth)
+        np.testing.assert_array_equal(pose, np.eye(4))
+        shifted = np.roll(self.rgb, 6, axis=1)
+        pose, count = odom.update(2, shifted, self.depth)
+        self.assertGreater(count, 25)
+        # A 6-pixel shift to the right at 2 m implies leftward camera translation.
+        np.testing.assert_allclose(pose[:3, 3], [-12 / K[0, 0], 0, 0], atol=0.002)
+        with self.assertRaisesRegex(ValueError, "timestamps"):
+            odom.update(2, shifted, self.depth)
+        with self.assertRaisesRegex(ValueError, "corners"):
+            blank = np.zeros_like(self.rgb)
+            odom = Odometry()
+            odom.update(1, blank, self.depth)
+            odom.update(2, blank, self.depth)
+
+    def test_backprojection_and_visibility(self):
+        camera, batch = make_view(np.eye(4), self.rgb, self.depth)
+        points, colors, _ = candidates(camera, batch)
+        np.testing.assert_allclose(K @ points[0].cpu().numpy(), [8, 8, 2], atol=1e-4)
+        np.testing.assert_array_equal(colors[0].cpu().numpy(), self.rgb[4, 4])
+        rendered = dict(
+            depth=batch["depth_image"], accumulation=torch.ones_like(batch["depth_image"])
+        )
+        self.assertEqual(len(candidates(camera, batch, rendered)[0]), 0)
+        rendered["accumulation"][4, 4] = 0
+        self.assertEqual(len(candidates(camera, batch, rendered)[0]), 1)
+
+    def test_adam_preserves_survivors(self):
+        model = torch.nn.Module()
+        old = model.means = torch.nn.Parameter(torch.arange(9.0).reshape(3, 3))
+        optimizer = torch.optim.Adam([dict(params=[old], name="means")])
+        old.square().sum().backward()
+        optimizer.step()
+        previous = optimizer.state[old].copy()
+        resize_map(model, optimizer, torch.tensor([True, False, True]), {"means": torch.ones(1, 3)})
+        self.assertIs(optimizer.param_groups[0]["params"][0], model.means)
+        self.assertNotIn(old, optimizer.state)
+        for key in ("exp_avg", "exp_avg_sq"):
+            current = optimizer.state[model.means][key]
+            torch.testing.assert_close(current[:2], previous[key][[0, 2]])
+            self.assertFalse(current[2].any())
+
+    def test_incremental_mapping(self):
+        mapper = OnlineMapper(window=2, max_points=5000)
+        for i in range(3):
+            camera, batch = make_view(np.eye(4), self.rgb, self.depth)
+            if i == 2:
+                # Simulate a newly visible surface at half the distance.
+                batch["depth_image"] = batch["depth_image"] * 0.5
+            stats = mapper.update(camera, batch, 2)
+            if i == 2:
+                self.assertGreater(stats["added"], 0)
+                self.assertGreater(stats["removed"], 0)
+            if i == 0:
+                first = camera
+                model = mapper.model
+            self.assertIs(mapper.model, model)
+            self.assertLessEqual(stats["gaussians"], 5000)
+            self.assertEqual(stats["step"], 2 * (i + 1))
+            self.assertGreater(stats["weighted_depth_loss"], 0)
+        self.assertEqual(len(mapper.window), 2)
+        self.assertIsNot(mapper.window[0][0], first)
+        mapper.model.config.depth_loss_weight = 0
+        with self.assertRaisesRegex(ValueError, "positive depth"):
+            mapper.update(camera, batch, 1)
 
     def test_mask(self):
         z = torch.ones(6, 1, 1, requires_grad=True)
@@ -85,10 +108,11 @@ class MetricChecks(unittest.TestCase):
         self.assertEqual(loss.item(), 1)
         loss.backward()
         self.assertEqual(z.grad.flatten().tolist(), [-1, 0, 0, 0, 0, 0])
-        self.assertEqual(depth_loss(z, target, alpha * 0).item(), 0)
+        with self.assertRaisesRegex(ValueError, "No valid depth"):
+            depth_loss(z, target, alpha * 0)
 
     def test_depth_only_gradient(self):
-        pose = torch.tensor(CV_TO_GL[None, :3], dtype=torch.float32)
+        pose = torch.tensor(np.diag([1, -1, -1, 1])[None, :3], dtype=torch.float32)
         pose[0, 2, 3] = 1
         camera = Cameras(
             camera_to_worlds=pose, fx=16.0, fy=16.0, cx=16.0, cy=16.0, width=32, height=32

@@ -30,31 +30,29 @@ There is also enviroment.yml file, you can install or use as a reference using
 conda env create -f environment.yml
 ```
 
-## SplatSLAM offline mapping in Docker
+## Online SplatSLAM in Docker
 
-This branch includes a pinned [fork](https://github.com/jagennath-hari/SplatSLAM)
-of [SplatSLAM](https://github.com/alepot55/SplatSLAM) by Alessandro Potenza.
-His implementation extends Nerfstudio's Splatfacto with a camera window,
-an overlap test and a modified refinement schedule. Our fork adds a separate
-RGB-D method for fixed-pose mapping with metric sensor depth.
+This branch integrates [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
+through a [pinned fork](https://github.com/jagennath-hari/SplatSLAM).
+The launcher takes RGB frames and timestamps, predicts metric depth with
+[UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth), estimates camera
+motion and updates one Gaussian map as each frame arrives. Every optimization
+step uses RGB and predicted depth. Ground-truth poses and depth are never mounted.
 
-For an isolated GPU test on Linux x86_64 with Docker, Buildx and the NVIDIA
-Container Toolkit, start from this branch and run the following commands.
+On Linux x86_64 with Docker, Buildx and NVIDIA Container Toolkit, run the following.
 
 ```bash
-git submodule update --init -- SplatSLAM
+git submodule update --init -- SplatSLAM UniDepth
 ./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh --mode rgbd
+./scripts/start-splatslam.sh
 ```
 
-The last command downloads or reuses TUM Freiburg 3 office, trains for 1,500
-steps and reloads the checkpoint to render a held-out view. Look for
-`metrics.json`, `held-out.png` and `held-out-depth.png` in a new
-`output/splatslam/fr3-rgbd-*/` directory. Omit `--mode rgbd` to reproduce
-the original RGB baseline. Both use supplied poses. The ROS 2 launchers
-below still run MonoGS.
-See the [Docker guide](docker/README.md#splatslam-offline-baseline) and
-[architecture review](docs/splatslam.md).
+The default replay maps 16 Freiburg 3 office frames and evaluates the next
+view after reloading the map. See `output/splatslam/fr3-online-*/` for
+`map.pt`, `trajectory.jsonl`, `metrics.json` and RGB/depth comparisons.
+This is incremental dataset replay. The ROS 2 launchers below still run MonoGS.
+See the [Docker guide](docker/README.md#online-splatslam) and
+[online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).
 
 ## Docker deployment
 

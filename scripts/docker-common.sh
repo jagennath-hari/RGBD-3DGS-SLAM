@@ -5,15 +5,15 @@ fail() { echo "Error: $*" >&2; exit 1; }
 # directory so interrupted downloads never appear to be a ready dataset.
 tum_ready() {
     local dataset="$1"
-    [[ -s "$dataset/rgb.txt" && -s "$dataset/depth.txt" && -s "$dataset/groundtruth.txt" \
-        && -d "$dataset/rgb" && -d "$dataset/depth" ]]
+    [[ -s "$dataset/rgb.txt" && -d "$dataset/rgb" ]] || return 1
+    [[ ${2:-all} == rgb ]] || [[ -s "$dataset/depth.txt" && -s "$dataset/groundtruth.txt" && -d "$dataset/depth" ]]
 }
 ensure_tum_dataset() (
     local data_dir="$1" sequence="$2"
     local family="$3"
     local dataset="$data_dir/$sequence"
     local url="https://vision.in.tum.de/rgbd/dataset/$family/$sequence.tgz"
-    if tum_ready "$dataset"; then
+    if tum_ready "$dataset" "${4:-all}"; then
         echo "Using existing TUM dataset: $dataset"
         return
     fi
@@ -32,7 +32,7 @@ ensure_tum_dataset() (
         fail 'Install curl or wget on the host to download the TUM dataset'
     fi
     tar --extract --gzip --no-same-owner --file "$download_dir/dataset.tgz" --directory "$download_dir"
-    tum_ready "$download_dir/$sequence" || fail 'Downloaded TUM archive is missing required dataset files'
+    tum_ready "$download_dir/$sequence" "${4:-all}" || fail 'Downloaded TUM archive is missing required dataset files'
     mv -T -- "$download_dir/$sequence" "$dataset"
     echo "TUM dataset ready: $dataset"
 )

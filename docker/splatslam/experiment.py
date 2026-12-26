@@ -1,4 +1,4 @@
-"""Run a fixed-pose SplatSLAM experiment, then reload and evaluate its checkpoint."""
+"""Consume live UniDepthV2 predictions and evaluate the reloaded map on the next view."""
 
 import argparse
 import json
@@ -6,9 +6,9 @@ import math
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import time
-from copy import deepcopy
 from importlib.metadata import version
 from pathlib import Path
 
@@ -16,7 +16,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-from scene import prepare
+from scene import Odometry, make_view
+from stream import K, WEIGHTS, read_frame
 
 
 def check_renderer():
@@ -72,122 +73,124 @@ def evaluate_depth(outputs, batch, run):
         run / "held-out-depth.png"
     )
     return {
-        "depth_rmse_m": residual.square().mean().sqrt().item(),
-        "depth_mae_m": residual.abs().mean().item(),
+        "unidepth_agreement_rmse_m": residual.square().mean().sqrt().item(),
+        "unidepth_agreement_mae_m": residual.abs().mean().item(),
         "depth_coverage": (valid.sum() / observed.sum()).item(),
         "depth_pixels": valid.sum().item(),
     }
 
 
+def save_map(mapper, entry, run):
+    # Publish each completed update atomically so a reader never sees a partial map.
+    temporary = run / "map.tmp"
+    torch.save(
+        {
+            "model": mapper.model.state_dict(),
+            "step": mapper.step,
+            "intrinsics": K.tolist(),
+            "timestamp": entry["timestamp"],
+            "world_from_cv": entry["world_from_cv"],
+        },
+        temporary,
+    )
+    temporary.replace(run / "map.pt")
+
+
 @torch.no_grad()
-def evaluate(config, checkpoint, run, mode):
-    state = torch.load(checkpoint, map_location="cpu")
-    pipeline = config.pipeline.setup(device="cuda:0", test_mode="test")
-    pipeline.load_pipeline(state["pipeline"], state["step"])
-    pipeline.eval()
-    camera, batch = pipeline.datamanager.next_eval(state["step"])
-    outputs = pipeline.model(camera)
-    metrics, images = pipeline.model.get_image_metrics_and_images(outputs, batch)
-    if mode != "baseline":
-        metrics.update(evaluate_depth(outputs, batch, run))
+def evaluate(mapper, camera, batch, run):
+    state = torch.load(run / "map.pt", map_location="cpu", weights_only=True)
+    model = mapper.model
+    model.load_state_dict(state["model"])
+    model.step_cb(state["step"] - 1)
+    outputs = model.eval()(camera)
+    metrics, images = model.get_image_metrics_and_images(outputs, batch)
+    metrics.update(evaluate_depth(outputs, batch, run))
     if not all(math.isfinite(v) for v in metrics.values()):
-        raise RuntimeError(f"Invalid held-out metrics: {metrics}")
+        raise RuntimeError(f"Invalid next-view metrics: {metrics}")
     comparison = images["img"].clamp(0, 1).mul(255).round().byte().cpu().numpy()
     Image.fromarray(comparison).save(run / "held-out.png")
     return metrics
 
 
-def train(steps, run, report):
-    from nerfstudio.engine.trainer import Trainer
-    from nerfstudio.plugins.registry import discover_methods
+def train(args, run, report):
+    import cv2
+    from gaussian_splatting_slam.online import OnlineMapper
 
-    mode = report["mode"]
-
-    class CheckedTrainer(Trainer):
-        def train_iteration(self, step):
-            result = super().train_iteration(step)
-            loss = result[0].item()
-            if not math.isfinite(loss):
-                raise RuntimeError(f"Invalid training loss at step {step}")
-            if mode == "rgbd":
-                weighted = result[1]["depth_loss"].item()
-                if step == 0:
-                    if not weighted > 0:
-                        raise RuntimeError("No depth signal on the first training view")
-                    report["first_weighted_depth_loss"] = weighted
-                report["last_weighted_depth_loss"] = weighted
-            if step % 10 == 0 or step == steps - 1:
-                free, total = torch.cuda.mem_get_info()
-                report["sampled_device_peak_mib"] = max(
-                    report.get("sampled_device_peak_mib", 0), (total - free) / 2**20
-                )
-            if step == 0:
-                report["first_loss"] = loss
-                if torch.equal(self.pipeline.model.means.detach(), initial):
-                    raise RuntimeError("Gaussian centers did not change after one update")
-            report["last_loss"] = loss
-            return result
-
-    method = "gaussian_splatting_slam" if mode == "baseline" else "gaussian_splatting_slam_rgbd"
-    cfg = deepcopy(discover_methods()[0][method])
-    if mode != "baseline":
-        if mode != "rgbd":
-            cfg.pipeline.model.depth_loss_weight = 0.0
-        report["depth_loss_weight"] = cfg.pipeline.model.depth_loss_weight
-    cfg.output_dir = run
-    cfg.experiment_name = "fr3"
-    cfg.timestamp = mode
-    cfg.data = cfg.pipeline.datamanager.data = run / "scene"
-    cfg.max_num_iterations = steps
-    cfg.vis = "tensorboard"
-    cfg.viewer.quit_on_train_completion = True
-    cfg.save_config()
-    report["seed"] = cfg.machine.seed
-    random.seed(cfg.machine.seed)
-    np.random.seed(cfg.machine.seed)
-    torch.manual_seed(cfg.machine.seed)
-    trainer = CheckedTrainer(config=cfg)
-    trainer.setup()
-    if mode != "baseline":
-        parsed = trainer.pipeline.datamanager.train_dataparser_outputs
-        if parsed.dataparser_scale != 1.0 or not torch.allclose(
-            parsed.dataparser_transform.cpu(), torch.eye(4)[:3]
-        ):
-            raise RuntimeError("Metric mapping requires identity pose preprocessing")
-        report["metres_per_unit"] = 1.0
-    initial = trainer.pipeline.model.means.detach().clone()
-    if len(initial) != report["seed_points"]:
-        raise RuntimeError("The sparse point cloud was not used for initialization")
-    torch.cuda.synchronize()
+    random.seed(42)
+    np.random.seed(42)
+    torch.manual_seed(42)
+    cv2.setRNGSeed(42)
+    mapper = OnlineMapper()
+    odometry = Odometry()
+    report.update(
+        seed=42,
+        frames=args.frames,
+        start=args.start,
+        stride=args.stride,
+        depth_source="UniDepthV2 vitl14",
+        weights=WEIGHTS,
+        intrinsics=K.tolist(),
+        pose_source="forward-backward LK + PnP RANSAC",
+        depth_loss_weight=mapper.config.pipeline.model.depth_loss_weight,
+        window=mapper.window.maxlen,
+        max_points=mapper.max_points,
+    )
+    torch.cuda.reset_peak_memory_stats()
     start = time.perf_counter()
-    trainer.train()
-    torch.cuda.synchronize()
-    report["train_seconds"] = time.perf_counter() - start
-    model = trainer.pipeline.model
-    if torch.count_nonzero(model.tracker.pose_adjustment):
-        raise RuntimeError("Expected fixed camera poses in the original method")
-    report["gaussians"] = len(model.means)
-    checkpoint = trainer.checkpoint_dir / f"step-{steps - 1:09d}.ckpt"
-    report["checkpoint"] = str(checkpoint.relative_to(run))
-    report["train_peak_allocated_mib"] = torch.cuda.max_memory_allocated() / 2**20
-    report["train_peak_reserved_mib"] = torch.cuda.max_memory_reserved() / 2**20
-    del trainer, model
-    report["held_out"] = evaluate(cfg, checkpoint, run, mode)
+    peak = 0
+    with (run / "trajectory.jsonl").open("w") as log:
+        for i in range(args.frames + 1):
+            stamp, rgb, depth, allocated, inference_used = read_frame(sys.stdin.buffer)
+            pose, inliers = odometry.update(stamp, rgb, depth)
+            camera, batch = make_view(pose, rgb, depth)
+            entry = dict(index=i, timestamp=stamp, world_from_cv=pose.tolist(), inliers=inliers)
+            if i == args.frames:
+                entry["role"] = "evaluation"
+                report["steps"] = mapper.step
+                report["gaussians"] = mapper.model.num_points
+                report["held_out"] = evaluate(mapper, camera, batch, run)
+            else:
+                entry["role"] = "mapping"
+                iterations = args.steps // args.frames + int(i < args.steps % args.frames)
+                entry.update(mapper.update(camera, batch, iterations))
+                save_map(mapper, entry, run)
+                report["mapping_seconds"] = time.perf_counter() - start
+                print(
+                    f"Frame {i}: {inliers} PnP inliers, {entry['gaussians']} Gaussians, "
+                    f"step {mapper.step}, weighted depth loss {entry['weighted_depth_loss']:.5f}"
+                )
+            log.write(json.dumps(entry, allow_nan=False) + "\n")
+            log.flush()
+            free, total = torch.cuda.mem_get_info()
+            peak = max(peak, inference_used, total - free)
+            report["unidepth_peak_allocated_mib"] = allocated / 2**20
+    report["mapper_peak_allocated_mib"] = torch.cuda.max_memory_allocated() / 2**20
+    report["sampled_device_peak_mib"] = peak / 2**20
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--steps", type=int, default=1500)
-    parser.add_argument(
-        "--mode", choices=["baseline", "rgb", "depth-init", "rgbd"], default="baseline"
-    )
+    parser.add_argument("--frames", type=int, default=16)
+    parser.add_argument("--start", type=int, default=60)
+    parser.add_argument("--stride", type=int, default=6)
     args = parser.parse_args()
-    if args.steps < 1:
-        parser.error("--steps must be positive")
+    if args.frames < 1 or args.steps < args.frames:
+        parser.error("Each mapping frame requires at least one update")
     Path.home().mkdir(exist_ok=True)
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable. Check NVIDIA Container Toolkit and the selected GPU.")
+    if args.check:
+        subprocess.run(
+            ["ns-train", "gaussian_splatting_slam_rgbd", "--help"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        subprocess.run(["python", "checks.py"], check=True)
+        check_renderer()
+        print("RGB-D mapping checks passed")
+        return
     report = {
         "gpu": torch.cuda.get_device_name(),
         "cuda": torch.version.cuda,
@@ -197,30 +200,13 @@ def main():
         "nvcc": Path("/opt/venv/nvcc-version").read_text().splitlines()[-1],
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
         "splatslam": os.environ["SPLATSLAM_REVISION"],
+        "unidepth": os.environ["UNIDEPTH_REVISION"],
     }
-    print(report)
-    start = time.perf_counter()
-    if args.check:
-        print("Checking Nerfstudio method discovery and prebuilt gsplat kernels.")
-        for method in ("gaussian_splatting_slam", "gaussian_splatting_slam_rgbd"):
-            subprocess.run(["ns-train", method, "--help"], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(["python", "checks.py"], check=True)
-    check_renderer()
-    report["renderer_check_seconds"] = time.perf_counter() - start
-    print(f"gsplat CUDA forward and backward passed in {report['renderer_check_seconds']:.2f} s")
-    if args.check:
-        return
-
-    prefix = "fr3-" if args.mode == "baseline" else f"fr3-{args.mode}-"
-    run = Path(tempfile.mkdtemp(prefix=prefix, dir="/output"))
-    print(f"Preparing {run}")
-    report["steps"] = args.steps
+    run = Path(tempfile.mkdtemp(prefix="fr3-online-", dir="/output"))
+    print(f"Starting online mapping in {run}")
     with (run / "packages.txt").open("w") as packages:
         subprocess.run(["pip", "freeze", "--all"], check=True, stdout=packages)
-    report["mode"] = args.mode
-    report["seed_points"] = prepare(Path("/data"), run / "scene", args.mode)
-    torch.cuda.reset_peak_memory_stats()
-    train(args.steps, run, report)
+    train(args, run, report)
     summary = json.dumps(report, allow_nan=False, indent=2)
     (run / "metrics.json").write_text(summary + "\n")
     print(summary, f"\nResults in {run}")
