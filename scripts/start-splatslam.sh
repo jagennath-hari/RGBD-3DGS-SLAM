@@ -10,6 +10,10 @@ usage() {
 Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the UniDepthV2 and SplatSLAM images and exit
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
+  --depth-backend NAME  pytorch (default), fp32, trt-fp32, trt-linear, trt-attention, trt-mixed, trt-balanced, trt-mixed-depth or trt-half
+  --benchmark-depth  Compare TensorRT profiles and PyTorch against FP32 on identical RGB frames
+  --probe-depth      Isolate FP16 effects by operation group in PyTorch
+  --probe-trt        Toggle one FP16 group at a time in the trt-mixed encoder
   --mode MODE    Only rgbd is supported (default)
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
@@ -27,6 +31,7 @@ HELP
 }
 
 action=train
+backend=
 gpu=0
 steps=
 tracking_steps=12
@@ -42,14 +47,15 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        --build-only|--check)
+        --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --tracking-steps) tracking_steps="$2" ;;
                 --mapping-steps) mapping_steps="$2" ;;
+                --depth-backend) backend="$2" ;;
                 --mode) mode="$2" ;;
                 --frames) frames="$2" ;;
                 --start) start="$2" ;;
@@ -77,23 +83,42 @@ fi
 [[ $gpu =~ ^[0-9]+$ ]] || fail '--gpu must be a device index'
 [[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" && -f "$ROOT_DIR/UniDepth/hubconf.py" ]] \
     || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
+target=unidepth
+case "$backend" in
+    ""|pytorch|fp32) ;;
+    trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half) target=unidepth-trt ;;
+    *) fail 'Unknown depth backend (see --help)' ;;
+esac
+comparison=()
+if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
+    [[ $action == --probe-depth ]] || target=unidepth-trt
+    comparison=("$action")
+    if [[ -n $backend ]]; then
+        [[ $action == --benchmark-depth && $backend == trt-* ]] || fail 'Only --benchmark-depth accepts a TensorRT candidate'
+        comparison+=(--candidate "$backend")
+    fi
+else
+    backend=${backend:-pytorch}
+fi
 check_docker
 depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
-depth_image=$(build_image "$IMAGE_PREFIX/unidepth:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \
-    --target unidepth --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
-revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
-image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
-    --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
-    --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
+depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \
+    --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
+if ((${#comparison[@]} == 0)); then
+    revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
+    image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
+        --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
+        --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
+fi
 [[ $action != --build-only ]] || exit 0
 
 mkdir -p -- "$cache_dir" "$depth_cache"
 run=(docker run --rm --init --gpus "device=$gpu" --user "$host_uid:$host_gid"
      --cap-drop=ALL --security-opt=no-new-privileges)
-predict=("${run[@]}" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
-map_rgbd=("${run[@]}" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+predict=("${run[@]}" -e "UNIDEPTH_REVISION=$depth_revision" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
+map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
 if [[ $action == --check ]]; then
-    "${predict[@]}" "$depth_image" --check
+    "${predict[@]}" "$depth_image" --backend "$backend" --check
     exec "${map_rgbd[@]}" "$image" python experiment.py --check
 fi
 
@@ -103,8 +128,13 @@ ensure_tum_dataset "$data_dir" "$sequence" freiburg3 rgb
 dataset=$(realpath -- "$data_dir/$sequence")
 selection=(--start "$start" --stride "$stride")
 [[ -z $frames ]] || selection+=(--frames "$frames")
+predict+=(-v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro")
+out=$(realpath -- "$output_dir")
+if ((${#comparison[@]})); then
+    exec "${predict[@]}" -v "$out:/output" --entrypoint python "$depth_image" \
+        -u benchmark.py "${comparison[@]}" "${selection[@]}"
+fi
 # Only the predictor sees RGB. The mapper reads a bounded binary pipe and has no dataset mount.
-"${predict[@]}" -v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro" \
-    "$depth_image" "${selection[@]}" | \
-    "${map_rgbd[@]}" -i -v "$(realpath -- "$output_dir"):/output" \
+"${predict[@]}" "$depth_image" --backend "$backend" "${selection[@]}" | \
+    "${map_rgbd[@]}" -i -v "$out:/output" \
     "$image" python experiment.py --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"

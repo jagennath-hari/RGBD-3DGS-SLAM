@@ -127,6 +127,7 @@ def train(args, run, report):
         start=args.start,
         stride=args.stride,
         depth_source="UniDepthV2 vitl14",
+        depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
         weights=WEIGHTS,
         intrinsics_source="UniDepthV2 per-frame",
         pose_source="3DGS RGB-D raster tracking",

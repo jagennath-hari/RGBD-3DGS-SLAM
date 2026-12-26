@@ -18,7 +18,7 @@ chmod +x "$work/docker"
 cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
-for args in --unknown '--mode baseline' '--mode rgb' '--mode depth-init' '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' '--gpu -1' --cache '--build-only --check'; do
+for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth --probe-depth' '--probe-depth --depth-backend fp32' --unknown '--mode baseline' '--mode rgb' '--mode depth-init' '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' '--gpu -1' --cache '--build-only --check'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -55,6 +55,32 @@ done
 [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
 if grep -Eq ':/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixed-depth trt-half; do
+    "$launcher" "${paths[@]}" --depth-backend "$backend" --frames 4
+    for arg in unidepth-trt --backend "$backend" "DEPTH_BACKEND=$backend"; do
+        grep -Fxq -- "$arg" "$DOCKER_LOG"
+    done
+    [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
+    : > "$DOCKER_LOG"
+done
+for action in --benchmark-depth --probe-depth --probe-trt; do
+    "$launcher" "${paths[@]}" "$action" --frames 32 --stride 80
+    for arg in benchmark.py "$action" --frames 32 --stride 80 "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro"; do
+        grep -Fxq -- "$arg" "$DOCKER_LOG"
+    done
+    if [[ $action == --probe-depth ]]; then
+        grep -Fxq unidepth "$DOCKER_LOG"
+    else
+        grep -Fxq unidepth-trt "$DOCKER_LOG"
+    fi
+    [[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
+    if grep -Eq 'experiment.py|:/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+done
+"$launcher" "${paths[@]}" --benchmark-depth --depth-backend trt-mixed-depth
+grep -Fxq -- --candidate "$DOCKER_LOG"
+grep -Fxq trt-mixed-depth "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
 for f in depth groundtruth; do echo index > "$scene/$f.txt"; done

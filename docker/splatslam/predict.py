@@ -33,17 +33,10 @@ def images(args):
             yield float(stamp), cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
-def main(pipe):
-    import numpy as np
+def load_model():
     import torch
     from huggingface_hub import hf_hub_download
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--frames", type=int, default=None)
-    parser.add_argument("--start", type=int, default=0)
-    parser.add_argument("--stride", type=int, default=1)
-    args = parser.parse_args()
     model = torch.hub.load(
         "/opt/UniDepth",
         "UniDepth",
@@ -54,7 +47,51 @@ def main(pipe):
     )
     path = hf_hub_download("lpiccinelli/unidepth-v2-vitl14", "pytorch_model.bin", revision=WEIGHTS)
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
-    model.eval().cuda()
+    return model.eval()
+
+
+def configure(model, backend):
+    import inspect
+
+    import torch
+
+    if backend == "pytorch":
+        return
+    # The pinned infer() enables CUDA autocast internally. Bypass its decorators
+    # under inference_mode so FP32 controls and explicit casts are meaningful.
+    model.infer = inspect.unwrap(type(model).infer).__get__(model)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    if backend == "fp32":
+        return
+    if backend.startswith("probe-"):
+        from trt_encoder import probe
+
+        probe(model, backend.removeprefix("probe-"))
+    else:
+        from trt_encoder import enable_tensorrt
+
+        enable_tensorrt(model, backend.removeprefix("trt-"))
+
+
+def main(pipe):
+    import numpy as np
+    import torch
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--frames", type=int, default=None)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--stride", type=int, default=1)
+    parser.add_argument("--backend", default="pytorch")
+    args = parser.parse_args()
+    if args.backend.startswith("trt-"):
+        torch.cuda.set_stream(torch.cuda.Stream())
+    model = load_model()
+    configure(model, args.backend)
+    model.cuda()
+    torch.cuda.synchronize()
+    torch.cuda.reset_peak_memory_stats()
     count = 0
     with torch.inference_mode():
         for stamp, rgb in images(args):
@@ -66,7 +103,8 @@ def main(pipe):
             intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
             validate_intrinsics(intrinsics)
             elapsed = (time.perf_counter() - start) * 1000
-            if not (np.isfinite(depth) & (depth > 0)).any():
+            valid = np.isfinite(depth) & (depth > 0)
+            if not valid.any() or (args.check and not valid.all()):
                 raise RuntimeError("Invalid UniDepthV2 prediction")
             if args.check:
                 print(

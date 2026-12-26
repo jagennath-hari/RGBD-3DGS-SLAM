@@ -41,6 +41,29 @@ The mapper has no dataset mount. No display or host ROS environment is required.
 - `--cache` sets the mapper cache (default `.cache/splatslam`). The separate
   `--depth-cache` defaults to `.cache/docker` to reuse existing UniDepth weights.
 
+The default `--depth-backend pytorch` uses the upstream autocast policy.
+`--depth-backend fp32` disables it. The optional `unidepth-trt` image adds
+ONNX and TensorRT to the predictor only. These profiles are experimental.
+The following example reduced prediction latency on an A6000 but produced
+a different estimated trajectory. Build the plan on the target GPU and
+check it before replaying a full sequence.
+
+```bash
+./scripts/start-splatslam.sh --check --depth-backend trt-mixed-depth
+./scripts/start-splatslam.sh --benchmark-depth --depth-backend trt-mixed-depth --frames 128 --stride 20
+./scripts/start-splatslam.sh --depth-backend trt-mixed-depth
+```
+
+Plans are executable GPU artifacts. Keep the writable `--depth-cache` local
+and trusted. The first run exports a temporary ONNX graph and builds a plan
+under `.cache/docker/tensorrt/`. The build can use more memory than inference.
+A 1 GiB builder workspace limit does not cap total GPU memory. Plans are keyed
+by the selected precision groups, graph source, weights, UniDepth revision,
+PyTorch, TensorRT, input shape, GPU UUID and driver version. Remove the affected
+local plan to rebuild after a load failure. There is no silent fallback.
+See [the precision study](../docs/unidepth-precision.md) for the other profiles,
+operation group tests and full replay results.
+
 The launcher reads only `rgb.txt` and `rgb/` from
 `data/rgbd_dataset_freiburg3_long_office_household`. An RGB-only copy is
 sufficient. If the directory is missing, the launcher downloads the TUM

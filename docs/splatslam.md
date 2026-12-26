@@ -144,7 +144,7 @@ untested.
 
 ![Freiburg 3 office timing, active map size and RGB-D tracking loss over all frames](splatslam-fr3-profile.png)
 
-### Would TensorRT help?
+### GPU contention with PyTorch
 
 I tested GPU contention on one RTX A6000 by sending the first 128 predictions
 to the mapper and saving the same binary packets. I replayed the packets
@@ -166,11 +166,10 @@ concurrent inference reduced median processing time by 13.3% in this pair.
 A short packet wait can hide GPU contention. Timing varies with the scene
 and system load. The two runs ended with slightly different Gaussian counts.
 
-Profile the raster tracker first. To decide on TensorRT, benchmark the
-complete pipeline on the target GPU. Compare throughput, tail latency and
-memory while checking predicted depth, camera intrinsics and tracked poses
-against the PyTorch implementation. This experiment used PyTorch and cached
-predictions. No TensorRT engine was built or measured.
+The [UniDepthV2 precision study](unidepth-precision.md) measures actual
+TensorRT engines separately. It compares predicted depth and camera
+intrinsics against FP32 and checks the full online replay. The default
+PyTorch path already uses the upstream model's FP16 autocast policy.
 
 ## What runs during one original RGB training step
 

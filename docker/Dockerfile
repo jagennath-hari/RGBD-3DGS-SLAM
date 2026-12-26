@@ -26,14 +26,27 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && pip install -r /tmp/requirements-docker.txt
 
 # RGB-only input for SplatSLAM. Skip the MonoGS CUDA extension builder.
-FROM base AS unidepth
+FROM base AS unidepth-base
 COPY UniDepth /opt/UniDepth
 ENV PYTHONPATH=/opt/UniDepth HOME=/tmp XDG_CACHE_HOME=/cache HF_HOME=/cache/huggingface \
     TORCH_HOME=/cache/torch OMP_NUM_THREADS=4 NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /opt/inference
-COPY docker/splatslam/predict.py docker/splatslam/stream.py ./
-USER 1000:1000
 ENTRYPOINT ["python", "-u", "predict.py"]
+
+FROM unidepth-base AS unidepth
+COPY docker/splatslam/predict.py docker/splatslam/stream.py \
+     docker/splatslam/trt_encoder.py docker/splatslam/benchmark.py ./
+USER 1000:1000
+
+# Optional mixed-precision ViT engine. Keep TensorRT out of the PyTorch image.
+FROM unidepth-base AS unidepth-trt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --only-binary=:all: onnx==1.17.0 \
+    && pip install --extra-index-url https://pypi.nvidia.com --only-binary=:all: --no-deps \
+        tensorrt-cu12-bindings==10.13.3.9 tensorrt-cu12-libs==10.13.3.9 \
+    && python -c "import torch, tensorrt_libs, tensorrt_bindings as trt; print(trt.__version__)"
+COPY --from=unidepth /opt/inference/ ./
+USER 1000:1000
 
 FROM ${CUDA_DEVEL_IMAGE} AS builder
 ARG DEBIAN_FRONTEND=noninteractive

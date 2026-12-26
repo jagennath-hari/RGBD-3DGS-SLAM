@@ -53,6 +53,10 @@ The default replay processes the entire Freiburg 3 office sequence from
 the first frame through the last. See `output/splatslam/fr3-online-*/` for
 `map.pt`, `trajectory.jsonl`, `metrics.json` and RGB/depth comparisons.
 This is incremental dataset replay. The ROS 2 launchers below still run MonoGS.
+The default predictor uses upstream PyTorch autocast. TensorRT is experimental.
+The faster `trt-mixed-depth` profile changed the tracked trajectory substantially
+in a full replay. Review the [precision tests and trade-offs](docs/unidepth-precision.md)
+before selecting a profile with `--depth-backend`.
 See the [Docker guide](docker/README.md#online-splatslam) and
 [online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).
 
