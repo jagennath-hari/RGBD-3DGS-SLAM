@@ -22,14 +22,14 @@ git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/
 cd RGBD-3DGS-SLAM
 git submodule update --init -- SplatSLAM
 ./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh
+./scripts/start-splatslam.sh --mode rgbd
 ```
 
 The first launch builds the image. Use `--build-only` to stop there.
-`--check` verifies the Nerfstudio CLI can discover Alessandro Potenza's
-[SplatSLAM](https://github.com/alepot55/SplatSLAM) and exercises a forward
-and backward pass on GPU 0. Select another card with `--gpu 1`.
-The check skips the dataset and training.
+`--check` verifies discovery of Alessandro Potenza's original
+[SplatSLAM](https://github.com/alepot55/SplatSLAM) and the RGB-D plugin,
+tests synthetic camera and depth inputs, and runs RGB and depth gradient
+checks on GPU 0. Select another card with `--gpu 1`. No dataset is required.
 
 The training command uses the existing `data/rgbd_dataset_freiburg3_long_office_household`
 or downloads the TUM archive (about 1.5 GB). It mounts just that sequence
@@ -42,11 +42,24 @@ No ROS installation or display is needed.
 
 The [scene preparation](splatslam/scene.py) takes RGB rows 60 through 156
 at stride six, associates ground-truth poses within 20 ms and sets aside the
-middle view before matching features. It triangulates SIFT matches between
-training views for the initial sparse cloud. The plugin uses the original
-sampling, optimization and scene normalization. The experiment uses fixed
-poses and no depth input. It measures reconstruction on this short clip,
-not tracking accuracy or throughput on a live sensor.
+middle view before making the seed cloud. All modes use fixed poses.
+
+| `--mode` | Coordinate frame | Seed points | Training loss |
+| --- | --- | --- | --- |
+| `baseline` (default) | Original plugin normalization | Triangulated SIFT | RGB |
+| `rgb` | TUM metres | Triangulated SIFT | RGB |
+| `depth-init` | TUM metres | Backprojected sensor depth | RGB |
+| `rgbd` | TUM metres | Backprojected sensor depth | RGB + 0.2 × masked depth L1 |
+
+To isolate the contribution of each change, run all three metric modes.
+They require the original registered TUM depth PNGs for evaluation. The
+`rgb` control uses no depth for seeding or optimization.
+
+```bash
+for mode in rgb depth-init rgbd; do
+    ./scripts/start-splatslam.sh --mode "$mode"
+done
+```
 
 The default 1,500 steps cross the first eligible refinement at step 1,393.
 Use `--steps 20` for a quick checkpoint test or `--steps 60000` to run the
@@ -57,9 +70,15 @@ original iteration budget on the same clip. Each run creates a fresh
 | --- | --- |
 | `metrics.json` | Revision, GPU, versions, losses, train time, Gaussian counts, memory and held-out PSNR, SSIM and LPIPS |
 | `held-out.png` | Reference on the left and the render from the reloaded checkpoint on the right |
-| `scene/` | Prepared RGB, train/eval split, poses and sparse points |
-| `fr3/gaussian_splatting_slam/baseline/` | Nerfstudio config, logs and final checkpoint |
+| `held-out-depth.png` | Metric modes only. Sensor on the left and render on the right, black to white over 0–5 m |
+| `held-out-depth-m.npy` | Metric modes only. Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
+| `scene/` | Prepared RGB, split, poses, sparse points and, in metric modes, timestamped depth arrays |
+| `fr3/<method>/<mode>/` | Nerfstudio config, logs and final checkpoint |
 | `packages.txt` | Installed Python versions |
+
+Metric runs report depth RMSE and MAE in metres over positive finite sensor
+pixels with valid renders. Coverage is the fraction of valid sensor pixels
+scored. Compare errors alongside coverage. See the [reference measurements](../docs/splatslam.md#stage-5-metric-depth).
 
 Training time includes periodic evaluations and checkpoint writing. The first
 and last losses can come from different cameras. PyTorch peak allocated and

@@ -18,7 +18,7 @@ chmod +x "$work/docker"
 cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
-for args in --unknown '--steps 0' '--gpu -1' --cache '--build-only --check'; do
+for args in --unknown '--mode bad' '--steps 0' '--gpu -1' --cache '--build-only --check'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -41,8 +41,8 @@ scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb" "$scene/depth"
 for f in rgb depth groundtruth; do echo index > "$scene/$f.txt"; done
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
-"$launcher" "${paths[@]}" --steps 12 --gpu 1
-for arg in "$scene:/data:ro" "$work/out:/output" device=1 sha256:test 12; do
+"$launcher" "${paths[@]}" --steps 12 --gpu 1 --mode rgbd
+for arg in "$scene:/data:ro" "$work/out:/output" device=1 sha256:test 12 --mode rgbd; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi

@@ -35,7 +35,8 @@ conda env create -f environment.yml
 This branch includes a pinned [fork](https://github.com/jagennath-hari/SplatSLAM)
 of [SplatSLAM](https://github.com/alepot55/SplatSLAM) by Alessandro Potenza.
 His implementation extends Nerfstudio's Splatfacto with a camera window,
-an overlap test and a modified refinement schedule.
+an overlap test and a modified refinement schedule. Our fork adds a separate
+RGB-D method for fixed-pose mapping with metric sensor depth.
 
 For an isolated GPU test on Linux x86_64 with Docker, Buildx and the NVIDIA
 Container Toolkit, start from this branch and run the following commands.
@@ -43,14 +44,15 @@ Container Toolkit, start from this branch and run the following commands.
 ```bash
 git submodule update --init -- SplatSLAM
 ./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh
+./scripts/start-splatslam.sh --mode rgbd
 ```
 
 The last command downloads or reuses TUM Freiburg 3 office, trains for 1,500
 steps and reloads the checkpoint to render a held-out view. Look for
-`metrics.json` and `held-out.png` in a new `output/splatslam/fr3-*/` directory.
-This baseline uses RGB and supplied poses. Metric depth and online tracking
-are future work for this mapper. The ROS 2 launchers below still run MonoGS.
+`metrics.json`, `held-out.png` and `held-out-depth.png` in a new
+`output/splatslam/fr3-rgbd-*/` directory. Omit `--mode rgbd` to reproduce
+the original RGB baseline. Both use supplied poses. The ROS 2 launchers
+below still run MonoGS.
 See the [Docker guide](docker/README.md#splatslam-offline-baseline) and
 [architecture review](docs/splatslam.md).
 

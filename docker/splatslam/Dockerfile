@@ -43,7 +43,7 @@ COPY SplatSLAM/gaussian_splatting_slam/*.py gaussian_splatting_slam/
 RUN pip install --no-deps --no-build-isolation . && pip check \
     && python -c "import torch, gsplat.csrc"
 WORKDIR /opt/experiment
-COPY docker/splatslam/experiment.py docker/splatslam/scene.py ./
+COPY docker/splatslam/experiment.py docker/splatslam/scene.py docker/splatslam/checks.py ./
 ARG SPLATSLAM_REVISION=unknown
 ENV SPLATSLAM_REVISION=${SPLATSLAM_REVISION} HOME=/tmp/home XDG_CACHE_HOME=/cache TORCH_HOME=/cache/torch \
     OMP_NUM_THREADS=4 NVIDIA_DRIVER_CAPABILITIES=compute,utility

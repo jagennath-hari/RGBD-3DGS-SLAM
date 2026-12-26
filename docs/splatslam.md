@@ -1,17 +1,17 @@
 # SplatSLAM architecture and dependency review
 
-**Recommendation.** Reproduce the original offline mapper in its own image first.
-For the first metric experiment, use known camera poses and registered sensor depth
-from a short Freiburg 3 office sequence. Keep the MonoGS runtime available as a
-baseline. Two independent issues prevent direct reuse for tracking. The trainer does
+The [Stage 5 mapper](#stage-5-metric-depth) uses known camera poses and registered
+sensor depth from a short Freiburg 3 office sequence. The original RGB method
+remains available in the same image. MonoGS runs separately.
+Two independent issues prevent direct reuse for tracking. The trainer does
 not register camera parameters and the renderer omits camera gradients.
 
 ## Scope and checkout
 
 The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
-at [a2c79d0](https://github.com/jagennath-hari/SplatSLAM/tree/a2c79d085011a1bf38ee8f369a2781879fc8c5f9).
-This matches [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
-at review time. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
+at [8961c68](https://github.com/jagennath-hari/SplatSLAM/tree/8961c6884e5196104e26326c68ebd74319a2bf32).
+It adds a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
+at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
 identifies the project as MIT licensed. This revision has no standalone license file.
 Preserve the attribution and obtain the upstream notice before redistributing copied source.
 
@@ -28,9 +28,9 @@ mapper changes on a branch in the fork, publish those commits there, then advanc
 the parent pointer. Keep Docker, dataset adapters and evaluation in the parent.
 The current [launcher](../scripts/start.sh) still starts MonoGS.
 
-## What runs during one training step
+## What runs during one original RGB training step
 
-| Component | Behavior at the pin | Implication |
+| Component | Behavior at `a2c79d0` | Implication |
 | --- | --- | --- |
 | [Package](https://github.com/jagennath-hari/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/pyproject.toml) and [method](https://github.com/jagennath-hari/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/gaussian_splatting_slam/config.py) | Nerfstudio [discovers](https://github.com/nerfstudio-project/nerfstudio/blob/v1.0.1/nerfstudio/plugins/registry.py#L41-L51) the `my-method` entry point and registers `Method.config.method_name`. | The CLI name is `gaussian_splatting_slam`. Test discovery before running training. |
 | [Data manager](https://github.com/nerfstudio-project/nerfstudio/blob/v1.0.1/nerfstudio/data/datamanagers/full_images_datamanager.py#L279-L296) | Caches full images as uint8 on CPU by default, draws cameras randomly without replacement until refill, and supplies `cam_idx`. | All poses and the training set size are known up front. The ten-camera window does not bound dataset memory. |
@@ -111,7 +111,7 @@ stage uses the CUDA base image with the prebuilt module installed as
 tries first. The [launcher](../scripts/start-splatslam.sh) can verify this
 path with a real render and gradient check. COLMAP and FFmpeg are needed
 for upstream video preprocessing. Our [posed TUM fixture](../docker/splatslam/scene.py)
-uses training-view feature matches to supply the sparse points directly.
+uses training-view feature matches for the original RGB baseline.
 
 ## Metric integration boundary
 
@@ -203,14 +203,14 @@ masks and updated keyframe poses. A point cloud alone cannot support this loop.
    finite loss, changing Gaussian means, fixed cameras and a successful step
    beyond the first eligible refinement. Checkpoint and reload for a held-out
    render. Record peak VRAM and separate cold compilation from training time.
-3. In the subsequent metric stage compare RGB-only, depth initialization alone
+3. For metric mapping compare RGB-only, depth initialization alone
    and initialization plus depth loss on identical views. Measure held-out
    depth RMSE with valid coverage and RGB quality. Report trajectory error only
    when estimating poses, using rigid alignment without scale correction.
 
 See the [Docker guide](../docker/README.md#splatslam-offline-baseline) for
-the Stage 4 reproduction commands and output definitions. Metric depth,
-streaming and tracker integration remain separate experiments.
+the commands and output definitions. Streaming and tracker integration remain
+future work.
 
 ### Stage 4 reference run
 
@@ -233,3 +233,56 @@ These values describe one run. Repeated GPU runs varied slightly even with
 the same seed. The held-out render preserved the tabletop objects but blurred
 the foreground chair and some boundaries. The memory sample excludes scene
 preparation and checkpoint reload. The RTX 4070 and larger maps remain untested.
+
+### Stage 5 metric depth
+
+The [scene adapter](../docker/splatslam/scene.py) pairs each of the 17 selected
+RGB frames with its nearest depth timestamp within 20 ms. It rejects reuse of a
+depth file. The largest observed offset was 0.741 ms. Frame 108 (zero-based
+RGB row, timestamp `1341847984.343094`) is reserved for validation and testing.
+Its RGB and depth are excluded from the point cloud and training samples.
+
+The adapter converts 16-bit PNG depth to float32 metres once and stores the
+source timestamp in `transforms.json`. For depth initialization, it samples
+every eighth pixel on each axis, transforms valid points with the supplied
+TUM camera-to-world pose, then keeps one colored point per 3 cm voxel.
+Backprojection uses OpenCV pixel indices. Nerfstudio receives the flipped
+camera axes and a half-pixel principal point adjustment.
+
+The [RGB-D plugin](https://github.com/jagennath-hari/SplatSLAM/blob/8961c6884e5196104e26326c68ebd74319a2bf32/gaussian_splatting_slam/metric.py)
+disables scene normalization and requires matching full-resolution depth arrays.
+A separate training projection preserves the original RGB screen-space gradients
+for refinement. A second rasterization accumulates camera-axis z as a color
+channel. Dividing by opacity gives expected depth. The RGB-D objective adds
+0.2 times the mean absolute depth residual over positive, finite sensor pixels
+with opacity at least 0.1. A view with no eligible pixels contributes zero
+depth loss. The weight and thresholds are initial choices for this experiment.
+
+The [launcher](../scripts/start-splatslam.sh) checks the parsed coordinate
+frame, Gaussian updates, fixed poses and checkpoint reload. Its `--check`
+option also verifies unit conversion, temporal association, held-out geometry
+exclusion, invalid depth masks and the gradient of a synthetic plane at 2 m.
+
+**Reference comparison.** Each run used seed 42, 1,500 steps, 16 training
+views, one held-out view and an RTX A6000 with driver 620.73.04. Both depth
+modes used byte-identical seed clouds. After checkpoint reload, all three
+renders covered the same 257,003 valid sensor pixels at opacity ≥ 0.5.
+No alignment or scale fit was applied to the rendered depths.
+
+| Mode | Depth RMSE (m) | Depth MAE (m) | Coverage | PSNR (dB) | SSIM | LPIPS | Initial / final Gaussians | Training (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rgb` | 1.0526 | 0.5568 | 100% | 24.93 | 0.828 | 0.280 | 4,353 / 5,232 | 32.76 |
+| `depth-init` | 0.2593 | 0.1138 | 100% | 26.90 | 0.869 | 0.180 | 23,757 / 20,505 | 34.81 |
+| `rgbd` | 0.1945 | 0.0515 | 100% | 26.70 | 0.866 | 0.182 | 23,757 / 17,812 | 39.10 |
+
+Depth seeding changed both the point distribution and the number of points.
+With identical seeds, adding depth supervision reduced RMSE by 25.0% and
+cost 0.20 dB of RGB PSNR on this view. The rendered surface extends into
+holes in the sensor map. Those pixels have no reference and are excluded.
+This small fixed-pose test measures reconstruction only. It gives no estimate
+of trajectory drift or generalization to other sequences.
+
+The RGB-D run peaked at 163.7 MiB allocated and 194 MiB reserved by PyTorch
+during training. Sampled device usage reached 553.6 MiB. These figures
+exclude checkpoint reload and any online tracker. The RTX 4070 still needs
+a hardware test.
