@@ -1,78 +1,55 @@
-"""Causal RGB-D visual odometry in the first camera's OpenCV coordinate frame."""
+"""Camera conventions and causal tracking against the last completed Gaussian map."""
 
-import cv2
-import numpy as np
 import torch
+import torch.nn.functional as F
 from nerfstudio.cameras.cameras import Cameras
 
-from stream import HEIGHT, K, WIDTH
+from gaussian_splatting_slam.raster_tracking import track
 
 
-def estimate_motion(previous, current, depth):
-    """Track RGB corners and estimate current_from_previous using previous z in metres."""
-    p = cv2.goodFeaturesToTrack(previous, 1600, 0.005, 8)
-    if p is None or len(p) < 30:
-        raise ValueError("Too few corners for visual odometry")
-    q, forward, _ = cv2.calcOpticalFlowPyrLK(previous, current, p, None)
-    back, reverse, _ = cv2.calcOpticalFlowPyrLK(current, previous, q, None)
-    x, y = np.rint(p[:, 0]).astype(int).T
-    z = depth[y, x]
-    valid = (forward & reverse).ravel().astype(bool)
-    valid &= np.linalg.norm((back - p)[:, 0], axis=1) < 1.0
-    valid &= np.isfinite(z) & (z > 0)
-    if valid.sum() < 30:
-        raise ValueError("Too few consistent feature tracks with predicted depth")
-    uv = p[valid, 0]
-    rays = np.column_stack((uv, np.ones(len(uv)))) @ np.linalg.inv(K).T
-    xyz = rays * z[valid, None]
-    target = q[valid, 0].astype(np.float64)
-    ok, r, t, inliers = cv2.solvePnPRansac(
-        xyz, target, K, None, iterationsCount=200, reprojectionError=2.0, confidence=0.999
-    )
-    if not ok or len(inliers) < max(25, 0.4 * len(xyz)):
-        raise ValueError("Visual odometry lost tracking. Try a smaller RGB stride.")
-    ids = inliers.ravel()
-    r, t = cv2.solvePnPRefineLM(xyz[ids], target[ids], K, None, r, t)
-    transform = np.eye(4)
-    transform[:3, :3] = cv2.Rodrigues(r)[0]
-    transform[:3, 3] = t.ravel()
-    if not np.isfinite(transform).all():
-        raise ValueError("Invalid motion estimate")
-    return transform, len(ids)
+def make_view(pose, intrinsics, batch):
+    ns_pose = pose[:3] * pose.new_tensor([1, -1, -1, 1])
+    h, w = batch["image"].shape[:2]
+    fx, fy, cx, cy = intrinsics
+    return Cameras(
+        camera_to_worlds=ns_pose[None].cpu(),
+        fx=fx,
+        fy=fy,
+        cx=cx,
+        cy=cy,
+        width=w,
+        height=h,
+        metadata={"cam_idx": 0},
+    ).to(pose.device)
 
 
-class Odometry:
-    def __init__(self):
-        self.pose = np.eye(4)
+class MapTracker:
+    def __init__(self, iterations):
+        self.iterations = iterations
+        self.pose = None
         self.previous = None
-        self.stamp = -np.inf
+        self.stamp = float("-inf")
 
-    def update(self, stamp, rgb, depth):
+    def update(self, model, stamp, intrinsics, batch):
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
-        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-        inliers = None
-        if self.previous is not None:
-            transform, inliers = estimate_motion(self.previous, gray, self.depth)
-            self.pose = self.pose @ np.linalg.inv(transform)
-        self.previous, self.depth, self.stamp = gray, depth, stamp
-        return self.pose.copy(), inliers
-
-
-def make_view(pose, rgb, depth):
-    ns_pose = pose @ np.diag([1, -1, -1, 1])
-    camera = Cameras(
-        camera_to_worlds=torch.tensor(ns_pose[None, :3], dtype=torch.float32),
-        fx=float(K[0, 0]),
-        fy=float(K[1, 1]),
-        cx=float(K[0, 2] + 0.5),
-        cy=float(K[1, 2] + 0.5),
-        width=WIDTH,
-        height=HEIGHT,
-        metadata={"cam_idx": 0},
-    ).to("cuda")
-    batch = {
-        "image": torch.from_numpy(rgb).cuda(),
-        "depth_image": torch.from_numpy(depth).cuda()[..., None],
-    }
-    return camera, batch
+        if self.pose is None:
+            pose = torch.eye(4, device=batch["image"].device)
+            stats = {}
+        else:
+            initial = self.pose
+            if self.previous is not None:
+                # Dampen the motion guess and re-orthogonalize to avoid accumulated
+                # scale/shear over long replays. Only raster residuals refine this guess.
+                # Compose T_now @ inverse(T_prev) @ T_now using the rigid
+                # inverse. A general 4x4 inverse drifts in the homogeneous row.
+                relative = self.pose[:3, :3] @ self.previous[:3, :3].T
+                initial = self.pose.clone()
+                initial[:3, :3] = torch.lerp(self.pose[:3, :3], relative @ self.pose[:3, :3], 0.8)
+                initial[:3, 3] += 0.8 * (relative @ (self.pose[:3, 3] - self.previous[:3, 3]))
+                x = F.normalize(initial[:3, 0], dim=0)
+                z = F.normalize(torch.cross(x, initial[:3, 1], dim=0), dim=0)
+                initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
+            pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+        self.previous, self.pose, self.stamp = self.pose, pose, stamp
+        return make_view(pose, intrinsics, batch), stats

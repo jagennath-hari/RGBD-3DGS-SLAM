@@ -18,7 +18,7 @@ chmod +x "$work/docker"
 cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
-for args in --unknown '--mode baseline' '--mode rgb' '--mode depth-init' '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--gpu -1' --cache '--build-only --check'; do
+for args in --unknown '--mode baseline' '--mode rgb' '--mode depth-init' '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' '--gpu -1' --cache '--build-only --check'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -41,6 +41,13 @@ scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
+"$launcher" "${paths[@]}" --depth-cache "$work/ud"
+if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
+for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
+    grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
+    grep -Fxq -- "${pair#* }" "$DOCKER_LOG"
+done
+: > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-cache "$work/ud"
 for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"

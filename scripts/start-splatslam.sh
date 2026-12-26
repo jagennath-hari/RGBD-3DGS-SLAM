@@ -9,12 +9,14 @@ usage() {
     cat <<'HELP'
 Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the UniDepthV2 and SplatSLAM images and exit
-  --check        Check inference, odometry and RGB-D mapping without a dataset
+  --check        Check inference, raster tracking and RGB-D mapping without a dataset
   --mode MODE    Only rgbd is supported (default)
-  --frames N     Mapping frames before next-view evaluation (default 16)
-  --start N      Zero-based first RGB row (default 60)
-  --stride N     RGB row interval (default 6)
-  --steps N      Total RGB-D updates, at least one per frame (default 1500)
+  --frames N     Optional debug frame limit (default entire sequence)
+  --start N      Zero-based first RGB row (default 0)
+  --stride N     RGB row interval (default 1, process every frame)
+  --tracking-steps N  Pose updates per frame after initialization (default 12)
+  --mapping-steps N   RGB-D updates per frame (default 4, plus 60 bootstrap updates)
+  --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
   --data DIR     Dataset parent (default data/, downloads TUM FR3 if missing)
@@ -26,11 +28,13 @@ HELP
 
 action=train
 gpu=0
-steps=1500
+steps=
+tracking_steps=12
+mapping_steps=
 mode=rgbd
-frames=16
-start=60
-stride=6
+frames=
+start=0
+stride=1
 depth_cache="$ROOT_DIR/.cache/docker"
 data_dir="$ROOT_DIR/data"
 output_dir="$ROOT_DIR/output/splatslam"
@@ -41,9 +45,11 @@ while (($#)); do
         --build-only|--check)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --mode|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --tracking-steps) tracking_steps="$2" ;;
+                --mapping-steps) mapping_steps="$2" ;;
                 --mode) mode="$2" ;;
                 --frames) frames="$2" ;;
                 --start) start="$2" ;;
@@ -60,9 +66,14 @@ while (($#)); do
     esac
 done
 [[ $mode == rgbd ]] || fail 'Only UniDepthV2 RGB-D supervision is supported'
-[[ $frames =~ ^[1-9][0-9]*$ && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
+[[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
-[[ $steps =~ ^[1-9][0-9]*$ && $steps -ge $frames ]] || fail 'Use at least one step per mapping frame'
+[[ $tracking_steps =~ ^[1-9][0-9]*$ && ${mapping_steps:-4} =~ ^[1-9][0-9]*$ ]] || fail 'Use positive tracking and mapping steps'
+budget=(--mapping-steps "${mapping_steps:-4}")
+if [[ -n $steps ]]; then
+    [[ -z $mapping_steps && -n $frames && $steps =~ ^[1-9][0-9]*$ && $steps -ge $frames ]] || fail 'Use --steps only with --frames, at least one step per frame and no --mapping-steps'
+    budget=(--steps "$steps")
+fi
 [[ $gpu =~ ^[0-9]+$ ]] || fail '--gpu must be a device index'
 [[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" && -f "$ROOT_DIR/UniDepth/hubconf.py" ]] \
     || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
@@ -90,9 +101,10 @@ mkdir -p -- "$data_dir" "$output_dir"
 sequence=rgbd_dataset_freiburg3_long_office_household
 ensure_tum_dataset "$data_dir" "$sequence" freiburg3 rgb
 dataset=$(realpath -- "$data_dir/$sequence")
-selection=(--frames "$frames" --start "$start" --stride "$stride")
+selection=(--start "$start" --stride "$stride")
+[[ -z $frames ]] || selection+=(--frames "$frames")
 # Only the predictor sees RGB. The mapper reads a bounded binary pipe and has no dataset mount.
 "${predict[@]}" -v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro" \
     "$depth_image" "${selection[@]}" | \
     "${map_rgbd[@]}" -i -v "$(realpath -- "$output_dir"):/output" \
-    "$image" python experiment.py --steps "$steps" "${selection[@]}"
+    "$image" python experiment.py --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"

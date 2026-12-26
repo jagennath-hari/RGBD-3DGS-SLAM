@@ -2,15 +2,17 @@
 
 import io
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
 from gaussian_splatting_slam.metric import depth_loss, render_depth
-from gaussian_splatting_slam.online import OnlineMapper, candidates, resize_map
+from gaussian_splatting_slam.online import OnlineMapper, candidates, observation_masks, resize_map
+from gaussian_splatting_slam.raster_tracking import FrozenMap, track
 from nerfstudio.cameras.cameras import Cameras
 
-from scene import Odometry, make_view
-from stream import HEIGHT, K, WIDTH, read_frame, write_frame
+from scene import MapTracker, make_view
+from stream import HEIGHT, WIDTH, finish, read_frame, write_frame
 
 
 class MetricChecks(unittest.TestCase):
@@ -18,12 +20,23 @@ class MetricChecks(unittest.TestCase):
         self.rgb = np.random.default_rng(42).integers(0, 256, (HEIGHT, WIDTH, 3), np.uint8)
         self.depth = np.full((HEIGHT, WIDTH), 2, dtype=np.float32)
 
+        self.intrinsics = (500.0, 510.0, 320.0, 240.0)
+        self.pose = torch.eye(4, device="cuda")
+        self.batch = dict(
+            image=torch.from_numpy(self.rgb).cuda(),
+            depth_image=torch.from_numpy(self.depth).cuda()[..., None],
+        )
+
     def test_stream(self):
         pipe = io.BytesIO()
         self.depth[0, 0] = np.nan
-        write_frame(pipe, 1.0, self.rgb, self.depth, 100, 200)
+        write_frame(pipe, 1.0, self.rgb, self.depth, 100, 200, self.intrinsics, 50)
+        finish(pipe)
         pipe.seek(0)
-        stamp, rgb, depth, peak, used = read_frame(pipe)
+        stamp, rgb, depth, peak, used, intrinsics, elapsed = read_frame(pipe)
+        self.assertEqual(intrinsics, self.intrinsics)
+        self.assertEqual(elapsed, 50)
+        self.assertIsNone(read_frame(pipe))
         self.assertEqual((stamp, peak, used), (1, 100, 200))
         np.testing.assert_array_equal(rgb, self.rgb)
         self.assertEqual(depth[0, 0], 0)
@@ -31,27 +44,21 @@ class MetricChecks(unittest.TestCase):
         with self.assertRaises(EOFError):
             read_frame(pipe)
 
-    def test_odometry(self):
-        odom = Odometry()
-        pose, _ = odom.update(1, self.rgb, self.depth)
-        np.testing.assert_array_equal(pose, np.eye(4))
-        shifted = np.roll(self.rgb, 6, axis=1)
-        pose, count = odom.update(2, shifted, self.depth)
-        self.assertGreater(count, 25)
-        # A 6-pixel shift to the right at 2 m implies leftward camera translation.
-        np.testing.assert_allclose(pose[:3, 3], [-12 / K[0, 0], 0, 0], atol=0.002)
-        with self.assertRaisesRegex(ValueError, "timestamps"):
-            odom.update(2, shifted, self.depth)
-        with self.assertRaisesRegex(ValueError, "corners"):
-            blank = np.zeros_like(self.rgb)
-            odom = Odometry()
-            odom.update(1, blank, self.depth)
-            odom.update(2, blank, self.depth)
+    def test_observation_masks(self):
+        camera = make_view(self.pose, self.intrinsics, self.batch)
+        xyz = self.pose.new_tensor([[0, 0, 2], [0, 0, 1], [0, 0, 3], [5, 0, 1], [0, 0, -1]])
+        support, conflict = observation_masks(xyz, camera, self.batch)
+        self.assertEqual(support.tolist(), [True, False, False, False, False])
+        self.assertEqual(conflict.tolist(), [False, True, False, False, False])
 
     def test_backprojection_and_visibility(self):
-        camera, batch = make_view(np.eye(4), self.rgb, self.depth)
+        camera, batch = make_view(self.pose, self.intrinsics, self.batch), self.batch.copy()
         points, colors, _ = candidates(camera, batch)
-        np.testing.assert_allclose(K @ points[0].cpu().numpy(), [8, 8, 2], atol=1e-4)
+        np.testing.assert_allclose(
+            np.array([[500, 0, 320], [0, 510, 240], [0, 0, 1]]) @ points[0].cpu().numpy(),
+            [9, 9, 2],
+            atol=1e-4,
+        )
         np.testing.assert_array_equal(colors[0].cpu().numpy(), self.rgb[4, 4])
         rendered = dict(
             depth=batch["depth_image"], accumulation=torch.ones_like(batch["depth_image"])
@@ -59,6 +66,102 @@ class MetricChecks(unittest.TestCase):
         self.assertEqual(len(candidates(camera, batch, rendered)[0]), 0)
         rendered["accumulation"][4, 4] = 0
         self.assertEqual(len(candidates(camera, batch, rendered)[0]), 1)
+
+    def test_rigid_prediction(self):
+        tracker = MapTracker(1)
+        tracker.previous = self.pose.clone()
+        tracker.pose = self.pose.clone()
+        tracker.pose[:3, 3] = self.pose.new_tensor([0.9, -1.7, 2.8])
+        tracker.pose[:2, :2] = self.pose.new_tensor([[0.8, -0.6], [0.6, 0.8]])
+        expected_translation = tracker.pose[:3, 3] + 0.8 * (
+            tracker.pose[:3, :3] @ tracker.pose[:3, 3]
+        )
+        # Isolate the motion predictor by returning the initial estimate unchanged.
+        with patch("scene.track", side_effect=lambda model, pose, k, batch, n: (pose, {})):
+            tracker.update(None, 1.0, self.intrinsics, self.batch)
+            torch.testing.assert_close(tracker.pose[:3, 3], expected_translation)
+            for stamp in range(2, 32):
+                tracker.update(None, stamp, self.intrinsics, self.batch)
+                self.assertTrue(torch.equal(tracker.pose[3], self.pose[3]))
+                rotation = tracker.pose[:3, :3]
+                torch.testing.assert_close(rotation.T @ rotation, self.pose[:3, :3])
+
+    def test_raster_tracking(self):
+        self.check_pose(tilted=True)
+
+    def test_coplanar_tracking(self):
+        self.check_pose(tilted=False)
+
+    def check_pose(self, tilted):
+        tracker = MapTracker(40)
+        camera, _ = tracker.update(None, 1.0, self.intrinsics, self.batch)
+        torch.testing.assert_close(tracker.pose, self.pose)
+        with self.assertRaisesRegex(ValueError, "timestamps"):
+            tracker.update(None, 1.0, self.intrinsics, self.batch)
+
+        # Two textured depth layers constrain both rotation and translation.
+        self.batch["depth_image"][:, WIDTH // 2 :] = 3.5
+        # Tilt both surfaces. Exact depth ties change front-to-back compositing
+        # order discontinuously under infinitesimal camera rotation.
+        if tilted:
+            self.batch["depth_image"] += torch.linspace(0, 0.4, WIDTH, device="cuda")[None, :, None]
+            self.batch["depth_image"] += torch.linspace(0, 0.1, HEIGHT, device="cuda")[
+                :, None, None
+            ]
+        mapper = OnlineMapper()
+        mapper.extend(camera, self.batch)
+        model = mapper.model
+        with torch.no_grad():
+            model.opacities.fill_(0)
+            model.scales[:, 1] -= 0.3
+        before = {name: p.detach().clone() for name, p in model.named_parameters()}
+        # Construct an independent camera pose, then render its RGB-D observation.
+        known = self.pose.clone()
+        angle = 0.006
+        known[:2, :2] = self.pose.new_tensor(
+            [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+        )
+        known[:3, 3] = self.pose.new_tensor([0.009, -0.005, 0.006])
+        target = FrozenMap(model, known, self.intrinsics, HEIGHT, WIDTH)
+        rgb, depth, _ = target.render(self.pose.new_zeros(6))
+
+        def full_size(tensor):
+            return tensor.repeat_interleave(2, 0).repeat_interleave(2, 1)
+
+        sample = dict(
+            image=full_size(rgb.clamp(0, 1) * 255).byte(), depth_image=full_size(depth)[..., None]
+        )
+        scene = FrozenMap(model, self.pose, self.intrinsics, HEIGHT, WIDTH)
+        delta = self.pose.new_zeros(6, requires_grad=True)
+        rendered, z, _ = scene.render(delta)
+        ((rendered - rgb).abs().mean() + 0.2 * (z - depth).abs().mean()).backward()
+        self.assertTrue(torch.isfinite(delta.grad).all())
+        self.assertGreater(delta.grad[:3].norm().item(), 0)
+        self.assertGreater(delta.grad[3:].norm().item(), 0)
+        pose, stats = track(model, self.pose, self.intrinsics, sample, 40)
+        self.assertLess(stats["tracking_loss"], stats["tracking_initial"] * 0.5)
+        for axis in (slice(0, 3), 3):
+            self.assertLess(
+                (pose[:3, axis] - known[:3, axis]).norm().item(),
+                (self.pose[:3, axis] - known[:3, axis]).norm().item(),
+            )
+        for name, p in model.named_parameters():
+            self.assertIsNone(p.grad)
+            torch.testing.assert_close(p, before[name])
+
+    def test_prune_only_after_repeated_contradictions(self):
+        mapper = OnlineMapper()
+        camera = make_view(self.pose, self.intrinsics, self.batch)
+        mapper.extend(camera, self.batch)
+        with torch.no_grad():
+            mapper.model.opacities.fill_(1)
+        # Farther predictions contradict only the left half of this plane.
+        self.batch["depth_image"][:, : WIDTH // 2] = 4
+        for expected in [0, 0, 2400]:
+            mapper.extend(camera, self.batch)
+            self.assertEqual(mapper.unsupported_pruned, expected)
+            self.assertEqual(len(mapper.support), mapper.model.num_points)
+            self.assertEqual(len(mapper.conflicts), mapper.model.num_points)
 
     def test_adam_preserves_survivors(self):
         model = torch.nn.Module()
@@ -78,7 +181,7 @@ class MetricChecks(unittest.TestCase):
     def test_incremental_mapping(self):
         mapper = OnlineMapper(window=2, max_points=5000)
         for i in range(3):
-            camera, batch = make_view(np.eye(4), self.rgb, self.depth)
+            camera, batch = make_view(self.pose, self.intrinsics, self.batch), self.batch.copy()
             if i == 2:
                 # Simulate a newly visible surface at half the distance.
                 batch["depth_image"] = batch["depth_image"] * 0.5

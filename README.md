@@ -34,10 +34,12 @@ conda env create -f environment.yml
 
 This branch integrates [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
 through a [pinned fork](https://github.com/jagennath-hari/SplatSLAM).
-The launcher takes RGB frames and timestamps, predicts metric depth with
-[UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth), estimates camera
-motion and updates one Gaussian map as each frame arrives. Every optimization
-step uses RGB and predicted depth. Ground-truth poses and depth are never mounted.
+The launcher takes RGB frames and timestamps. [UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth)
+predicts metric depth and camera intrinsics from each image. The tracker
+estimates camera motion by rendering the existing Gaussian map, then the
+mapper inserts, optimizes and prunes Gaussians. Every optimization step uses
+RGB and predicted depth. No calibration file, sensor depth or ground-truth
+trajectory is mounted.
 
 On Linux x86_64 with Docker, Buildx and NVIDIA Container Toolkit, run the following.
 
@@ -47,8 +49,8 @@ git submodule update --init -- SplatSLAM UniDepth
 ./scripts/start-splatslam.sh
 ```
 
-The default replay maps 16 Freiburg 3 office frames and evaluates the next
-view after reloading the map. See `output/splatslam/fr3-online-*/` for
+The default replay processes the entire Freiburg 3 office sequence from
+the first frame through the last. See `output/splatslam/fr3-online-*/` for
 `map.pt`, `trajectory.jsonl`, `metrics.json` and RGB/depth comparisons.
 This is incremental dataset replay. The ROS 2 launchers below still run MonoGS.
 See the [Docker guide](docker/README.md#online-splatslam) and

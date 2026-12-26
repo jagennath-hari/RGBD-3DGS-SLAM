@@ -2,9 +2,10 @@
 
 import argparse
 import os
+import time
 from pathlib import Path
 
-from stream import HEIGHT, K, WEIGHTS, WIDTH, write_frame
+from stream import HEIGHT, WEIGHTS, WIDTH, finish, validate_intrinsics, write_frame
 
 
 def images(args):
@@ -39,9 +40,9 @@ def main(pipe):
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--frames", type=int, default=16)
-    parser.add_argument("--start", type=int, default=60)
-    parser.add_argument("--stride", type=int, default=6)
+    parser.add_argument("--frames", type=int, default=None)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
     model = torch.hub.load(
         "/opt/UniDepth",
@@ -54,26 +55,42 @@ def main(pipe):
     path = hf_hub_download("lpiccinelli/unidepth-v2-vitl14", "pytorch_model.bin", revision=WEIGHTS)
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     model.eval().cuda()
-    frames = images(args)
+    count = 0
     with torch.inference_mode():
-        for _ in range(1 if args.check else args.frames + 1):
-            frame = next(frames, None)
-            if frame is None:
-                raise ValueError("Insufficient RGB frames for mapping and next-view evaluation")
-            stamp, rgb = frame
-            camera = torch.tensor(K[None], dtype=torch.float32)
-            result = model.infer(torch.from_numpy(rgb).permute(2, 0, 1), camera)
+        for stamp, rgb in images(args):
+            start = time.perf_counter()
+            # No input calibration or look-ahead. Use the camera predicted with this depth.
+            result = model.infer(torch.from_numpy(rgb).permute(2, 0, 1))
             depth = result["depth"][0, 0].float().cpu().numpy()
+            k = result["intrinsics"][0].float().cpu().numpy()
+            intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
+            validate_intrinsics(intrinsics)
+            elapsed = (time.perf_counter() - start) * 1000
             if not (np.isfinite(depth) & (depth > 0)).any():
                 raise RuntimeError("Invalid UniDepthV2 prediction")
             if args.check:
-                print(f"UniDepthV2 GPU inference passed, depth shape {depth.shape}")
-            else:
-                free, total = torch.cuda.mem_get_info()
-                write_frame(
-                    pipe, stamp, rgb, depth, torch.cuda.max_memory_allocated(), total - free
+                print(
+                    f"UniDepthV2 inference passed, depth {depth.shape}, estimated camera {intrinsics}"
                 )
+                return
+            free, total = torch.cuda.mem_get_info()
+            write_frame(
+                pipe,
+                stamp,
+                rgb,
+                depth,
+                torch.cuda.max_memory_allocated(),
+                total - free,
+                intrinsics,
+                elapsed,
+            )
             del result
+            count += 1
+            if count == args.frames:
+                break
+    if not count or (args.frames and count != args.frames):
+        raise ValueError(f"Insufficient RGB frames, got {count}")
+    finish(pipe)
 
 
 if __name__ == "__main__":

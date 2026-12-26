@@ -1,4 +1,4 @@
-"""Consume live UniDepthV2 predictions and evaluate the reloaded map on the next view."""
+"""Consume live UniDepthV2 predictions and verify the reloaded map on the final frame."""
 
 import argparse
 import json
@@ -16,8 +16,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-from scene import Odometry, make_view
-from stream import K, WEIGHTS, read_frame
+from scene import MapTracker
+from stream import WEIGHTS, read_frame
 
 
 def check_renderer():
@@ -67,10 +67,10 @@ def evaluate_depth(outputs, batch, run):
     residual = prediction[valid] - target[valid]
     # Store raw metres separately from the shared-scale visualization.
     rendered = torch.where(covered, prediction, 0)
-    np.save(run / "held-out-depth-m.npy", rendered[..., 0].cpu().numpy(), allow_pickle=False)
+    np.save(run / "last-frame-depth-m.npy", rendered[..., 0].cpu().numpy(), allow_pickle=False)
     pair = torch.cat((torch.where(observed, target, 0), rendered), dim=1)
     Image.fromarray((pair[..., 0].clamp(0, 5) * 51).byte().cpu().numpy()).save(
-        run / "held-out-depth.png"
+        run / "last-frame-depth.png"
     )
     return {
         "unidepth_agreement_rmse_m": residual.square().mean().sqrt().item(),
@@ -87,7 +87,7 @@ def save_map(mapper, entry, run):
         {
             "model": mapper.model.state_dict(),
             "step": mapper.step,
-            "intrinsics": K.tolist(),
+            "intrinsics": entry["intrinsics"],
             "timestamp": entry["timestamp"],
             "world_from_cv": entry["world_from_cv"],
         },
@@ -108,29 +108,28 @@ def evaluate(mapper, camera, batch, run):
     if not all(math.isfinite(v) for v in metrics.values()):
         raise RuntimeError(f"Invalid next-view metrics: {metrics}")
     comparison = images["img"].clamp(0, 1).mul(255).round().byte().cpu().numpy()
-    Image.fromarray(comparison).save(run / "held-out.png")
+    Image.fromarray(comparison).save(run / "last-frame.png")
     return metrics
 
 
 def train(args, run, report):
-    import cv2
     from gaussian_splatting_slam.online import OnlineMapper
 
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
-    cv2.setRNGSeed(42)
     mapper = OnlineMapper()
-    odometry = Odometry()
+    tracker = MapTracker(args.tracking_steps)
     report.update(
         seed=42,
-        frames=args.frames,
+        tracking_steps=args.tracking_steps,
+        mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
         stride=args.stride,
         depth_source="UniDepthV2 vitl14",
         weights=WEIGHTS,
-        intrinsics=K.tolist(),
-        pose_source="forward-backward LK + PnP RANSAC",
+        intrinsics_source="UniDepthV2 per-frame",
+        pose_source="3DGS RGB-D raster tracking",
         depth_loss_weight=mapper.config.pipeline.model.depth_loss_weight,
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
@@ -138,32 +137,69 @@ def train(args, run, report):
     torch.cuda.reset_peak_memory_stats()
     start = time.perf_counter()
     peak = 0
+    i = 0
+    timings = []
     with (run / "trajectory.jsonl").open("w") as log:
-        for i in range(args.frames + 1):
-            stamp, rgb, depth, allocated, inference_used = read_frame(sys.stdin.buffer)
-            pose, inliers = odometry.update(stamp, rgb, depth)
-            camera, batch = make_view(pose, rgb, depth)
-            entry = dict(index=i, timestamp=stamp, world_from_cv=pose.tolist(), inliers=inliers)
-            if i == args.frames:
-                entry["role"] = "evaluation"
-                report["steps"] = mapper.step
-                report["gaussians"] = mapper.model.num_points
-                report["held_out"] = evaluate(mapper, camera, batch, run)
-            else:
-                entry["role"] = "mapping"
+        while True:
+            before = time.perf_counter()
+            packet = read_frame(sys.stdin.buffer)
+            if packet is None:
+                break
+            stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms = packet
+            received = time.perf_counter()
+            batch = dict(
+                image=torch.from_numpy(rgb).cuda(),
+                depth_image=torch.from_numpy(depth).cuda()[..., None],
+            )
+            camera, stats = tracker.update(mapper.model, stamp, intrinsics, batch)
+            pose = tracker.pose.tolist()
+            tracked = time.perf_counter()
+            if args.steps:
                 iterations = args.steps // args.frames + int(i < args.steps % args.frames)
-                entry.update(mapper.update(camera, batch, iterations))
+            else:
+                iterations = args.mapping_steps + (60 if i == 0 else 0)
+            entry = dict(
+                index=i, timestamp=stamp, world_from_cv=pose, intrinsics=intrinsics, **stats
+            )
+            entry.update(mapper.update(camera, batch, iterations))
+            mapped = time.perf_counter()
+            if i % 50 == 0:
                 save_map(mapper, entry, run)
-                report["mapping_seconds"] = time.perf_counter() - start
+            timing = [
+                inference_ms,
+                (received - before) * 1000,
+                (tracked - received) * 1000,
+                (mapped - tracked) * 1000,
+            ]
+            timings.append(timing)
+            entry["ms"] = timing
+            if i < 5 or i % 25 == 0:
                 print(
-                    f"Frame {i}: {inliers} PnP inliers, {entry['gaussians']} Gaussians, "
-                    f"step {mapper.step}, weighted depth loss {entry['weighted_depth_loss']:.5f}"
+                    f"Frame {i}, {entry['gaussians']} Gaussians, step {mapper.step}, "
+                    f"tracking loss {stats.get('tracking_loss', 0):.5f}, depth loss {entry['weighted_depth_loss']:.5f}"
                 )
             log.write(json.dumps(entry, allow_nan=False) + "\n")
             log.flush()
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
             report["unidepth_peak_allocated_mib"] = allocated / 2**20
+            i += 1
+    if not i or (args.frames and i != args.frames):
+        raise RuntimeError(f"Unexpected frame count {i}")
+    save_map(mapper, entry, run)
+    report.update(
+        frames=i,
+        steps=mapper.step,
+        gaussians=mapper.model.num_points,
+        mapping_seconds=time.perf_counter() - start,
+    )
+    report["median_ms"] = dict(
+        zip(
+            ["inference", "wait", "tracking", "mapping"],
+            np.median(timings[1:] or timings, axis=0).tolist(),
+        )
+    )
+    report["last_frame_reconstruction"] = evaluate(mapper, camera, batch, run)
     report["mapper_peak_allocated_mib"] = torch.cuda.max_memory_allocated() / 2**20
     report["sampled_device_peak_mib"] = peak / 2**20
 
@@ -171,12 +207,14 @@ def train(args, run, report):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--steps", type=int, default=1500)
-    parser.add_argument("--frames", type=int, default=16)
-    parser.add_argument("--start", type=int, default=60)
-    parser.add_argument("--stride", type=int, default=6)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--tracking-steps", type=int, default=12)
+    parser.add_argument("--mapping-steps", type=int, default=4)
+    parser.add_argument("--frames", type=int)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
-    if args.frames < 1 or args.steps < args.frames:
+    if args.steps is not None and (not args.frames or args.steps < args.frames):
         parser.error("Each mapping frame requires at least one update")
     Path.home().mkdir(exist_ok=True)
     if not torch.cuda.is_available():

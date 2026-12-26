@@ -10,7 +10,7 @@ be compared directly with this replay.
 ## Scope and checkout
 
 The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
-at [1a675fe](https://github.com/jagennath-hari/SplatSLAM/tree/1a675fe49276ed6a05e97774ac580a930cb5c297).
+at [b03868d](https://github.com/jagennath-hari/SplatSLAM/tree/b03868d8acb43b49aaffeedd339735f70ff89bb9).
 It adds an online mapper and a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
 at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
 identifies the project as MIT licensed. This revision has no standalone license file.
@@ -31,35 +31,48 @@ The current [launcher](../scripts/start.sh) still starts MonoGS.
 
 ## Incremental RGB-D mapping
 
-### Prediction and motion
+### Prediction and camera tracking
 
-The [predictor](../docker/splatslam/predict.py) reads the timestamp index in
-order. It supplies FR3 calibration to the pinned [UniDepthV2 ViT-L/14 model](https://huggingface.co/lpiccinelli/unidepth-v2-vitl14/tree/52b349b514bd8b47642f67ac78cb7b5dc5c51dd9).
-The [packet format](../docker/splatslam/stream.py) carries RGB8 and float32
-camera-axis depth in metres. Predictions come directly from the current RGB
-frame. The mapper masks invalid depths and stops on an empty prediction or a
-truncated stream. Neither process reads a depth index, sensor PNGs, trajectory
-files or the MonoGS neural depth cache.
+The [predictor](../docker/splatslam/predict.py) passes the current RGB image
+alone to [UniDepthV2 ViT-L/14](https://huggingface.co/lpiccinelli/unidepth-v2-vitl14/tree/52b349b514bd8b47642f67ac78cb7b5dc5c51dd9).
+The [packet](../docker/splatslam/stream.py) contains RGB8, float32 axial depth
+in metres and estimated focal lengths and principal point. The tracker and
+mapper use the same estimates for that frame. The end marker distinguishes a
+completed sequence from a broken pipe. No sensor depth, ground-truth poses,
+calibration files or MonoGS prediction cache are read.
 
-[Visual odometry](../docker/splatslam/scene.py) places the first camera at
-the origin. It tracks corners with pyramidal Lucas–Kanade flow, rejects
-forward/backward discrepancies of one pixel or more, and backprojects
-previous-frame tracks using their predicted depths. PnP with RANSAC
-estimates the transform from the previous camera to the current camera.
-It requires at least 25 inliers and a 40% inlier fraction, then refines on
-inliers. The new world pose is the previous camera-to-world matrix times
-the inverse relative transform. Failed motion estimation stops the run.
+The design draws on [MonoGS pose and exposure tracking](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L140-L209)
+and its [RGB-D tracking loss](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_utils.py#L87-L121).
+The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/b03868d8acb43b49aaffeedd339735f70ff89bb9/gaussian_splatting_slam/raster_tracking.py)
+runs before each mapping update after initialization.
 
-Trajectory entries use OpenCV camera axes. The mapper flips y and z for
-Nerfstudio and adds half a pixel to the principal point. Poses are fixed
-during Gaussian optimization. Calibration is known, and absolute scale comes
-from the network. Depth bias and pose drift can accumulate. Loop closure,
-global pose refinement, relocalization and live ROS ingestion are outside
-this implementation.
+1. Define the origin at the first camera. Start the next pose at the previous
+   estimate, then use a damped constant-velocity prediction once two poses
+   are available. The [camera adapter](../docker/splatslam/scene.py)
+   re-orthogonalizes the axes. It logs OpenCV camera-to-world poses and flips
+   y and z for Nerfstudio.
+2. Freeze the Gaussian map. The pinned gsplat projection kernel lacks view
+   matrix gradients. Apply the inverse motion to detached Gaussian centres
+   and rotations about the current camera centre. Differentiating through
+   the transformed Gaussians gives both translation and rotation gradients
+   while keeping the map fixed.
+3. Rasterize RGB and camera-axis depth together at half resolution. Keep
+   equal-depth groups in stable compositing order during a local solve.
+   The depth feature retains the actual projected z. Normalize by opacity.
+4. Optimize the six motion parameters and exposure gain and bias with Adam.
+   Weight RGB L1 and clipped depth L1 by squared opacity on valid predictions.
+   The depth term has weight 0.2 and a 0.5 m residual cap. Use the best
+   supported loss observed in the iteration budget. If initial weighted
+   coverage falls below 2.5%, stop before corrupting the map.
+
+There is no optical flow, PnP or supplied-pose fallback. Camera intrinsics and
+metric scale are predictions. Their errors can accumulate as drift. The current
+implementation does not perform loop closure, global pose refinement,
+relocalization or live ROS ingestion.
 
 ### Map updates
 
-The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/1a675fe49276ed6a05e97774ac580a930cb5c297/gaussian_splatting_slam/online.py)
+The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/b03868d8acb43b49aaffeedd339735f70ff89bb9/gaussian_splatting_slam/online.py)
 uses the fork's metric Splatfacto model, Gaussian learning rates and RGB-D
 objective. A causal update loop replaces the original full-dataset sampler
 and periodic split callbacks.
@@ -68,41 +81,38 @@ and periodic split callbacks.
    each subsequent frame, render the existing map at its estimated pose.
    Insert grid samples where opacity is below 0.5 or predicted depth is less
    than 80% of rendered depth, indicating possible foreground.
-2. Remove Gaussians with opacity below 0.01. At the 60,000-point cap, release
+2. Track support and contradictions for each Gaussian across incoming views.
+   Inspired by [MonoGS observation counts](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_backend.py#L236-L270),
+   use a projected-centre depth test with tolerance `0.05 m + 0.15 × predicted depth`.
+   A centre inside the tolerance gains support. One in front by more than the
+   tolerance contradicts the predicted free space. Occluded, invalid and
+   out-of-frame samples are ignored. Prune after at least three contradictions
+   with fewer than two supporting observations. This is an approximation to
+   visibility. The gsplat renderer does not expose MonoGS pixel touch counts.
+   Also remove Gaussians with opacity below 0.01. At the 60,000-point cap, release
    up to 10% of capacity per frame from the lowest-opacity survivors as needed.
    Apply the same row selection to all six Gaussian parameter tensors and
-   Adam's two moment tensors. New rows start with zero moments.
+   Adam's two moment tensors, support and contradiction counters. New rows start with zero moments and counters.
 3. Optimize the current view first. Alternate it with older views from a
    five-frame window. Every update combines the original RGB loss with 0.2
    times masked depth L1. The separate depth rasterization uses axial depth as
    a differentiable feature divided by opacity. Supervision requires finite
    positive predictions and opacity ≥ 0.1. Missing supervision fails the step.
-4. Replace the render snapshot after each mapping frame. Estimate the pose of
-   one additional RGB frame from the previous frame, reload the snapshot and
-   render that view. Its prediction is used only to measure agreement. It
-   never enters the map or replay window.
+4. Record each pose and update in `trajectory.jsonl`. Save render
+   snapshots every 50 frames and at completion. Reload the final snapshot
+   and reconstruct the last mapped image. There is no withheld frame.
 
-### Replay measurements
+### Full-sequence verification
 
-Both runs used the same RTX A6000, driver 620.73.04 and an input folder
-containing only `rgb.txt` and `rgb/`. The start row was 60. The table reports
-one run per setting. Stride and clip length change the evaluation view.
+The [audit script](../tests/verify-splatslam-replay.py) checks every input
+timestamp against the trajectory, proper rigid transforms, tracking losses,
+step counts, the replay window, Gaussian insertions and removals, and final
+artifacts. Run it with Python 3.8+ against a completed full replay.
 
-| Mapping frames | Stride | Updates | Minimum PnP inliers | Final Gaussians | Next-view PSNR | UniDepthV2 agreement RMSE | Coverage |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | 6 | 1,500 | 324 | 4,489 | 21.26 dB | 0.296 m | 99.92% |
-| 64 | 3 | 640 | 360 | 5,679 | 20.58 dB | 0.105 m | 100% |
-
-The 64-frame run added 3,636 Gaussians after initialization and removed 2,757.
-Both runs reloaded the map. The default render preserved the tabletop layout
-but blurred fine detail. Depth agreement measures consistency with the same
-network used for training. There is no independent depth or pose reference.
-
-UniDepthV2 peaked at 2,644 MiB of PyTorch allocations. The mapper peaked
-at about 144 MiB. Device usage sampled after prediction and mapping reached
-3,815 MiB on the longer run. Sampling can miss peaks and includes other
-processes. These results do not verify RTX 4070 compatibility or real-time
-camera throughput.
+```bash
+python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
+    data/rgbd_dataset_freiburg3_long_office_household/rgb.txt
+```
 
 ## What runs during one original RGB training step
 

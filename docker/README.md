@@ -30,11 +30,11 @@ The launcher builds two images. The `unidepth` target in the
 MonoGS extension builder. The [mapper image](splatslam/Dockerfile) contains
 the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
 Both run on the same GPU with your UID/GID and dropped capabilities.
-A pipe carries one timestamped RGB image and its predicted depth per packet.
+A pipe carries timestamped RGB, predicted depth and estimated camera intrinsics.
 The mapper has no dataset mount. No display or host ROS environment is required.
 
 - `--build-only` builds the images without inference or training.
-- `--check` runs UniDepthV2 on synthetic input and checks the stream, odometry,
+- `--check` runs UniDepthV2 on synthetic input and checks the stream, raster tracking,
   depth gradients, visibility, optimizer state and bounded mapping. No dataset
   is needed. Weights download at first use.
 - `--gpu 1` selects device 1 for both containers. The default is 0.
@@ -46,34 +46,54 @@ The launcher reads only `rgb.txt` and `rgb/` from
 sufficient. If the directory is missing, the launcher downloads the TUM
 archive (about 1.5 GB) using tar and curl or wget. Only the two RGB inputs
 are mounted read-only in the prediction container. Set `--data` to the dataset
-parent. Use Freiburg 3 office RGB at its native 640 × 480 calibration.
+parent. Use native 640 × 480 Freiburg 3 office images. The predictor
+receives no calibration or poses.
 
-By default, mapping starts at zero-based RGB row 60, takes every sixth frame,
-and divides 1,500 updates among 16 mapping frames. The next selected frame
-is used only for evaluation. Every mapping update includes predicted depth.
-The optional `--mode rgbd` is accepted for compatibility. Other modes fail.
-Try a short test and then a longer replay with the following commands.
+### Full sequence and optimization budgets
+
+The default command processes all 2,585 RGB timestamps in order, including
+the last frame. Frame selection and computation are independent.
+
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `--start` | 0 | First RGB row, counting from zero after comments |
+| `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
+| `--frames` | All | Optional limit for a short debug replay |
+| `--tracking-steps` | 12 | Maximum Adam updates for camera motion and exposure per frame after the first |
+| `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame |
+| `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
+
+The first frame defines the world origin. In the default run the mapper
+performs 10,400 updates. Both pose tracking and mapping use RGB and predicted
+depth. The launcher accepts `--mode rgbd` for compatibility.
 
 ```bash
-./scripts/start-splatslam.sh --frames 4 --steps 24
-./scripts/start-splatslam.sh --frames 64 --start 60 --stride 3 --steps 640
+# All frames with default budgets
+./scripts/start-splatslam.sh
+
+# A short smoke test
+./scripts/start-splatslam.sh --frames 10
+
+# All frames, with more pose and geometry iterations
+./scripts/start-splatslam.sh --tracking-steps 24 --mapping-steps 8
 ```
 
 Each run creates `output/splatslam/fr3-online-*/`. Change its parent with
-`--output`. If there are too few RGB rows or motion tracking fails, the
-launcher stops with an error. Reduce the stride to increase visual overlap.
+`--output`. Missing input, truncated packets or insufficient map coverage
+stop the run. The tracker has no fallback to external poses.
 
 | File | Contents |
 | --- | --- |
-| `map.pt` | Latest completed map, step, timestamp, calibration and estimated camera-to-world pose. Replaced atomically after each frame. This snapshot is for rendering and excludes optimizer and replay state. |
-| `trajectory.jsonl` | Ordered estimated poses, PnP inliers, frame role, map size, additions, removals and final update losses per mapping frame |
-| `metrics.json` | Source revisions, settings, GPU usage, map size, elapsed time, next-view image quality and agreement with UniDepthV2 |
-| `held-out.png` | Next RGB image on the left, reloaded map render on the right |
-| `held-out-depth.png` | UniDepthV2 prediction on the left, rendered depth on the right, black to white over 0–5 m |
-| `held-out-depth-m.npy` | Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
+| `map.pt` | Gaussian model, step, timestamp, estimated intrinsics and camera-to-world pose. Replaced atomically at frame indices 0, 50, 100 and so on, and at completion. A render snapshot excludes optimizer and replay state. |
+| `trajectory.jsonl` | One entry per processed frame with estimated pose, intrinsics, tracking residuals, map size, additions, removals and losses. The `ms` array records prediction, packet wait, tracking and mapping in that order. |
+| `metrics.json` | Revisions, frame and update counts, GPU usage, median stage times excluding startup, final-frame reconstruction and agreement with UniDepthV2 |
+| `last-frame.png` | Final input image on the left and reloaded map render on the right |
+| `last-frame-depth.png` | UniDepthV2 prediction on the left and rendered depth on the right, black to white over 0–5 m |
+| `last-frame-depth-m.npy` | Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
 | `packages.txt` | Mapper Python dependencies |
 
-Depth agreement uses valid predicted depth pixels with render opacity ≥ 0.5.
+The final frame participates in mapping. Its reconstruction is a reload
+check. Depth agreement uses valid predictions and render opacity ≥ 0.5.
 Coverage reports the fraction scored. These measurements cannot establish
 absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 
