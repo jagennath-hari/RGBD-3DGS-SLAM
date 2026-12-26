@@ -7,3 +7,6 @@
 [submodule "PlotJuggler"]
 	path = PlotJuggler
 	url = https://github.com/PlotJuggler/PlotJuggler.git
+[submodule "SplatSLAM"]
+	path = SplatSLAM
+	url = https://github.com/jagennath-hari/SplatSLAM.git

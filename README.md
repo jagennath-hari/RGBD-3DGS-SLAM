@@ -30,6 +30,15 @@ There is also enviroment.yml file, you can install or use as a reference using
 conda env create -f environment.yml
 ```
 
+### SplatSLAM integration status
+
+This branch includes a pinned [fork](https://github.com/jagennath-hari/SplatSLAM)
+of [SplatSLAM](https://github.com/alepot55/SplatSLAM) by Alessandro Potenza.
+His implementation extends Nerfstudio's Splatfacto with a camera window,
+an overlap test and a modified refinement schedule. The existing Docker and
+ROS 2 launchers still run MonoGS. See the [architecture and dependency review](docs/splatslam.md)
+for setup, compatibility constraints and the proposed metric RGB-D integration.
+
 ## Docker deployment
 
 On Linux x86_64 with an NVIDIA GPU and Docker, run either sequence from the repo root:
