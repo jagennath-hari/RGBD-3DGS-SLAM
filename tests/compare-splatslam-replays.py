@@ -1,4 +1,4 @@
-"""Compare matched RGB-only SLAM trajectories in their shared first-frame coordinates."""
+"""Compare RGB-only trajectories globally and over overlapping local motion windows."""
 
 import argparse
 import json
@@ -28,7 +28,34 @@ def summarize(values):
     )
 
 
-def compare(reference, candidate):
+def pose_differences(a, b):
+    deltas = np.linalg.norm(a[:, :3, 3] - b[:, :3, 3], axis=1)
+    # The skew part supplies 2 sin(theta). Using it with 2 cos(theta) avoids
+    # spurious angles near zero from rounding in the saved rotation matrices.
+    rotation = a[:, :3, :3].transpose(0, 2, 1) @ b[:, :3, :3]
+    skew = rotation - rotation.transpose(0, 2, 1)
+    sine = np.linalg.norm(skew[:, [2, 0, 1], [1, 2, 0]], axis=1)
+    cosine = np.trace(rotation, axis1=1, axis2=2) - 1
+    angles = np.rad2deg(np.arctan2(sine, cosine))
+    return dict(translation_m=summarize(deltas), rotation_deg=summarize(angles))
+
+
+def local_motion(a, b, lag):
+    """Compare inv(T[i]) @ T[i+lag] in each starting camera's coordinates.
+
+    The worst index identifies the zero-based start of a window. Short replays
+    still report global differences, with null summaries for the missing windows.
+    """
+    if lag < 1:
+        raise ValueError("Motion lag must be positive")
+    if len(a) <= lag:
+        return dict(lag_frames=lag, windows=0, translation_m=None, rotation_deg=None)
+    relative_a = np.linalg.solve(a[:-lag], a[lag:])
+    relative_b = np.linalg.solve(b[:-lag], b[lag:])
+    return dict(lag_frames=lag, windows=len(a) - lag, **pose_differences(relative_a, relative_b))
+
+
+def compare(reference, candidate, lag=30):
     ref, times, a = load(reference)
     run, stamps, b = load(candidate)
     if times != stamps:
@@ -47,16 +74,12 @@ def compare(reference, candidate):
     ):
         if ref[key] != run[key]:
             raise ValueError(f"Different {key}")
-    deltas = np.linalg.norm(a[:, :3, 3] - b[:, :3, 3], axis=1)
-    # trace(Ra.T @ Rb) is the elementwise inner product of the two rotations.
-    trace = (a[:, :3, :3] * b[:, :3, :3]).sum(axis=(1, 2))
-    angles = np.rad2deg(np.arccos(np.clip((trace - 1) / 2, -1, 1)))
     return dict(
         frames=len(times),
         reference=ref.get("depth_backend", "pytorch"),
         candidate=run.get("depth_backend", "pytorch"),
-        translation_m=summarize(deltas),
-        rotation_deg=summarize(angles),
+        **pose_differences(a, b),
+        local_motion=local_motion(a, b, lag),
     )
 
 
@@ -64,5 +87,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument(
+        "--lag", type=int, default=30, help="Local motion interval in replay frames (default 30)"
+    )
     args = parser.parse_args()
-    print(json.dumps(compare(args.reference, args.candidate), indent=2, allow_nan=False))
+    if args.lag < 1:
+        parser.error("--lag must be positive")
+    print(json.dumps(compare(args.reference, args.candidate, args.lag), indent=2, allow_nan=False))

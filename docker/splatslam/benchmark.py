@@ -89,7 +89,10 @@ def main():
     elif args.candidate:
         candidates.append(args.candidate)
     else:
-        candidates.extend("trt-" + key for key in (*PRESETS, "attention", "mixed-depth"))
+        candidates.extend(
+            "trt-" + key
+            for key in (*PRESETS, "attention", "mixed-depth", "tuned-base", "tuned", "tuned-graph")
+        )
     report = dict(
         weights=WEIGHTS,
         unidepth=os.environ["UNIDEPTH_REVISION"],
@@ -103,6 +106,9 @@ def main():
             **PROFILES,
             "attention": TOGGLES["without-mlp"],
             "mixed-depth": (*PROFILES["mixed"], "depth_autocast"),
+            "tuned-base": (*PROFILES["tuned"], "depth_autocast"),
+            "tuned": (*PROFILES["tuned"], "depth_autocast"),
+            "tuned-graph": (*PROFILES["tuned"], "depth_autocast", "cuda_graph"),
         },
         failures={},
         results={},

@@ -35,6 +35,8 @@ if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
+grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
+grep -Fxq -- unidepth-trt "$DOCKER_LOG"
 if grep -qE ':/data|:/output' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
@@ -43,12 +45,13 @@ echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 "$launcher" "${paths[@]}" --depth-cache "$work/ud"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
+grep -Fxq -- DEPTH_BACKEND=trt-tuned-graph "$DOCKER_LOG"
 for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
     grep -Fxq -- "${pair#* }" "$DOCKER_LOG"
 done
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-cache "$work/ud"
+"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
 for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
@@ -56,7 +59,7 @@ done
 if grep -Eq ':/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixed-depth trt-half; do
+for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixed-depth trt-half trt-tuned-base trt-tuned trt-tuned-graph; do
     "$launcher" "${paths[@]}" --depth-backend "$backend" --frames 4
     for arg in unidepth-trt --backend "$backend" "DEPTH_BACKEND=$backend"; do
         grep -Fxq -- "$arg" "$DOCKER_LOG"

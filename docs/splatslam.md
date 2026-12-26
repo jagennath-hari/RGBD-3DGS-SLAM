@@ -168,8 +168,8 @@ and system load. The two runs ended with slightly different Gaussian counts.
 
 The [UniDepthV2 precision study](unidepth-precision.md) measures actual
 TensorRT engines separately. It compares predicted depth and camera
-intrinsics against FP32 and checks the full online replay. The default
-PyTorch path already uses the upstream model's FP16 autocast policy.
+intrinsics against FP32 and checks the full online replay. The PyTorch control uses the upstream model's FP16 autocast policy.
+The [CUDA graph study](tensorrt-tuning.md) measures the later TensorRT profiles.
 
 ## What runs during one original RGB training step
 

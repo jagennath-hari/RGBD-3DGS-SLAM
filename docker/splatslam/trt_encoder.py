@@ -30,7 +30,7 @@ for group in GROUPS:
         TOGGLES[f"without-{group}"] = tuple(g for g in mixed if g != group)
     else:
         TOGGLES[f"with-{group}"] = (*mixed, group)
-PROFILES = {**PRESETS, **TOGGLES}
+PROFILES = {**PRESETS, **TOGGLES, "tuned": TOGGLES["with-gelu"]}
 
 
 class MixedBlocks(nn.Module):
@@ -97,6 +97,14 @@ def compile_engine(trt, logger, encoder, shape, directory, profile):
     config = builder.create_builder_config()
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 1 << 30)
     config.builder_optimization_level = 2
+    if profile == "tuned":
+        config.builder_optimization_level = 5
+        config.max_aux_streams = 0
+        config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
+        config.set_flag(trt.BuilderFlag.SPARSE_WEIGHTS)
+        sources = sum(1 << int(source) for source in trt.TacticSource.__members__.values())
+        if not config.set_tactic_sources(sources):
+            raise RuntimeError("TensorRT rejected the requested tactic sources")
     config.clear_flag(trt.BuilderFlag.TF32)
     plan = builder.build_serialized_network(network, config)
     if plan is None:
@@ -145,6 +153,17 @@ class TensorRTBlocks(nn.Module):
         self.engine = self.runtime.deserialize_cuda_engine(path.read_bytes())
         if self.engine is None:
             raise RuntimeError(f"Unable to load {path}. Remove this local plan to rebuild.")
+        inspector = self.engine.create_engine_inspector()
+        layers = [
+            inspector.get_layer_information(i, trt.LayerInformationFormat.ONELINE)
+            for i in range(self.engine.num_layers)
+        ]
+        mha = sum("mha" in layer.lower() for layer in layers)
+        print(
+            f"TensorRT reports {mha} MHA layers in {len(layers)} layers, "
+            f"{self.engine.device_memory_size_v2 / 2**20:.1f} MiB context memory",
+            flush=True,
+        )
         self.shape = shape
         self.names = ["tokens", *(f"tap_{i}" for i in depths)]
         for name in self.names:
@@ -176,9 +195,10 @@ def enable_tensorrt(model, profile):
 
     # Reuse matching plans across probes and deployed profiles.
     profile = {"without-attention": "linear", "attention": "without-mlp"}.get(profile, profile)
-    if profile == "mixed-depth":
+    depth_autocast = {"tuned-base": "with-gelu", "tuned": "tuned", "mixed-depth": "mixed"}
+    if profile in depth_autocast:
         autocast_module(model.pixel_decoder.depth_layer)
-        profile = "mixed"
+        profile = depth_autocast[profile]
     encoder = model.pixel_encoder
     bounds = model.shape_constraints
     _, padded = get_paddings((HEIGHT, WIDTH), bounds["ratio_bounds"])

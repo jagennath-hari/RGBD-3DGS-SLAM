@@ -10,7 +10,9 @@ usage() {
 Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the UniDepthV2 and SplatSLAM images and exit
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
-  --depth-backend NAME  pytorch (default), fp32, trt-fp32, trt-linear, trt-attention, trt-mixed, trt-balanced, trt-mixed-depth or trt-half
+  --depth-backend NAME  trt-tuned-graph (default), pytorch, fp32, trt-fp32, trt-linear,
+                        trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
+                        trt-half, trt-tuned-base or trt-tuned
   --benchmark-depth  Compare TensorRT profiles and PyTorch against FP32 on identical RGB frames
   --probe-depth      Isolate FP16 effects by operation group in PyTorch
   --probe-trt        Toggle one FP16 group at a time in the trt-mixed encoder
@@ -84,11 +86,6 @@ fi
 [[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" && -f "$ROOT_DIR/UniDepth/hubconf.py" ]] \
     || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
 target=unidepth
-case "$backend" in
-    ""|pytorch|fp32) ;;
-    trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half) target=unidepth-trt ;;
-    *) fail 'Unknown depth backend (see --help)' ;;
-esac
 comparison=()
 if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
     [[ $action == --probe-depth ]] || target=unidepth-trt
@@ -98,8 +95,13 @@ if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --p
         comparison+=(--candidate "$backend")
     fi
 else
-    backend=${backend:-pytorch}
+    backend=${backend:-trt-tuned-graph}
 fi
+case "$backend" in
+    ""|pytorch|fp32) ;;
+    trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
+    *) fail 'Unknown depth backend (see --help)' ;;
+esac
 check_docker
 depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
 depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \

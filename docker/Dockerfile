@@ -35,7 +35,7 @@ ENTRYPOINT ["python", "-u", "predict.py"]
 
 FROM unidepth-base AS unidepth
 COPY docker/splatslam/predict.py docker/splatslam/stream.py \
-     docker/splatslam/trt_encoder.py docker/splatslam/benchmark.py ./
+     docker/splatslam/trt_encoder.py docker/splatslam/benchmark.py docker/splatslam/cuda_graph.py ./
 USER 1000:1000
 
 # Optional mixed-precision ViT engine. Keep TensorRT out of the PyTorch image.

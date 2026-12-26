@@ -88,16 +88,23 @@ def main(pipe):
     if args.backend.startswith("trt-"):
         torch.cuda.set_stream(torch.cuda.Stream())
     model = load_model()
-    configure(model, args.backend)
+    use_graph = args.backend == "trt-tuned-graph"
+    configure(model, "trt-tuned" if use_graph else args.backend)
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     count = 0
     with torch.inference_mode():
+        infer = model.infer
+        if use_graph:
+            from cuda_graph import SlamGraph
+
+            infer = SlamGraph(model)
+            torch.cuda.empty_cache()
         for stamp, rgb in images(args):
             start = time.perf_counter()
             # No input calibration or look-ahead. Use the camera predicted with this depth.
-            result = model.infer(torch.from_numpy(rgb).permute(2, 0, 1))
+            result = infer(torch.from_numpy(rgb).permute(2, 0, 1))
             depth = result["depth"][0, 0].float().cpu().numpy()
             k = result["intrinsics"][0].float().cpu().numpy()
             intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])

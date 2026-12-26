@@ -1,6 +1,7 @@
 # UniDepthV2 precision and online replay
 
-Use `pytorch` for the existing behavior. On the tested RTX A6000,
+See [TensorRT tuning and full replays](tensorrt-tuning.md) for the later
+CUDA graph profile. This page records the original sweep. On the tested RTX A6000,
 `trt-mixed-depth` was the fastest predictor in the 128-frame comparison.
 It traded a larger depth difference from FP32 for lower memory use and
 latency. Its full replay also diverged substantially from the original
@@ -170,7 +171,7 @@ a particular block as the source of a difference.
 ## Online replay
 
 ```bash
-./scripts/start-splatslam.sh
+./scripts/start-splatslam.sh --depth-backend pytorch
 ./scripts/start-splatslam.sh --depth-backend trt-mixed-depth
 ./scripts/start-splatslam.sh --depth-backend trt-attention
 ```
@@ -218,6 +219,5 @@ The attention-only trajectory was closer to the original PyTorch run in
 this comparison, but replay variability is large even with the same
 predictor and seed. The fast profile saved 1,246 MiB during the mapping
 loop and finished sooner, yet its path differed by up to 5.36 m.
-These observations support keeping PyTorch as the default while testing
-tracking repeatability. They do not establish a universal FP16 policy
-or absolute pose accuracy.
+These observations motivated the follow-up comparison of local motion
+and replay variability. They cannot establish absolute pose accuracy.

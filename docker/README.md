@@ -41,18 +41,21 @@ The mapper has no dataset mount. No display or host ROS environment is required.
 - `--cache` sets the mapper cache (default `.cache/splatslam`). The separate
   `--depth-cache` defaults to `.cache/docker` to reuse existing UniDepth weights.
 
-The default `--depth-backend pytorch` uses the upstream autocast policy.
-`--depth-backend fp32` disables it. The optional `unidepth-trt` image adds
-ONNX and TensorRT to the predictor only. These profiles are experimental.
-The following example reduced prediction latency on an A6000 but produced
-a different estimated trajectory. Build the plan on the target GPU and
-check it before replaying a full sequence.
+The `unidepth-trt` image adds ONNX and TensorRT to the predictor.
+The default `trt-tuned-graph` uses a level 5 TensorRT encoder and captures the fixed-shape
+depth and camera prediction in a CUDA graph. The graph requires a 640×480
+RGB frame. The benchmark runs the selected profile and two PyTorch controls
+on identical frames. See [TensorRT tuning](../docs/tensorrt-tuning.md)
+for precision choices, timing and trajectory measurements.
 
 ```bash
-./scripts/start-splatslam.sh --check --depth-backend trt-mixed-depth
-./scripts/start-splatslam.sh --benchmark-depth --depth-backend trt-mixed-depth --frames 128 --stride 20
-./scripts/start-splatslam.sh --depth-backend trt-mixed-depth
+./scripts/start-splatslam.sh --check --depth-backend trt-tuned-graph
+./scripts/start-splatslam.sh --benchmark-depth --depth-backend trt-tuned-graph --frames 128 --stride 20
+./scripts/start-splatslam.sh --depth-backend trt-tuned-graph
 ```
+
+Use `--depth-backend pytorch` for the original upstream autocast policy or
+`--depth-backend fp32` to disable it. Both use the smaller `unidepth` image.
 
 Plans are executable GPU artifacts. Keep the writable `--depth-cache` local
 and trusted. The first run exports a temporary ONNX graph and builds a plan
