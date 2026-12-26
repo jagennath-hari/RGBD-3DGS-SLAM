@@ -6,12 +6,77 @@ on the host. Run the launcher as your regular user with Docker access, without
 sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
 needed. A compatible NVIDIA driver is required to run SLAM.
 
-The initial stack is Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
+There are two independent multi-stage builds. [SplatSLAM](#splatslam-offline-baseline)
+uses CUDA 11.8 and Nerfstudio for offline reconstruction. The MonoGS stack
+uses Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
 PyTorch 2.4.1, torchvision 0.19.1 and xformers 0.0.28.post1. This meets UniDepth's
 PyTorch minimum and uses PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
 It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 
-## Build and run
+## SplatSLAM offline baseline
+
+To try only the SplatSLAM mapper from a fresh checkout, run the following.
+
+```bash
+git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+cd RGBD-3DGS-SLAM
+git submodule update --init -- SplatSLAM
+./scripts/start-splatslam.sh --check
+./scripts/start-splatslam.sh
+```
+
+The first launch builds the image. Use `--build-only` to stop there.
+`--check` verifies the Nerfstudio CLI can discover Alessandro Potenza's
+[SplatSLAM](https://github.com/alepot55/SplatSLAM) and exercises a forward
+and backward pass on GPU 0. Select another card with `--gpu 1`.
+The check skips the dataset and training.
+
+The training command uses the existing `data/rgbd_dataset_freiburg3_long_office_household`
+or downloads the TUM archive (about 1.5 GB). It mounts just that sequence
+read-only. The host needs tar and curl or wget for automatic download.
+Model weights download on first training. Override the dataset parent,
+output parent and cache with `--data`, `--output` and `--cache`.
+The cache defaults to `.cache/splatslam`. The container runs with your UID/GID,
+one GPU, no extra capabilities and Docker's default network and IPC isolation.
+No ROS installation or display is needed.
+
+The [scene preparation](splatslam/scene.py) takes RGB rows 60 through 156
+at stride six, associates ground-truth poses within 20 ms and sets aside the
+middle view before matching features. It triangulates SIFT matches between
+training views for the initial sparse cloud. The plugin uses the original
+sampling, optimization and scene normalization. The experiment uses fixed
+poses and no depth input. It measures reconstruction on this short clip,
+not tracking accuracy or throughput on a live sensor.
+
+The default 1,500 steps cross the first eligible refinement at step 1,393.
+Use `--steps 20` for a quick checkpoint test or `--steps 60000` to run the
+original iteration budget on the same clip. Each run creates a fresh
+`output/splatslam/fr3-*/` directory. A successful run writes the following.
+
+| File | Contents |
+| --- | --- |
+| `metrics.json` | Revision, GPU, versions, losses, train time, Gaussian counts, memory and held-out PSNR, SSIM and LPIPS |
+| `held-out.png` | Reference on the left and the render from the reloaded checkpoint on the right |
+| `scene/` | Prepared RGB, train/eval split, poses and sparse points |
+| `fr3/gaussian_splatting_slam/baseline/` | Nerfstudio config, logs and final checkpoint |
+| `packages.txt` | Installed Python versions |
+
+Training time includes periodic evaluations and checkpoint writing. The first
+and last losses can come from different cameras. PyTorch peak allocated and
+reserved memory exclude the CUDA context. Device-wide usage sampled every ten
+iterations includes other processes and can miss short peaks.
+
+The [Dockerfile](splatslam/Dockerfile) installs the [locked dependencies](splatslam/requirements.lock)
+and compiles gsplat 0.1.3 in the CUDA development stage. The runtime copies
+the virtual environment and compiled extension into a CUDA base image.
+BuildKit caches the compiler layer independently of changes to the plugin and
+experiment scripts. `MAX_JOBS` limits compiler parallelism. The default
+`TORCH_CUDA_ARCH_LIST` includes SM 8.6 and 8.9. To build only for an RTX 4070,
+use `TORCH_CUDA_ARCH_LIST=8.9 ./scripts/start-splatslam.sh`. Operating system
+packages still come from the Ubuntu repositories. The [architecture review](../docs/splatslam.md)
+explains why the two Python environments are separate.
+
+## MonoGS build and run
 
 From the repository root:
 
@@ -53,8 +118,8 @@ are `--viewer none` (default), `--viewer open3d` (equivalent to `--gui`) and
 `--viewer plotjuggler`. Display options follow command-line order; the last one
 wins. With PlotJuggler selected, MonoGS always runs with `--headless`.
 
-The launcher builds an additional `rgbd-3dgs-slam/plotjuggler` image on top of
-the SLAM runtime. `PlotJuggler/` is an upstream submodule pinned to release
+The launcher selects the `plotjuggler` target built on top of the SLAM
+runtime. `PlotJuggler/` is an upstream submodule pinned to release
 4.2.1. The image installs that version's official Linux Debian package instead
 of compiling Qt and the full application from source. The package includes an
 isolated Qt runtime. `config/plotjuggler/releases.env` pins SHA256 digests for
@@ -269,11 +334,12 @@ Additional options:
 ./scripts/start.sh --help
 ```
 
-The launcher runs Docker with `--privileged`, GPU access and host networking.
-
-Every launch builds the three SLAM images in order, plus the PlotJuggler image
-when selected, reusing Docker's cached layers
-where inputs are unchanged. A failed build stops the launch.
+The MonoGS launcher uses GPU access and host networking, PID and IPC namespaces.
+Neither launcher needs privileged mode. Each launch builds one selected
+target and runs the resulting image ID. Intermediate stages stay in BuildKit's
+cache. A failed build stops the launch. Use `./scripts/start.sh --build-only`
+or `./scripts/start.sh --viewer plotjuggler --build-only` to build without
+starting a container.
 
 The script resolves repository paths from its own location. Paths supplied in
 arguments are relative to your current directory. No Compose file is required.
@@ -281,16 +347,12 @@ Use Ctrl+C to stop the application; containers are removed when they exit.
 
 ## Files and permissions
 
-- `docker/Dockerfile.base` installs runtime libraries, ROS and Python packages.
-- `docker/Dockerfile.build` uses the matching CUDA development image to compile
-  extension wheels, and copies the MonoGS application source.
-- `docker/Dockerfile.runtime` copies the wheels and application onto the base.
-  Compilers and CUDA headers are left in the builder image.
-- `docker/Dockerfile.plotjuggler` adds the optional official PlotJuggler release
-  package and ROS 2 plugins to the runtime. No PlotJuggler source changes or
-  application compilation are needed.
+- [docker/Dockerfile](Dockerfile) has a `base` stage for ROS and Python,
+  a CUDA `builder` for wheels, and a `runtime` target that installs the wheels
+  through a temporary build mount. The optional `plotjuggler` target adds
+  verified packages from a separate `downloads` stage.
 - `config/docker.env` holds image names, CUDA images, CUDA architecture targets,
-  compilation parallelism, shared memory size and the ROS domain.
+  compilation parallelism and the ROS domain.
 - `config/requirements-docker.txt` contains selected inference dependencies.
   The legacy install script and full training/development dependency list are
   not used. NumPy stays at 1.26.4 for the ROS `cv_bridge` binary ABI and MonoGS

@@ -30,14 +30,29 @@ There is also enviroment.yml file, you can install or use as a reference using
 conda env create -f environment.yml
 ```
 
-### SplatSLAM integration status
+## SplatSLAM offline mapping in Docker
 
 This branch includes a pinned [fork](https://github.com/jagennath-hari/SplatSLAM)
 of [SplatSLAM](https://github.com/alepot55/SplatSLAM) by Alessandro Potenza.
 His implementation extends Nerfstudio's Splatfacto with a camera window,
-an overlap test and a modified refinement schedule. The existing Docker and
-ROS 2 launchers still run MonoGS. See the [architecture and dependency review](docs/splatslam.md)
-for setup, compatibility constraints and the proposed metric RGB-D integration.
+an overlap test and a modified refinement schedule.
+
+For an isolated GPU test on Linux x86_64 with Docker, Buildx and the NVIDIA
+Container Toolkit, start from this branch and run the following commands.
+
+```bash
+git submodule update --init -- SplatSLAM
+./scripts/start-splatslam.sh --check
+./scripts/start-splatslam.sh
+```
+
+The last command downloads or reuses TUM Freiburg 3 office, trains for 1,500
+steps and reloads the checkpoint to render a held-out view. Look for
+`metrics.json` and `held-out.png` in a new `output/splatslam/fr3-*/` directory.
+This baseline uses RGB and supplied poses. Metric depth and online tracking
+are future work for this mapper. The ROS 2 launchers below still run MonoGS.
+See the [Docker guide](docker/README.md#splatslam-offline-baseline) and
+[architecture review](docs/splatslam.md).
 
 ## Docker deployment
 
@@ -51,7 +66,7 @@ On Linux x86_64 with an NVIDIA GPU and Docker, run either sequence from the repo
 ./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
 ```
 
-Run one at a time. Each script builds the Docker images, downloads its dataset
+Run one at a time. Each script builds the selected Docker target, downloads its dataset
 if needed, and opens PlotJuggler. Results go into the selected output folder.
 
 <div align="center">

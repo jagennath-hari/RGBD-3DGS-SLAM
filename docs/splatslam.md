@@ -92,7 +92,7 @@ The fork's package metadata requires only unversioned `nerfstudio`. Use the
 [documented baseline](https://github.com/jagennath-hari/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#try-it) and
 [Nerfstudio 1.0.1 metadata](https://github.com/nerfstudio-project/nerfstudio/blob/v1.0.1/pyproject.toml#L16-L70)
 when building the reproduction image. The comparison below uses the parent
-[base image](../docker/Dockerfile.base) and [runtime pins](../config/requirements-docker.txt).
+[base image](../docker/Dockerfile) and [runtime pins](../config/requirements-docker.txt).
 
 | Dependency | Current MonoGS image | SplatSLAM baseline | Consequence |
 | --- | --- | --- | --- |
@@ -102,16 +102,16 @@ when building the reproduction image. The comparison below uses the parent
 | OpenCV | 4.9.0.80 | 4.8.0.76 | Conflicting exact pins |
 | timm | 0.9.16 | 0.6.7 | Conflicting exact pins |
 | Matplotlib | 3.5.3 | ≥3.6.0 | Incompatible requirements |
-| Other dependencies | Selected UniDepth inference packages | nerfacc 0.5.2, viser 0.1.21, protobuf ≤3.20.3 excluding 3.20.0 | Full [UniDepth training requirements](https://github.com/lpiccinelli-eth/UniDepth/blob/ca501ce2c621132d62090e6b1e4805b2d79593f4/requirements.txt) also require protobuf ≥4.25.3, Torch ≥2.4 and NumPy ≥2. The [builder](../docker/Dockerfile.build) deliberately skips them. |
+| Other dependencies | Selected UniDepth inference packages | nerfacc 0.5.2, viser 0.1.21, protobuf ≤3.20.3 excluding 3.20.0 | Full [UniDepth training requirements](https://github.com/lpiccinelli-eth/UniDepth/blob/ca501ce2c621132d62090e6b1e4805b2d79593f4/requirements.txt) also require protobuf ≥4.25.3, Torch ≥2.4 and NumPy ≥2. The [builder](../docker/Dockerfile) deliberately skips them. |
 
-**Stage 4 proposal.** Use a separate CUDA 11.8 development image with a C++
-compiler, Ninja and `nvcc`. [gsplat's loader](https://github.com/nerfstudio-project/gsplat/blob/v0.1.3/gsplat/cuda/_backend.py#L54-L97)
-attempts its built extension first, then JIT compilation. Today's [runtime](../docker/Dockerfile.runtime)
-copies wheels from a builder and lacks that compiler toolchain. Verify an actual
-GPU render and backward pass. Record resolved packages, compiler versions, GPU,
-driver and cache behavior, including first-run metric weight downloads.
-COLMAP and FFmpeg are needed for upstream video preprocessing. A prepared scene
-with known poses can skip that step.
+**Stage 4 build.** The [isolated Dockerfile](../docker/splatslam/Dockerfile)
+compiles the legacy extension in a CUDA 11.8 development stage. The final
+stage uses the CUDA base image with the prebuilt module installed as
+`gsplat.csrc`, which [gsplat's loader](https://github.com/nerfstudio-project/gsplat/blob/v0.1.3/gsplat/cuda/_backend.py#L54-L97)
+tries first. The [launcher](../scripts/start-splatslam.sh) can verify this
+path with a real render and gradient check. COLMAP and FFmpeg are needed
+for upstream video preprocessing. Our [posed TUM fixture](../docker/splatslam/scene.py)
+uses training-view feature matches to supply the sparse points directly.
 
 ## Metric integration boundary
 
@@ -208,6 +208,28 @@ masks and updated keyframe poses. A point cloud alone cannot support this loop.
    depth RMSE with valid coverage and RGB quality. Report trajectory error only
    when estimating poses, using rigid alignment without scale correction.
 
-The checkout, source review, overlap arithmetic, callback schedule and local
-data checks were completed in Stages 2–3. Container builds, GPU measurements,
-training and the proposed adapters remain future work.
+See the [Docker guide](../docker/README.md#splatslam-offline-baseline) for
+the Stage 4 reproduction commands and output definitions. Metric depth,
+streaming and tracker integration remain separate experiments.
+
+### Stage 4 reference run
+
+The default launcher ran the unmodified plugin at `a2c79d0` on one RTX A6000
+with driver 620.73.04, CUDA 11.8 and seed 42. The input was 16 training views
+and one held-out view of Freiburg 3 office with supplied poses. The renderer
+passed the forward and gradient checks. Gaussian centers changed on the first
+update, training losses stayed finite and the pose offsets remained zero.
+
+| Measurement | Result |
+| --- | ---: |
+| Steps | 1,500 |
+| Initial sparse points / final Gaussians | 4,353 / 5,019 |
+| Training loop including evaluation and save | 32.33 s |
+| Peak PyTorch allocation / reservation | 124.9 / 154 MiB |
+| Peak device usage sampled every 10 steps | 513.6 MiB |
+| Held-out PSNR / SSIM / LPIPS after reload | 24.95 dB / 0.822 / 0.284 |
+
+These values describe one run. Repeated GPU runs varied slightly even with
+the same seed. The held-out render preserved the tabletop objects but blurred
+the foreground chair and some boundaries. The memory sample excludes scene
+preparation and checkpoint reload. The RTX 4070 and larger maps remain untested.
