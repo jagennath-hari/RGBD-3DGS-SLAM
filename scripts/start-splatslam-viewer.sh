@@ -25,5 +25,8 @@ check_docker
 prepare_viewer "$build_only" "$cache"
 if ! $build_only; then
     launch_viewer
+    if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
+        touch "$SPLATSLAM_VALIDATION_DIR/viewer-started"
+    fi
     wait_for_viewer
 fi

@@ -25,6 +25,8 @@ def checkout(root):
     shutil.copy(ROOT / "run.sh", root)
     for name in (
         "start-splatslam.sh",
+        "start-splatslam-viewer.sh",
+        "splatslam-viewer-common.sh",
         "validate-splatslam.sh",
         "evaluate-splatslam.sh",
         "docker-common.sh",
@@ -34,9 +36,20 @@ def checkout(root):
     shutil.copy(ROOT / "config/docker.env", root / "config")
     stub(root / "id", "echo 1000")
     stub(
+        root / "xauth",
+        """
+if [[ $1 == nlist ]]; then echo fake-cookie; else cat > "$2"; fi
+""",
+    )
+    stub(
         root / "git",
         """
 if [[ $1 == submodule ]]; then
+    if [[ ${!#} == PlotJuggler ]]; then
+        mkdir -p PlotJuggler
+        touch PlotJuggler/versions.env
+        exit 0
+    fi
     [[ "$*" == 'submodule update --init -- SplatSLAM UniDepth' ]]
     mkdir -p SplatSLAM/gaussian_splatting_slam UniDepth
     touch SplatSLAM/gaussian_splatting_slam/online.py UniDepth/hubconf.py
@@ -71,6 +84,10 @@ if [[ "$*" == *-lms* ]]; then exec sleep 30; fi
 case "$1" in
     info|buildx) exit 0 ;;
     build)
+        if [[ "$*" == *"--target splatslam-viewer"* ]]; then
+            echo sha256:viewer > "$3"
+            exit 0
+        fi
         if [[ -t 2 ]]; then echo tty >> progress; else echo plain >> progress; fi
         echo "$*" >> builds
         if [[ "$*" == *--target* ]]; then echo sha256:depth; else echo sha256:mapper; fi > "$3"
@@ -80,11 +97,15 @@ case "$1" in
     *) exit 1 ;;
 esac
 case "$*" in
+    *sha256:viewer*)
+        touch opened
+        echo 'pj.graphics: "scene2dMediaViewer"'
+        exec sleep 30 ;;
     *experiment.py*|*evaluate.py*) [[ "$*" == *sha256:mapper* ]] ;;
     *) [[ "$*" == *sha256:depth* ]] ;;
 esac
 case "$*" in
-    *--check*) echo 'check diagnostic' >&2; exit 0 ;;
+    *--check*) [[ "$*" != *experiment.py* ]]; echo 'check diagnostic' >&2; exit 0 ;;
     *evaluate.py*)
         for arg in "$@"; do
             if [[ $arg == *:/evaluation ]]; then dest=${arg%:/evaluation}; fi
@@ -99,8 +120,11 @@ JSON
     *ros_output.py*) grep -qx saved; touch published ;;
     *experiment.py*)
         [[ "$*" == *SPLATSLAM_VALIDATION=1* && "$*" == *device=0* ]]
+        [[ "$*" == *SPLATSLAM_TOTAL_FRAMES=1* ]]
+        if [[ -n "$DISPLAY" && -d /tmp/.X11-unix ]]; then [[ -f opened ]]; fi
         [[ "$*" == *"--profile splatslam-rgbd"* ]]
         echo 'mapping diagnostic' >&2
+        echo 'Mapping 1/1 RGB frames' >&2
         for arg in "$@"; do
             if [[ $arg == *:/output ]]; then run=${arg%:/output}/fr1-desk-online-test; fi
         done
@@ -140,6 +164,7 @@ class ValidationLauncher(unittest.TestCase):
                 root = Path(directory)
                 checkout(root)
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+                env["DISPLAY"] = "" if options else ":0"
                 env.pop("TORCH_CUDA_ARCH_LIST", None)
                 if options:
                     env["TORCH_CUDA_ARCH_LIST"] = "8.0;8.9"
@@ -169,9 +194,14 @@ class ValidationLauncher(unittest.TestCase):
                 progress = "plain" if options else "tty"
                 self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
                 self.assertEqual((root / "published").exists(), not options)
+                self.assertEqual(
+                    (root / "opened").exists(), not options and Path("/tmp/.X11-unix").is_dir()
+                )
                 bundle = next((root / "output/validation").iterdir())
                 self.assertIn("check diagnostic", (bundle / "check.log").read_text())
                 self.assertIn("mapping diagnostic", (bundle / "replay.log").read_text())
+                self.assertNotIn("diagnostic", log)
+                self.assertIn("Mapping 1/1 RGB frames", log)
                 self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
                 self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
@@ -183,7 +213,7 @@ class ValidationLauncher(unittest.TestCase):
                     "1/613 frames",
                     "2345 MiB",
                     "PSNR 23.00",
-                    "Skipped trajectory",
+                    "Too few poses",
                     "Report saved",
                 ):
                     self.assertIn(expected, log)

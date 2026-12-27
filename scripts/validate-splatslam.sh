@@ -21,7 +21,8 @@ while (($#)); do
         -h|--help)
             cat <<'HELP'
 Run ./run.sh to download and score TUM FR1 Desk on GPU 0 with ROS 2.
-Press Ctrl+C once during mapping to save a partial report.
+PlotJuggler opens before mapping on a local X11 or XWayland desktop.
+Press Ctrl+C once during mapping or scoring to save a partial report.
 
 Optional settings
   --sequence NAME      fr1-desk, fr3-office or fr2-xyz
@@ -64,7 +65,12 @@ source "$root/config/docker.env"
 setsid nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,nounits -lms 500 > "$bundle/samples.csv" &
 sampler=$!
 observer=
+viewer=
 cleanup() {
+    if [[ -n $viewer ]]; then
+        kill -TERM -- "-$viewer" 2>/dev/null || true
+        wait "$viewer" || true
+    fi
     if [[ -n $observer ]]; then
         kill "$observer" 2>/dev/null || true
         wait "$observer" || true
@@ -73,14 +79,61 @@ cleanup() {
     wait "$sampler" || true
 }
 trap cleanup EXIT
+
+open_dashboard() {
+    if [[ -z ${DISPLAY:-} || ! -d /tmp/.X11-unix ]] || ! command -v xauth >/dev/null; then
+        echo 'Using terminal progress. PlotJuggler needs a local X11 or XWayland display and xauth.'
+        return
+    fi
+    echo 'Preparing the PlotJuggler dashboard ...'
+    if [[ ! -f PlotJuggler/versions.env ]] &&
+        ! git submodule update --init --depth 1 -- PlotJuggler > "$bundle/viewer.log" 2>&1; then
+        echo "Could not fetch PlotJuggler. Continuing in the terminal. See $bundle/viewer.log"
+        return
+    fi
+    setsid ./scripts/start-splatslam-viewer.sh >> "$bundle/viewer.log" 2>&1 &
+    viewer=$!
+    # Allow the initial Docker build to finish before timing window startup.
+    while [[ ! -f $bundle/viewer-started ]] && kill -0 "$viewer" 2>/dev/null; do sleep 0.25; done
+    local deadline=$((SECONDS + 20))
+    while kill -0 "$viewer" 2>/dev/null && ((SECONDS < deadline)); do
+        if grep -q 'scene2dMediaViewer' "$bundle/viewer.log"; then
+            echo 'PlotJuggler is open. RGB, predicted depth, the map and path appear with the first pose.'
+            return
+        fi
+        sleep 0.25
+    done
+    echo "Could not confirm PlotJuggler startup. Continuing in the terminal. See $bundle/viewer.log"
+}
+
+# Keep diagnostics for troubleshooting. Only show milestones and progress in the demo.
+progress() (
+    trap '' INT
+    if [[ ${SPLATSLAM_DEMO:-0} != 1 ]]; then exec cat; fi
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            'Building mixed-precision'*|'Loading TensorRT'*|'During mapping,'*|'Replay interrupted'*|'Evaluation interrupted'*) echo "$line" ;;
+            'Mapping '*|'Images scored '*|'Depth pairs scored '*)
+                if [[ -t 1 ]]; then printf '\r\033[K%s' "$line"; else echo "$line"; fi ;;
+        esac
+    done
+    echo
+)
+stage_error() {
+    tail -n 15 "$1" >&2
+    fail "Stage failed. See $1"
+}
 launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
 # Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
 export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
-"${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log"
+echo 'Preparing Docker images and UniDepthV2 ...'
+"${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
 audit=()
 if ((${#ros[@]})); then
     mkdir -p data
     ensure_replay_rgb "$root/data" "$folder"
+    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then open_dashboard; fi
     read -r depth_image _ < "$bundle/images.txt"
     echo "Observing ROS 2 on domain $ROS_DOMAIN_ID"
     setsid docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
@@ -94,7 +147,8 @@ if ((${#ros[@]})); then
 fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
-"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log"
+echo "Starting $sequence. Initializing the map from the first RGB frames ..."
+"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"
@@ -104,8 +158,10 @@ runs=("$bundle"/*-online-*)
 [[ ${#runs[@]} == 1 && -s ${runs[0]}/metrics.json ]] || fail "Missing completed replay in $bundle"
 run=${runs[0]}
 python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" "${audit[@]}" > "$bundle/audit.json"
-echo "Scoring saved frames and exporting map ..."
-./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu" > "$bundle/evaluation.log"
+echo 'Scoring saved frames and exporting the map. Ctrl+C saves available scores.'
+trap ':' INT
+./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu" 2>&1 > "$bundle/evaluation.log" | tee -i "$bundle/scoring.log" | progress || stage_error "$bundle/scoring.log"
+trap - INT
 kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
 awk -F, 'NR > 1 && $2+0 > peak {peak=$2+0} END {if (!peak) exit 1; print peak}' "$bundle/samples.csv" > "$bundle/peak-device-mib.txt"
 python3 scripts/summarize-splatslam.py "$run"

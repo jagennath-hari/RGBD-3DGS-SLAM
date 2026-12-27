@@ -120,6 +120,15 @@ def evaluate(mapper, camera, batch, run):
     return metrics
 
 
+def mapping_progress(processed, total, gaussians, start):
+    fps = processed / (time.perf_counter() - start)
+    print(
+        f"Mapping {processed}/{total} RGB frames ({processed / total:.1%}) | "
+        f"{gaussians:,} Gaussians | {fps:.2f} FPS",
+        flush=True,
+    )
+
+
 def train(args, run, report, output):
     from gaussian_splatting_slam.online import OnlineMapper
 
@@ -194,6 +203,9 @@ def train(args, run, report, output):
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
     )
+    total_frames = 0
+    if os.environ.get("SPLATSLAM_VALIDATION") == "1":
+        total_frames = int(os.environ.get("SPLATSLAM_TOTAL_FRAMES", "0"))
     torch.cuda.reset_peak_memory_stats()
     start = time.perf_counter()
     peak = 0
@@ -249,7 +261,7 @@ def train(args, run, report, output):
             ]
             timings.append(timing)
             entry["ms"] = timing
-            if i < 5 or i % 25 == 0:
+            if not total_frames and (i < 5 or i % 25 == 0):
                 print(
                     f"Frame {i}, {entry['gaussians']} Gaussians, step {mapper.step}, "
                     f"tracking loss {stats.get('tracking_loss', 0):.5f}, depth loss {entry['weighted_depth_loss']:.5f}"
@@ -264,8 +276,12 @@ def train(args, run, report, output):
 
                 write_update(output, entry, tracker.pose, mapper.model, total - free, before)
             i += 1
+            if total_frames and (i == 1 or i % 10 == 0):
+                mapping_progress(i, total_frames, entry["gaussians"], start)
     if not valid_count(i, args.frames, interrupted):
         raise RuntimeError(f"Unexpected frame count {i}")
+    if total_frames and i > 1 and i % 10:
+        mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
     save_map(mapper, entry, run)

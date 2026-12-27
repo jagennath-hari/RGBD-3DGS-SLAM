@@ -39,7 +39,10 @@ The launcher keeps a separate directory under `output/validation/` for
 each invocation. It prints its name at startup. A successful run includes
 the following steps.
 
-1. Check inference and CUDA tracking and mapping without dataset input.
+1. Prepare TensorRT and check inference. On a local desktop with X11 or
+   XWayland and `xauth`, the launcher initializes PlotJuggler and opens it
+   before mapping. For a headless benchmark including the full CUDA test
+   suite, use `./scripts/validate-splatslam.sh` instead of `./run.sh`.
 2. Replay every RGB image with `splatslam-rgbd` and TensorRT. The predictor
    buffers five frames for intrinsics and processes them again. The first
    pose is identity. The mapper estimates all subsequent poses by rendering
@@ -76,8 +79,9 @@ Only an explicit stop permits a shorter replay. All saved timestamps must
 match the beginning of the sequence. Interrupted runs are excluded from
 full-sequence comparisons. Running the command again starts a new replay.
 Stopping the initial build, check or download leaves no mapped frames to score.
-A forced kill or another interrupt during scoring can prevent the report
-from being written. If the map and `metrics.json` are present, you can
+Ctrl+C during scoring finishes the current image or depth pair and saves
+the available scores. The report distinguishes mapped frames from scored
+views. A forced kill can prevent saving. If the map and `metrics.json` are present, you can
 [run offline evaluation again](splatslam-evaluation.md).
 
 ## Inspect the results
@@ -87,6 +91,7 @@ from being written. If the map and `metrics.json` are present, you can
 | `revision.txt`, `gpu.csv` | Parent commit, GPU model, driver and installed device memory |
 | `images.txt` | Docker image IDs for UniDepthV2 and SplatSLAM in that order |
 | `check.log`, `replay.log` | Startup, TensorRT engine selection, test output and replay progress |
+| `viewer.log`, `scoring.log` | Dashboard startup when enabled and offline evaluation diagnostics |
 | `samples.csv`, `peak-device-mib.txt` | Whole-device sampling every 500 ms through checks, replay and scoring |
 | `audit.json` | Frame counts, map edits, loop FPS, real-time factor, per-topic delivery counts, missing samples and timing |
 | `ros-receipts.csv` | Subscriber times from the host monotonic clock paired with source stamps or frame indices |

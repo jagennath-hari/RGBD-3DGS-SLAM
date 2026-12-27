@@ -260,6 +260,9 @@ fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
+    # The demo prepares TensorRT before the mapper occupies GPU memory. Keep
+    # the full CUDA test suite for explicit validation and developer checks.
+    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then exit 0; fi
     exec "${map_rgbd[@]}" "$image" python experiment.py --check "${profile_args[@]}" "${budget[@]}"
 fi
 
@@ -272,6 +275,10 @@ if [[ $sequence != live ]]; then
         sequence_dir="$data_dir/$folder"
     fi
     dataset=$(realpath -- "$sequence_dir")
+    if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
+        total=$(awk 'NF && $1 !~ /^#/ {n++} END {print n+0}' "$dataset/rgb.txt")
+        map_rgbd+=(-e "SPLATSLAM_TOTAL_FRAMES=$total")
+    fi
     predict+=(-v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro")
 fi
 selection=(--start "$start" --stride "$stride")

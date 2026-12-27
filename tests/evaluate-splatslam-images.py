@@ -129,11 +129,14 @@ def load_map(run, dataset, keyframes=None, monogs_ply=None):
 
 
 @torch.no_grad()
-def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
+def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None, *, stop=lambda: False):
     model, rows, images, indices, report, k = load_map(run, dataset, keyframes, monogs_ply)
     replay = (run / "estimates.json").is_file()
     scores = []
-    for index in sorted(set(indices[::stride]) | {indices[-1]}):
+    selected = sorted(set(indices[::stride]) | {indices[-1]})
+    for index in selected:
+        if stop():
+            break
         row = rows[index]
         with Image.open(dataset / images[row["timestamp"]]) as image:
             rgb = np.array(image.convert("RGB"))
@@ -147,8 +150,9 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
         else:
             coverage = 0.0
         scores.append([metrics["psnr"], metrics["ssim"], metrics["lpips"], coverage])
-        if len(scores) % 250 == 0:
-            print(f"{run.name} scored {len(scores)} cameras", file=sys.stderr)
+        if len(scores) % 50 == 0 and len(scores) < len(selected):
+            print(f"Images scored {len(scores)}/{len(selected)}", file=sys.stderr, flush=True)
+    print(f"Images scored {len(scores)}/{len(selected)}", file=sys.stderr, flush=True)
     scores = np.asarray(scores, dtype=np.float64)
     if not np.isfinite(scores).all():
         raise ValueError("Non-finite reconstruction metric")
@@ -160,12 +164,14 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
         frames=len(rows),
         evaluated=len(scores),
         stride=stride,
-        mean=dict(zip(keys, scores.mean(0))),
-        median=dict(zip(keys, np.median(scores, axis=0))),
-        last=dict(zip(keys, scores[-1])),
+        mean=dict(zip(keys, scores.mean(0))) if len(scores) else None,
+        median=dict(zip(keys, np.median(scores, axis=0))) if len(scores) else None,
+        last=dict(zip(keys, scores[-1])) if len(scores) else None,
     )
     if report.get("interrupted"):
         result.update(audit["coverage_status"](len(rows), len(images), True))
+    if len(scores) < len(selected):
+        result.update(evaluation_interrupted=True, partial=True, target=len(selected))
     return result
 
 

@@ -1,16 +1,19 @@
 """CPU tests of exact interrupted-replay coverage and unavailable offline scores."""
 
 from contextlib import contextmanager
+import io
 import json
+import signal
 from pathlib import Path
 import runpy
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
+from PIL import Image
 
 export = runpy.run_path(str(Path(__file__).with_name("export-splatslam.py")))
 trajectory = export["trajectory"]
@@ -114,14 +117,14 @@ class InterruptedEvaluationTest(unittest.TestCase):
         def get_module(name):
             if name == "evaluate-splatslam-images":
                 return {
-                    "evaluate": lambda *_: {
+                    "evaluate": lambda *_, **kw: {
                         "frames": n,
                         "total_frames": 4,
                         "mean": {"psnr_db": 19.0},
                     }
                 }
             if name == "evaluate-splatslam-geometry":
-                return {"evaluate": lambda *_: geometry_result}
+                return {"evaluate": lambda *_, **kw: geometry_result}
             return real_module(name)
 
         with (
@@ -166,3 +169,117 @@ class InterruptedEvaluationTest(unittest.TestCase):
         self.gt.unlink()
         result = self.score([[0, 0, 0]])
         self.assertEqual(result["skipped"]["trajectory"], "No reference trajectory")
+
+    def test_signal_before_first_view_keeps_export_and_distinguishes_mapping(self):
+        (self.folder / "metrics.json").write_text(
+            json.dumps(dict(frames=4, start=0, stride=1, mapping_seconds=2.0))
+        )
+        entry = export["main"]
+        target = self.folder / "out"
+        target.mkdir()
+        old_handler = signal.getsignal(signal.SIGINT)
+        self.addCleanup(signal.signal, signal.SIGINT, old_handler)
+
+        def fake_export(run, dest, report):
+            (dest / "gaussians.ply").write_text("saved")
+            signal.raise_signal(signal.SIGINT)
+            return {"online": (None, np.arange(4, dtype=float), None)}
+
+        def redirect(path):
+            if path == "/evaluation":
+                return target
+            if path == "/data":
+                return self.folder
+            return Path(path)
+
+        with (
+            patch.dict(sys.modules, {"torch": torch}),
+            patch.dict(entry.__globals__, {"export": fake_export, "Path": redirect}),
+            patch.object(sys, "argv", ["evaluate.py", str(self.folder), "--all"]),
+            patch.object(sys, "stdout", io.StringIO()),
+            patch.object(sys, "stderr", io.StringIO()),
+        ):
+            entry()
+        self.assertEqual((target / "gaussians.ply").read_text(), "saved")
+        report = json.loads((target / "report.json").read_text())
+        self.assertTrue(
+            report["interrupted"] and report["partial"] and report["evaluation_interrupted"]
+        )
+        self.assertFalse(report["mapping_interrupted"])
+        self.assertEqual(report["frame_coverage"], 1)
+        self.assertEqual(report["mapped_frames"], 4)
+        self.assertIsNone(report["images"])
+        self.assertIn("geometry", report["skipped"])
+
+    def test_stop_finishes_current_image_and_preserves_completed_scores(self):
+        score = images["evaluate"]
+        model = MagicMock()
+        model.return_value = {}
+        model.get_image_metrics_and_images.return_value = (
+            {"psnr": 18, "ssim": 0.6, "lpips": 0.3},
+            None,
+        )
+        row = dict(timestamp=0, world_from_cv=np.eye(4), intrinsics=[1, 1, 0, 0])
+        Image.new("RGB", (2, 2)).save(self.folder / "frame.png")
+        data = (model, [row] * 100, {0: "frame.png"}, range(100), dict(splatslam="test"), None)
+        with (
+            patch.dict(
+                score.__wrapped__.__globals__,
+                {"load_map": lambda *_: data, "torch": MagicMock(), "make_view": MagicMock()},
+            ),
+            patch.object(sys, "stderr", io.StringIO()) as progress,
+        ):
+
+            def stop():
+                return model.call_count >= 51
+
+            result = score(self.folder, self.folder, 1, stop=stop)
+            empty = score(self.folder, self.folder, 1, stop=lambda: True)
+        self.assertEqual(result["mean"]["psnr_db"], 18)
+        self.assertEqual(result["evaluated"], 51)
+        self.assertEqual(result["target"], 100)
+        self.assertTrue(result["evaluation_interrupted"])
+        self.assertIn("50/100", progress.getvalue())
+        self.assertIn("51/100", progress.getvalue())
+        self.assertEqual(empty["evaluated"], 0)
+        self.assertIsNone(empty["mean"])
+
+    def test_stop_finishes_depth_pair_without_surface_reduction(self):
+        (self.folder / "depth").mkdir()
+        (self.folder / "depth.txt").write_text("0 depth/a.png\n1 depth/b.png\n2 depth/c.png\n")
+        Image.fromarray(np.full((480, 640), 5000, np.uint16)).save(self.folder / "depth/a.png")
+        rows = []
+        for i, (x, y) in enumerate([(0, 0), (1, 0), (0, 1)]):
+            pose = np.eye(4)
+            pose[:2, 3] = [x, y]
+            rows.append(dict(timestamp=i, world_from_cv=pose, intrinsics=[500, 500, 320, 240]))
+        render = MagicMock(return_value=(1, 1))
+        fake_torch = MagicMock()
+        fake_torch.where.return_value.__getitem__.return_value.cpu.return_value.numpy.return_value = np.ones(
+            (480, 640)
+        )
+        modules = {
+            "torch": fake_torch,
+            "scene": SimpleNamespace(make_view=MagicMock()),
+            "gaussian_splatting_slam.metric": SimpleNamespace(render_depth=render),
+        }
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(sys, "stderr", io.StringIO()) as progress,
+        ):
+            result = geometry["score_geometry"](
+                self.folder,
+                self.folder,
+                1,
+                MagicMock(),
+                rows,
+                "fr3-office",
+                stop=lambda: render.called,
+            )
+        self.assertEqual(render.call_count, 2)
+        self.assertEqual(result["evaluated"], 1)
+        self.assertEqual(result["target"], 3)
+        self.assertEqual(result["reference_camera"]["rmse_m"], 0)
+        self.assertIsNone(result["surface"])
+        self.assertTrue(result["evaluation_interrupted"])
+        self.assertIn("1/3", progress.getvalue())

@@ -5,6 +5,8 @@ import filecmp
 import json
 import os
 import runpy
+import signal
+import sys
 import tempfile
 from pathlib import Path
 
@@ -131,7 +133,7 @@ def plot(dest, paths, scores):
         plt.close(fig)
 
 
-def evaluate(run, dest, data, report, paths, stride):
+def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     import torch
 
     result = {
@@ -160,15 +162,11 @@ def evaluate(run, dest, data, report, paths, stride):
     result["fps"] = report["frames"] / report["mapping_seconds"]
     interrupted = report.get("interrupted", False)
     skipped, scores = {}, {}
-    result.update(trajectory=None, geometry=None)
-    with torch.no_grad():
-        result["images"] = module("evaluate-splatslam-images")["evaluate"](run, data, stride)
-    if interrupted:
-        result.update(
-            verifier["coverage_status"](report["frames"], result["images"]["total_frames"], True)
-        )
+    result.update(trajectory=None, geometry=None, images=None)
     gt = data / "groundtruth.txt"
-    if gt.is_file():
+    if stop():
+        skipped["trajectory"] = "Evaluation interrupted"
+    elif gt.is_file():
         summaries = {}
         try:
             for name, record in paths.items():
@@ -182,17 +180,52 @@ def evaluate(run, dest, data, report, paths, stride):
             result["trajectory"] = summaries
     elif interrupted:
         skipped["trajectory"] = "No reference trajectory"
-    plot(dest, paths, scores)
-    if scores and (data / "depth.txt").is_file():
+    if not stop():
+        plot(dest, paths, scores)
+    if stop():
+        stamps = np.loadtxt(data / "rgb.txt", usecols=0, ndmin=1).tolist()
+        rows = [{"timestamp": t} for t in paths["online"][1].tolist()]
+        verifier["matching_prefix"](rows, report, stamps)
+        total = len(stamps)
+        skipped["images"] = "Evaluation interrupted before image scoring"
+    else:
         with torch.no_grad():
-            geometry = module("evaluate-splatslam-geometry")["evaluate"](run, data, stride)
+            result["images"] = module("evaluate-splatslam-images")["evaluate"](
+                run, data, stride, stop=stop
+            )
+        total = result["images"].get("total_frames", report["frames"])
+        if result["images"].get("evaluation_interrupted"):
+            skipped["images"] = "Evaluation interrupted during image scoring"
+    if stop():
+        skipped["geometry"] = "Evaluation interrupted before depth scoring"
+    elif scores and (data / "depth.txt").is_file():
+        with torch.no_grad():
+            geometry = module("evaluate-splatslam-geometry")["evaluate"](
+                run, data, stride, stop=stop
+            )
         if "skipped" in geometry:
             skipped.update(geometry["skipped"])
         else:
             result["geometry"] = geometry
+            if geometry.get("evaluation_interrupted"):
+                skipped["surface"] = "Evaluation interrupted before completing surface scoring"
     elif interrupted:
         skipped["geometry"] = (
             "No matched trajectory for geometry alignment" if not scores else "No reference depth"
+        )
+    if interrupted or stop():
+        result.update(verifier["coverage_status"](report["frames"], total, True))
+    if stop():
+        result.update(
+            evaluation_interrupted=True,
+            mapping_interrupted=interrupted,
+            partial=True,
+            mapped_frames=report["frames"],
+        )
+        print(
+            "Evaluation interrupted. Saving available scores and exports.",
+            file=sys.stderr,
+            flush=True,
         )
     if skipped:
         result["skipped"] = skipped
@@ -221,6 +254,13 @@ def publish(dest, target):
 
 
 def main():
+    stopped = False
+
+    def interrupt(signum, frame):
+        nonlocal stopped
+        stopped = True
+
+    signal.signal(signal.SIGINT, interrupt)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("--stride", type=int, default=1)
@@ -234,7 +274,9 @@ def main():
         dest = Path(temp)
         paths = export(args.run, dest, report)
         if args.all:
-            summary = evaluate(args.run, dest, Path("/data"), report, paths, args.stride)
+            summary = evaluate(
+                args.run, dest, Path("/data"), report, paths, args.stride, stop=lambda: stopped
+            )
         else:
             summary = json.dumps(dict(frames=report["frames"], gaussians=report["gaussians"]))
         publish(dest, target)

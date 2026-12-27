@@ -152,15 +152,17 @@ def surface_scores(predicted, reference):
     return result
 
 
-def evaluate(run, dataset, stride):
+def evaluate(run, dataset, stride, *, stop=lambda: False):
     images = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-images.py")))
     model, rows, index, _, report, _ = images["load_map"](run, dataset)
     sequence = report.get("sequence", "fr3-office")
     if not report.get("interrupted"):
-        return score_geometry(run, dataset, stride, model, rows, sequence)
+        return score_geometry(run, dataset, stride, model, rows, sequence, stop=stop)
     status = images["audit"]["coverage_status"](len(rows), len(index), True)
     try:
-        result = score_geometry(run, dataset, stride, model, rows, sequence, interrupted=True)
+        result = score_geometry(
+            run, dataset, stride, model, rows, sequence, interrupted=True, stop=stop
+        )
     except InsufficientSupport as error:
         result = dict(
             run=run.name, sequence=sequence, rgb_frames=len(rows), skipped={"geometry": str(error)}
@@ -168,7 +170,9 @@ def evaluate(run, dataset, stride):
     return {**status, **result}
 
 
-def score_geometry(run, dataset, stride, model, rows, sequence, *, interrupted=False):
+def score_geometry(
+    run, dataset, stride, model, rows, sequence, *, interrupted=False, stop=lambda: False
+):
     import torch
     from gaussian_splatting_slam.metric import render_depth
     from scene import make_view
@@ -210,7 +214,10 @@ def score_geometry(run, dataset, stride, model, rows, sequence, *, interrupted=F
     local, aligned = DepthErrors(), DepthErrors()
     by_range = {name: DepthErrors() for name in ("through_2m", "2_to_4m", "beyond_4m")}
     reconstructed, measured = Surface(), Surface()
-    for i, (r, d, pose) in enumerate(zip(rgb, dep, cameras, strict=True), 1):
+    evaluated = 0
+    for r, d, pose in zip(rgb, dep, cameras, strict=True):
+        if stop():
+            break
         path = Path(files[d])
         if path.parent != Path("depth") or path.suffix != ".png":
             raise ValueError("Expected a depth PNG")
@@ -237,28 +244,41 @@ def score_geometry(run, dataset, stride, model, rows, sequence, *, interrupted=F
         visible = np.where(sensor > 0, predicted[::GRID, ::GRID], 0)
         measured.add(backproject(sensor, reference_k, pose, pinhole))
         reconstructed.add(backproject(visible, camera, transform @ poses[r]))
-        if i % 250 == 0:
-            print(f"{run.name} scored {i}/{len(dep)} pairs", file=sys.stderr)
-    return dict(
+        evaluated += 1
+        if evaluated % 50 == 0 and evaluated < len(dep):
+            print(f"Depth pairs scored {evaluated}/{len(dep)}", file=sys.stderr, flush=True)
+    print(f"Depth pairs scored {evaluated}/{len(dep)}", file=sys.stderr, flush=True)
+    stopped = stop()
+    delta = abs(times[rgb[:evaluated]] - stamps[dep[:evaluated]])
+    result = dict(
         **metadata,
         run=run.name,
         sequence=sequence,
         rgb_frames=len(times),
         depth_frames=len(stamps),
         matched=matched,
-        evaluated=len(dep),
+        evaluated=evaluated,
         stride=stride,
-        max_time_delta_ms=float(abs(times[rgb] - stamps[dep]).max() * 1000),
+        max_time_delta_ms=float(delta.max() * 1000) if evaluated else None,
         alignment="SE(3)",
         alignment_frames=int(keep.sum()),
         voxel_m=VOXEL,
         grid_pixels=GRID,
         min_views=MIN_VIEWS,
-        estimated_camera=local.result(),
-        reference_camera=aligned.result(),
+        estimated_camera=local.result() if local.covered or not stopped else None,
+        reference_camera=aligned.result() if aligned.covered or not stopped else None,
         reference_by_range={k: v.result() if v.covered else None for k, v in by_range.items()},
-        surface=surface_scores(reconstructed.points(), measured.points()),
+        surface=None,
     )
+    if not stopped:
+        predicted_points = reconstructed.points()
+        if not stop():
+            measured_points = measured.points()
+            if not stop():
+                result["surface"] = surface_scores(predicted_points, measured_points)
+    if result["surface"] is None:
+        result.update(evaluation_interrupted=True, partial=True, target=len(dep))
+    return result
 
 
 if __name__ == "__main__":

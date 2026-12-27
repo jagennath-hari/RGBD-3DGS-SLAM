@@ -11,7 +11,13 @@ Install `xauth` on the host and follow the [Docker prerequisites](../docker/READ
 The viewer uses ROS 2 Humble inside Docker and runs independently of the mapper.
 Its build requires the PlotJuggler submodule for the pinned release version.
 
-To start the dashboard and replay together, use one terminal.
+Run `./run.sh` to start the dashboard automatically before FR1 Desk
+mapping. The first run fetches the PlotJuggler submodule and builds its
+Docker image. Closing the window leaves the replay running. The demo
+closes the dashboard after scoring. If startup fails, see `viewer.log`
+inside the validation directory.
+
+For a standalone replay with the dashboard left open for inspection, use one terminal.
 
 ```bash
 git submodule update --init -- PlotJuggler

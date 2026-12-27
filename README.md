@@ -26,7 +26,12 @@ The first run fetches SplatSLAM, UniDepthV2, model weights and data, builds
 the Docker images and prepares TensorRT. Run the same command again to
 reuse cached work. Use `./run.sh --help` for other datasets and GPUs.
 
-**To stop early**, press Ctrl+C once after frame progress appears. Wait for
+On a local X11 or XWayland desktop with `xauth`, PlotJuggler opens before
+mapping and shows RGB, predicted depth, Gaussian centers and the camera path.
+The launcher falls back to terminal progress when no display is available.
+The developer test suite is separate from the demo.
+
+**To stop early**, press Ctrl+C once during mapping or scoring. Wait for
 the partial report under `output/validation/`. The terminal prints its path
 and the available metrics. An interrupted run exits with status 130.
 See the
@@ -35,7 +40,7 @@ See the
 
 | Task | Command |
 | --- | --- |
-| View the map and metrics | `git submodule update --init -- PlotJuggler` then `./scripts/start-splatslam.sh --viewer plotjuggler` |
+| Run developer checks without replay | `./scripts/start-splatslam.sh --check` |
 | Publish a replay to ROS 2 | `./scripts/start-splatslam.sh --ros --sequence fr1-desk` |
 | Track a live 640 × 480 camera | `./scripts/start-splatslam.sh --rgb-topic /camera/image_raw` |
 | Run and score another dataset | `./run.sh --sequence fr2-xyz` |
