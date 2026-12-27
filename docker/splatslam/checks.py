@@ -74,7 +74,7 @@ class MetricChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "spacing"):
             OnlineMapper(seed_spacing=0)
         for spacing in (6, 8):
-            mapper = OnlineMapper(monogs=True, joint_window=True, seed_spacing=spacing)
+            mapper = OnlineMapper(keyframe_mode=True, joint_window=True, seed_spacing=spacing)
             added, removed = mapper.extend(camera, self.batch)
             expected = self.batch["image"][spacing // 2 :: spacing, spacing // 2 :: spacing]
             self.assertEqual(added, expected.numel() // 3)
@@ -83,7 +83,7 @@ class MetricChecks(unittest.TestCase):
 
     def test_keyframe_motion_prior(self):
         for prior in ("last", None):
-            tracker = MapTracker(10, monogs=True, motion_prior=prior)
+            tracker = MapTracker(10, keyframe_mode=True, motion_prior=prior)
             poses = []
 
             def solve(
@@ -97,7 +97,7 @@ class MetricChecks(unittest.TestCase):
                 near_plane,
                 stable_projection,
                 exposure,
-                monogs_native,
+                rgbd_preset,
             ):
                 self.assertEqual(near_plane, 0.01)
                 self.assertFalse(stable_projection)
@@ -106,7 +106,7 @@ class MetricChecks(unittest.TestCase):
                 result[0, 3] += 0.1
                 return result, {}
 
-            with patch("scene.track_monogs", side_effect=solve):
+            with patch("scene.track_keyframe_rgbd", side_effect=solve):
                 for stamp in range(3):
                     tracker.update(None, stamp, self.intrinsics, self.batch)
             self.assertEqual(len(poses), 2)

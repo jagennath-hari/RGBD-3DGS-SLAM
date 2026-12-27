@@ -113,10 +113,10 @@ replay below writes a separate directory under `output/splatslam/`.
 
 ```bash
 git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --profile monogs-window --check
+./scripts/start-splatslam.sh --profile splatslam-window --check
 ./scripts/start-splatslam.sh --fixed-camera
-./scripts/start-splatslam.sh --profile monogs
-./scripts/start-splatslam.sh --profile monogs-window
+./scripts/start-splatslam.sh --profile splatslam-keyframes
+./scripts/start-splatslam.sh --profile splatslam-window
 ```
 
 All three commands that replay the sequence average five initial UniDepthV2
@@ -126,7 +126,7 @@ depth inference, tracking and mapping. The ordinary launcher without
 
 | Setting | Control | Single view | Joint window |
 | --- | --- | --- | --- |
-| Profile | `splatslam` with `--fixed-camera` | `monogs` | `monogs-window` |
+| Profile | `splatslam` with `--fixed-camera` | `splatslam-keyframes` | `splatslam-window` |
 | Tracking resolution | 320 × 240 | 640 × 480 | 640 × 480 |
 | Initial estimate | Damped previous motion | Previous pose | Previous pose |
 | Maximum pose updates per image | 12 | 100 | 100 |

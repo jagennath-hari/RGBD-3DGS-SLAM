@@ -6,7 +6,7 @@ constrained MonoGS result. ARE fell from 6.69° to 3.19°. Throughput held
 near 4.2 FPS and PSNR rose by 1.06 dB. A 2.11 dB gap to MonoGS remains.
 
 ```bash
-./scripts/start-splatslam.sh --profile monogs-window --near-plane 0.2 \
+./scripts/start-splatslam.sh --profile splatslam-window --near-plane 0.2 \
     --stable-projection --adaptive-seeds --densify
 ```
 
@@ -33,7 +33,7 @@ them separate.
 Stages 1–6 each add one option to the previous row. Stage 6 used the
 initial pruning policy. Rows 4S and 5S add the revised policy directly
 to stages 4 and 5 respectively. The saved baseline used
-`--profile monogs-window` with none of the six options. The target row
+`--profile splatslam-window` with none of the six options. The target row
 comes from the separate constrained MonoGS benchmark.
 
 | Stage | ATE cm ↓ | ARE ° ↓ | 1-frame RPE mm / ° ↓ | 30-frame RPE mm / ° ↓ |
@@ -228,7 +228,7 @@ GPU. The initial schedule in stage 6 used the older SplatSLAM revision
 whenever `--scheduled-pruning` is enabled.
 
 ```bash
-flags=(--profile monogs-window --near-plane 0.2)
+flags=(--profile splatslam-window --near-plane 0.2)
 ./scripts/start-splatslam.sh "${flags[@]}"
 for option in --stable-projection --adaptive-seeds --densify; do
     flags+=("$option")

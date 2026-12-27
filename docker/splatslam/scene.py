@@ -7,7 +7,7 @@ import torch.nn.functional as F
 from nerfstudio.cameras.cameras import Cameras
 from scipy.spatial.transform import Rotation
 
-from gaussian_splatting_slam.raster_tracking import track, track_monogs
+from gaussian_splatting_slam.raster_tracking import track, track_keyframe_rgbd
 
 
 def make_view(pose, intrinsics, batch):
@@ -46,25 +46,25 @@ class MapTracker:
         self,
         iterations,
         *,
-        monogs=False,
+        keyframe_mode=False,
         motion_prior=None,
         near_plane=0.01,
         stable_projection=False,
         exposure=False,
-        monogs_native=False,
+        rgbd_preset=False,
     ):
-        if (exposure or monogs_native) and not monogs:
+        if (exposure or rgbd_preset) and not keyframe_mode:
             raise ValueError("Camera adjustments require a keyframe profile")
         self.exposure = exposure
-        self.monogs_native = monogs_native
-        self.monogs = monogs
+        self.rgbd_preset = rgbd_preset
+        self.keyframe_mode = keyframe_mode
         self.near_plane = near_plane
         self.stable_projection = stable_projection
         if motion_prior not in (None, "last", "smooth", "regularized"):
             raise ValueError("Unknown motion prior")
-        if motion_prior and not monogs:
+        if motion_prior and not keyframe_mode:
             raise ValueError("The original tracker has a built-in motion prior")
-        self.motion_prior = motion_prior if monogs else "last"
+        self.motion_prior = motion_prior if keyframe_mode else "last"
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -94,9 +94,9 @@ class MapTracker:
                 x = F.normalize(initial[:3, 0], dim=0)
                 z = F.normalize(torch.cross(x, initial[:3, 1], dim=0), dim=0)
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
-            if self.monogs:
+            if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
-                pose, stats = track_monogs(
+                pose, stats = track_keyframe_rgbd(
                     model,
                     initial,
                     intrinsics,
@@ -106,7 +106,7 @@ class MapTracker:
                     near_plane=self.near_plane,
                     stable_projection=self.stable_projection,
                     exposure=self.exposure,
-                    monogs_native=self.monogs_native,
+                    rgbd_preset=self.rgbd_preset,
                 )
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)

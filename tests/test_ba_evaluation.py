@@ -25,10 +25,9 @@ def pose(x):
 class AdjustmentTest(unittest.TestCase):
     def setUp(self):
         self.report = dict(
-            profile="monogs-window",
+            profile="splatslam-rgbd",
             exposure_adjustment=True,
             bundle_adjustment=True,
-            monogs_native=True,
             frames=3,
         )
         self.rows = []
@@ -63,6 +62,25 @@ class AdjustmentTest(unittest.TestCase):
             np.testing.assert_array_equal(load_run(run)[2][:, 0, 3], [0, 1, 2])
             np.testing.assert_array_equal(load_run(run, final=True)[2][:, 0, 3], [0, 0.5, 2])
 
+    def test_legacy_profiles_match_current_replay(self):
+        legacy = self.report | dict(profile="monogs-window", monogs_native=True)
+        self.assertEqual(final_rows(self.rows, legacy), final_rows(self.rows, self.report))
+        for old, current in (
+            ("monogs-window", "splatslam-window"),
+            ("monogs", "splatslam-keyframes"),
+        ):
+            with self.subTest(profile=old):
+                _, counts = final_rows([], dict(profile=old))
+                self.assertEqual(counts["profile"], current)
+                self.assertEqual(counts, final_rows([], dict(profile=current))[1])
+
+    def test_rgbd_requires_both_adjustments(self):
+        for flag in ("bundle_adjustment", "exposure_adjustment"):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                final_rows([], self.report | {flag: False})
+        with self.assertRaises(ValueError):
+            final_rows([], dict(profile="monogs", monogs_native=True))
+
     def test_invalid_targets_and_values(self):
         for changes in (
             dict(index=0),
@@ -82,7 +100,7 @@ class AdjustmentTest(unittest.TestCase):
             final_rows(self.rows, self.report)
 
     def test_pose_and_exposure_are_independent(self):
-        self.report["monogs_native"] = False
+        self.report["profile"] = "splatslam-window"
         self.report["bundle_adjustment"] = False
         del self.rows[2]["keyframe_updates"]
         del self.rows[1]["keyframe_updates"][0]["world_from_cv"]

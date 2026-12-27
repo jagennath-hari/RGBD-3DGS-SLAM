@@ -3,7 +3,7 @@
 Run the standard-optimizer comparison from the parent checkout.
 
 ```bash
-./scripts/start-splatslam.sh --profile monogs-native
+./scripts/start-splatslam.sh --profile splatslam-rgbd
 ```
 
 On this sequence, **SplatSLAM reached 12.74 cm online ATE at 4.20 FPS**
@@ -72,7 +72,8 @@ Depth RMSE uses reference cameras. F1 uses a 10 cm surface tolerance.
   of 16 evicted views, the earlier bootstrap regularizer and a reset
   that preserved visible opacity. It is included to document the
   intermediate result. The current preset uses the shared render.
-* **Shared render** is the `monogs-native` preset at `87402e0`. It includes
+* **Shared render** used fork revision `87402e0`. The launcher called this
+  preset `monogs-native` at the time and now calls it `splatslam-rgbd`. It includes
   the changes described below. The comparison with separate renders
   covers several changes at once.
 * **MonoGS standard** is the archived standard-optimizer replay from the
@@ -107,7 +108,7 @@ compositing order under tiny rotations. Both tests passed on sloped
 surfaces with the original thresholds. A separate coplanar tracking test
 also passes. The ambiguous visibility order remains a limitation.
 
-## What "native" means here
+## MonoGS reference configuration
 
 The reference is [MonoGS at a34c53b](https://github.com/jagennath-hari/MonoGS/tree/a34c53b46d3163d88012d666e831f23a624c5d24)
 with its standard RGB-D optimizer. The earlier [MonoGS fixed run](monogs-rebenchmark.md)
@@ -183,7 +184,7 @@ prerequisites. To run the primary comparison, use one command per system.
 
 ```bash
 ./scripts/benchmark-monogs.sh 0 native
-./scripts/start-splatslam.sh --gpu 0 --profile monogs-native
+./scripts/start-splatslam.sh --gpu 0 --profile splatslam-rgbd
 ```
 
 To isolate changes to the camera optimizer on the earlier stage 4 map
@@ -191,7 +192,7 @@ configuration, use the following control. The two adjustment flags can
 also be tested separately with this profile.
 
 ```bash
-./scripts/start-splatslam.sh --profile monogs-window --near-plane 0.2 \
+./scripts/start-splatslam.sh --profile splatslam-window --near-plane 0.2 \
     --stable-projection --adaptive-seeds --densify --exposure --local-ba
 ```
 

@@ -64,30 +64,32 @@ For a fixed lens, `./scripts/start-splatslam.sh --fixed-camera` estimates
 one camera from the first five RGB frames and uses it to condition depth
 and rendering.
 
-To compare against the standard MonoGS RGB-D optimizer, run
+To run SplatSLAM with exposure adjustment and local bundle adjustment, use
 
 ```bash
-./scripts/start-splatslam.sh --profile monogs-native
+./scripts/start-splatslam.sh --profile splatslam-rgbd
 ```
 
 This [SplatSLAM preset](docs/monogs-native.md) estimates exposure and
 jointly refines up to three recent camera poses with the Gaussian map.
 The first camera anchors the world frame. The output preserves each
-tracking estimate and all later revisions for offline scoring.
+tracking estimate and all later revisions for offline scoring. All
+SplatSLAM profiles run independently of MonoGS. Omitting `--profile`
+still selects `splatslam`.
 
-Run `./scripts/start-splatslam.sh --profile monogs-window` for the
-[MonoGS-style SplatSLAM profile](docs/monogs-profile.md). It estimates a
+Run `./scripts/start-splatslam.sh --profile splatslam-window` for the
+[configurable joint window](docs/monogs-profile.md). It estimates a
 fixed camera, tracks at full resolution and revisits overlapping keyframes.
-Use `--profile monogs` to replay those views one at a time. These earlier profiles
-keep exposure and accepted poses fixed by default. The joint window also
-accepts `--exposure` and `--local-ba` independently.
+Use `--profile splatslam-keyframes` to replay those views one at a time.
+These earlier profiles keep exposure and accepted poses fixed by default.
+The joint window also accepts `--exposure` and `--local-ba` independently.
 
 The [tracking and mapping experiments](docs/splatslam-refinements.md)
 compare camera gradients, Gaussian scale and density, visibility and pruning.
 For the lowest trajectory error in the fixed-pose trials, run
 
 ```bash
-./scripts/start-splatslam.sh --profile monogs-window --near-plane 0.2 \
+./scripts/start-splatslam.sh --profile splatslam-window --near-plane 0.2 \
     --stable-projection --adaptive-seeds --densify
 ```
 

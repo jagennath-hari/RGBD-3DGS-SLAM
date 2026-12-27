@@ -21,11 +21,11 @@ Usage: scripts/start-splatslam.sh [options]
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
   --tracking-steps N  Pose updates per frame after initialization (default 12)
-  --profile NAME splatslam (default), monogs, monogs-window or monogs-native
-  --exposure     Fit per-camera RGB gain and bias in monogs-window
-  --local-ba     Jointly optimize recent keyframe poses and Gaussians in monogs-window
-  monogs-native enables both plus MonoGS-style keyframe insertion and density control
-  --keyframe-steps N  Total mapping steps per later keyframe (monogs 150 single-view, monogs-window 10 joint)
+  --profile NAME splatslam (default), splatslam-keyframes, splatslam-window or splatslam-rgbd
+  --exposure     Fit per-camera RGB gain and bias in splatslam-window
+  --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
+  splatslam-rgbd enables both plus keyframe-only insertion and density control
+  --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
   --motion-prior NAME  Keyframe profiles only. Use last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
@@ -115,32 +115,37 @@ done
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
 [[ $seed_spacing =~ ^[1-9][0-9]*$ ]] || fail 'Seed spacing must be a positive integer'
-if [[ $profile == monogs-native ]]; then
-    [[ $seed_spacing == 8 && ${#prior[@]} == 0 && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use monogs-window to override the native camera, sampling or density settings'
-    profile=monogs-window
-    adjustments=(--monogs-native --exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
+# Normalize historical CLI spellings before building either container command.
+case "$profile" in
+    monogs) profile=splatslam-keyframes ;;
+    monogs-window) profile=splatslam-window ;;
+    monogs-native) profile=splatslam-rgbd ;;
+esac
+if [[ $profile == splatslam-rgbd ]]; then
+    [[ $seed_spacing == 8 && ${#prior[@]} == 0 && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
-[[ $profile == monogs-window || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require monogs-window or monogs-native'
+[[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
-    monogs|monogs-window)
+    splatslam-keyframes|splatslam-window|splatslam-rgbd)
         camera=(--fixed-camera)
         tracking_steps=${tracking_steps:-100}
         mapping_steps=${mapping_steps:-1}
-        if [[ $profile == monogs-window ]]; then
+        if [[ $profile != splatslam-keyframes ]]; then
             keyframe_steps=${keyframe_steps:-10}
         else
             keyframe_steps=${keyframe_steps:-150}
         fi
         [[ -z $steps && $keyframe_steps =~ ^[1-9][0-9]*$ && $mapping_steps =~ ^[1-9][0-9]*$ ]] \
-            || fail 'Use positive per-frame and keyframe budgets with monogs'
+            || fail 'Use positive per-frame and keyframe budgets with keyframe profiles'
         ((keyframe_steps >= mapping_steps)) || fail 'Keyframe steps must cover mapping steps'
         profile_args+=(--keyframe-steps "$keyframe_steps") ;;
     splatslam)
         ((${#refinements[@]} == 0)) || fail "Refinements require a keyframe profile"
         ((${#rotation[@]} == 0)) || fail "Rotation keyframes require a keyframe profile"
         ((${#prior[@]} == 0)) || fail "The splatslam profile already uses a motion prior"
-        [[ -z $keyframe_steps ]] || fail '--keyframe-steps requires --profile monogs'
+        [[ -z $keyframe_steps ]] || fail '--keyframe-steps requires a keyframe profile'
         tracking_steps=${tracking_steps:-12} ;;
     *) fail 'Unknown profile (see --help)' ;;
 esac

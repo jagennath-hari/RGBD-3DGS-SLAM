@@ -27,12 +27,12 @@ for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth
     '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' \
     '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' \
     '--gpu -1' --cache '--build-only --check' '--profile bad' '--keyframe-steps 10' \
-    '--profile monogs-window --mapping-steps 11' '--profile monogs-window --steps 9 --frames 4' \
-    '--profile monogs --local-ba' '--exposure' '--profile monogs-native --near-plane 0.01' '--near-plane 0.2' '--profile monogs --near-plane -1' '--profile monogs --near-plane 0.5' \
+    '--profile splatslam-window --mapping-steps 11' '--profile splatslam-window --steps 9 --frames 4' \
+    '--profile splatslam-keyframes --local-ba' '--exposure' '--profile splatslam-rgbd --near-plane 0.01' '--near-plane 0.2' '--profile splatslam-keyframes --near-plane -1' '--profile splatslam-keyframes --near-plane 0.5' \
     '--adaptive-seeds' '--densify' '--scheduled-pruning' '--raster-overlap' '--stable-projection' \
     '--seed-spacing 0' '--seed-spacing 1.5' '--seed-spacing -2' '--motion-prior' '--motion-prior last' '--rotation-keyframes' \
-    '--profile monogs-window --motion-prior invalid' '--profile monogs --steps 123 --frames 10' '--profile monogs --keyframe-steps 0' \
-    '--profile monogs --mapping-steps 5 --keyframe-steps 3' '--profile monogs --probe-depth'; do
+    '--profile splatslam-window --motion-prior invalid' '--profile splatslam-keyframes --steps 123 --frames 10' '--profile splatslam-keyframes --keyframe-steps 0' \
+    '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -67,11 +67,20 @@ for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; 
 done
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
-"$launcher" "${paths[@]}" --profile monogs-native
-for arg in "${options[@]}" --monogs-native --fixed-camera monogs-window; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
-if grep -Eq 'groundtruth|depth.txt|/depth:|^--frames$' "$DOCKER_LOG"; then exit 1; fi
+"$launcher" "${paths[@]}" --profile splatslam-rgbd
+for arg in "${options[@]}" --fixed-camera FIXED_CAMERA=1 splatslam-rgbd; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
+if grep -Eqi 'monogs|groundtruth|depth.txt|/depth:|^--frames$' "$DOCKER_LOG"; then exit 1; fi
+for pair in "--profile splatslam-rgbd" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 10"; do
+    grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
+done
+for pair in "monogs splatslam-keyframes" "monogs-window splatslam-window" "monogs-native splatslam-rgbd"; do
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" --profile "${pair% *}"
+    grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
+    if grep -iq monogs "$DOCKER_LOG"; then exit 1; fi
+done
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile monogs-window "${options[@]}"
+"$launcher" "${paths[@]}" --profile splatslam-window "${options[@]}"
 for arg in "${options[@]}"; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
@@ -80,27 +89,27 @@ grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile monogs
+"$launcher" "${paths[@]}" --profile splatslam-keyframes
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
-for pair in "--profile monogs" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 150"; do
+for pair in "--profile splatslam-keyframes" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 150"; do
     grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
 done
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --tracking-steps 22 --profile monogs --keyframe-steps 6
+"$launcher" "${paths[@]}" --tracking-steps 22 --profile splatslam-keyframes --keyframe-steps 6
 grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 22
 grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 6
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile monogs-window
+"$launcher" "${paths[@]}" --profile splatslam-window
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
-grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq monogs-window
+grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq splatslam-window
 grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 10
 grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 8
 if grep -Fxq -- --motion-prior "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --motion-prior regularized --profile monogs-window --rotation-keyframes --seed-spacing 6
+"$launcher" "${paths[@]}" --motion-prior regularized --profile splatslam-window --rotation-keyframes --seed-spacing 6
 grep -Fxq -- --rotation-keyframes "$DOCKER_LOG"
 grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 6
 grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq regularized

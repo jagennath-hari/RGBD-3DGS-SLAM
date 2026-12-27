@@ -11,7 +11,7 @@ from gaussian_splatting_slam.raster_tracking import (
     FrozenMap,
     camera_increment,
     motion_penalty,
-    track_monogs,
+    track_keyframe_rgbd,
 )
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from scipy.spatial.transform import Rotation
@@ -110,7 +110,7 @@ class ReplicaChecks(unittest.TestCase):
 
     def test_motion_window(self):
         for mode in ("smooth", "regularized"):
-            tracker = MapTracker(5, monogs=True, motion_prior=mode)
+            tracker = MapTracker(5, keyframe_mode=True, motion_prior=mode)
             weights = []
 
             def solve(
@@ -124,14 +124,14 @@ class ReplicaChecks(unittest.TestCase):
                 near_plane,
                 stable_projection,
                 exposure,
-                monogs_native,
+                rgbd_preset,
             ):
                 weights.append(motion_weight)
                 result = self.pose.clone()
                 result[0, 3] = len(weights) * 0.1
                 return result, {}
 
-            with patch("scene.track_monogs", side_effect=solve):
+            with patch("scene.track_keyframe_rgbd", side_effect=solve):
                 for stamp in range(10):
                     tracker.update(None, stamp, self.intrinsics, self.batch)
             self.assertEqual(len(tracker.history), 6)
@@ -216,7 +216,7 @@ class ReplicaChecks(unittest.TestCase):
         torch.testing.assert_close(rgb, normalized * alpha[..., None])
         torch.testing.assert_close(z, distance * alpha)
         sample = dict(image=(rgb.clamp(0, 1) * 255).round().byte(), depth_image=z[..., None])
-        pose, stats = track_monogs(model, self.pose, self.intrinsics, sample, 100)
+        pose, stats = track_keyframe_rgbd(model, self.pose, self.intrinsics, sample, 100)
         self.assertIsInstance(stats["tracking_iterations"], int)
         self.assertTrue(1 <= stats["tracking_iterations"] <= 100)
         self.assertGreater(stats["tracking_support"], 0.5)
@@ -228,12 +228,12 @@ class ReplicaChecks(unittest.TestCase):
             )
         # Flat RGB and an exact depth match give a zero twist on the first step.
         sample["image"].zero_()
-        still, stats = track_monogs(model, known, self.intrinsics, sample, 10)
+        still, stats = track_keyframe_rgbd(model, known, self.intrinsics, sample, 10)
         self.assertTrue(stats["tracking_converged"])
         self.assertEqual(stats["tracking_iterations"], 1)
         torch.testing.assert_close(still, known)
         with self.assertRaisesRegex(RuntimeError, "coverage"):
-            track_monogs(
+            track_keyframe_rgbd(
                 model, known, self.intrinsics, dict(sample, depth_image=z[..., None] * 0), 1
             )
         for name, param in model.named_parameters():
@@ -241,7 +241,7 @@ class ReplicaChecks(unittest.TestCase):
             torch.testing.assert_close(param, before[name], rtol=0, atol=0)
 
     def test_keyframe_profile(self):
-        mapper = OnlineMapper(monogs=True, keyframe_steps=3)
+        mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=3)
         self.assertEqual(mapper.window.maxlen, 8)
         for index in range(6):
             pose = self.pose.clone()
@@ -258,7 +258,7 @@ class ReplicaChecks(unittest.TestCase):
             self.assertGreater(stats["gaussians"], 0)
 
     def test_joint_update_matches_sum_of_view_gradients(self):
-        mapper = OnlineMapper(monogs=True, keyframe_steps=2, joint_window=True)
+        mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=2, joint_window=True)
         first = make_view(self.pose, self.intrinsics, self.batch)
         stats = mapper.update(first, self.batch, 1)
         self.assertEqual(stats["mapping_views"], 1)
@@ -290,7 +290,7 @@ class ReplicaChecks(unittest.TestCase):
             torch.testing.assert_close(view.camera_to_worlds, before, rtol=0, atol=0)
 
     def test_rotation_keyframes(self):
-        mapper = OnlineMapper(monogs=True, rotation_keyframes=True)
+        mapper = OnlineMapper(keyframe_mode=True, rotation_keyframes=True)
         first = make_view(self.pose, self.intrinsics, self.batch)
         mapper.extend(first, self.batch)
         mapper.window.extend([(first, self.batch)] * mapper.window.maxlen)
@@ -315,7 +315,7 @@ class ReplicaChecks(unittest.TestCase):
         self.assertFalse(select(0.12))  # Compare with the newly accepted pose.
 
     def test_replay_retains_bounded_history(self):
-        mapper = OnlineMapper(monogs=True)
+        mapper = OnlineMapper(keyframe_mode=True)
         cameras = []
         # Alternate the viewpoints enough to pass the translation and overlap tests.
         for i in range(32):
@@ -359,7 +359,7 @@ class ReplicaChecks(unittest.TestCase):
 
     def test_density_resize_and_reset(self):
         mapper = OnlineMapper(
-            monogs=True, densify=True, scheduled_pruning=True, adaptive_seeds=True
+            keyframe_mode=True, densify=True, scheduled_pruning=True, adaptive_seeds=True
         )
         view = make_view(self.pose, self.intrinsics, self.batch)
         mapper.update(view, self.batch, 2)
@@ -418,7 +418,7 @@ class ReplicaChecks(unittest.TestCase):
         self.assertEqual(clones + splits, 0)
 
     def test_pruning_without_densification(self):
-        mapper = OnlineMapper(monogs=True, scheduled_pruning=True)
+        mapper = OnlineMapper(keyframe_mode=True, scheduled_pruning=True)
         view = make_view(self.pose, self.intrinsics, self.batch)
         mapper.update(view, self.batch, 3)
         control, model = mapper.density, mapper.model
@@ -445,7 +445,7 @@ class ReplicaChecks(unittest.TestCase):
 
     def test_all_refinements(self):
         mapper = OnlineMapper(
-            monogs=True,
+            keyframe_mode=True,
             joint_window=True,
             adaptive_seeds=True,
             densify=True,

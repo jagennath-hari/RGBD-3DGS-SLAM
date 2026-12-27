@@ -34,16 +34,34 @@ def valid_exposure(value):
     )
 
 
+def replay_profile(report):
+    """Translate archived profile labels without changing the recorded metrics."""
+    profile = report.get("profile", "splatslam")
+    legacy_rgbd = report.get("monogs_native", False)
+    require(type(legacy_rgbd) is bool, "Invalid legacy profile flag")
+    require(not legacy_rgbd or profile == "monogs-window", "Inconsistent legacy profile")
+    if profile == "monogs-window":
+        return "splatslam-rgbd" if legacy_rgbd else "splatslam-window"
+    if profile == "monogs":
+        return "splatslam-keyframes"
+    require(
+        profile in ("splatslam", "splatslam-keyframes", "splatslam-window", "splatslam-rgbd"),
+        "Unknown tracking profile",
+    )
+    return profile
+
+
 def final_rows(rows, report):
     """Replay only logged, causal camera updates. Leave the online rows untouched."""
-    native = report.get("monogs_native", False)
+    profile = replay_profile(report)
+    rgbd = profile == "splatslam-rgbd"
     ba = report.get("bundle_adjustment", False)
     exposure = report.get("exposure_adjustment", False)
-    require(all(type(x) is bool for x in (native, ba, exposure)), "Invalid adjustment flags")
+    require(all(type(x) is bool for x in (ba, exposure)), "Invalid adjustment flags")
     require(report.get("pose_window", 3 if ba else 0) == (3 if ba else 0), "Invalid pose window")
-    require(not native or (ba and exposure), "Native replay requires pose and exposure updates")
+    require(not rgbd or (ba and exposure), "RGB-D preset requires pose and exposure updates")
     require(
-        not (ba or exposure) or report.get("profile") == "monogs-window",
+        not (ba or exposure) or profile in ("splatslam-window", "splatslam-rgbd"),
         "Camera adjustment requires a joint window",
     )
     result = []
@@ -83,7 +101,7 @@ def final_rows(rows, report):
         else:
             require(ids == active, f"Unexpected window change at {i}")
         active = ids
-        adjustable = [j for j in active if j != 0] if new or native else []
+        adjustable = [j for j in active if j != 0] if new or rgbd else []
         poses = set(adjustable[:3]) if ba else set()
         exposures = set(adjustable) if exposure else set()
         seen = set()
@@ -110,7 +128,7 @@ def final_rows(rows, report):
                 exposure_updates += 1
         require(seen == poses | exposures, f"Incomplete camera updates at {i}")
     return result, dict(
-        monogs_native=native,
+        profile=profile,
         bundle_adjustment=ba,
         exposure_adjustment=exposure,
         pose_updates=pose_updates,
@@ -135,8 +153,8 @@ def verify(run, index):
     losses = []
     tracking_ms = []
     fixed_camera = report.get("intrinsics_source", "").startswith("UniDepthV2 fixed")
-    profile = report.get("profile", "splatslam")
-    require(profile in ("splatslam", "monogs", "monogs-window"), "Unknown tracking profile")
+    _, revisions = final_rows(rows, report)
+    profile = revisions["profile"]
     reference = profile != "splatslam"
     near = report.get("tracking_near_m", 0.01)
     require(near in (0.01, 0.2) and (reference or near == 0.01), "Invalid tracking near plane")
@@ -152,12 +170,13 @@ def verify(run, index):
         all(type(x) is bool and (reference or not x) for x in options.values()),
         "Invalid refinement options",
     )
-    _, revisions = final_rows(rows, report)
-    native = revisions["monogs_native"]
+    rgbd = profile == "splatslam-rgbd"
     policy = report.get("pruning_policy", "initial" if options["scheduled_pruning"] else None)
-    if native:
+    if rgbd:
+        if report["profile"] == "monogs-window" and policy == "monogs":
+            policy = "rgbd"
         require(
-            all(options.values()) and near == 0.2 and policy == "monogs", "Incomplete MonoGS preset"
+            all(options.values()) and near == 0.2 and policy == "rgbd", "Incomplete RGB-D preset"
         )
     else:
         require(
@@ -221,8 +240,8 @@ def verify(run, index):
             if i == 0:
                 budget = report["init_steps"]
             require(row["mapping_iterations"] == budget, f"Invalid mapping budget at {i}")
-            if profile == "monogs-window":
-                views = row["window"] + min(2, keyframes - row["window"]) if (new or native) else 1
+            if profile in ("splatslam-window", "splatslam-rgbd"):
+                views = row["window"] + min(2, keyframes - row["window"]) if (new or rgbd) else 1
                 require(row["mapping_views"] == views * budget, f"Invalid window replay at {i}")
             else:
                 require(row.get("mapping_views", budget) == budget, f"Invalid replay at {i}")
@@ -255,11 +274,11 @@ def verify(run, index):
                 and row["tracking_initial"] >= 0
                 and math.isfinite(row["tracking_loss"])
                 and row["tracking_loss"] >= 0
-                and (native or row["tracking_loss"] <= row["tracking_initial"])
+                and (rgbd or row["tracking_loss"] <= row["tracking_initial"])
                 and row["tracking_support"] >= 0.025,
                 f"Invalid tracking result at {i}",
             )
-            if native:
+            if rgbd:
                 require(
                     math.isfinite(row["rendered_median_m"]) and row["rendered_median_m"] > 0,
                     f"Invalid rendered depth at {i}",
@@ -301,12 +320,11 @@ def verify(run, index):
     print(
         json.dumps(
             dict(
-                profile=profile,
+                **revisions,
                 tracking_near_m=near,
                 pruning_policy=policy,
                 **options,
                 **operations,
-                **revisions,
                 motion_mode=mode,
                 rotation_keyframes=rotation_keyframes,
                 seed_spacing=spacing,

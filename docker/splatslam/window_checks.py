@@ -33,7 +33,7 @@ class WindowChecks(unittest.TestCase):
         self.sample["depth_image"] += torch.linspace(0, 0.4, 256, device="cuda")[None, :, None]
         self.sample["depth_image"] += torch.linspace(0, 0.1, 192, device="cuda")[:, None, None]
         self.sample["depth_image"][:, 128:] += 1
-        mapper = OnlineMapper(monogs=True)
+        mapper = OnlineMapper(keyframe_mode=True)
         mapper.extend(self.view(self.eye), self.sample)
         with torch.no_grad():
             mapper.model.opacities.fill_(5)
@@ -97,7 +97,7 @@ class WindowChecks(unittest.TestCase):
         for local_ba, exposure in ((True, False), (False, True), (True, True)):
             with self.subTest(local_ba=local_ba, exposure=exposure):
                 mapper = OnlineMapper(
-                    monogs=True,
+                    keyframe_mode=True,
                     joint_window=True,
                     local_ba=local_ba,
                     exposure=exposure,
@@ -144,9 +144,9 @@ class WindowChecks(unittest.TestCase):
 
     def test_native_inserts_only_keyframes_and_keeps_camera_moments(self):
         mapper = OnlineMapper(
-            monogs=True,
+            keyframe_mode=True,
             joint_window=True,
-            monogs_native=True,
+            rgbd_preset=True,
             adaptive_seeds=True,
             densify=True,
             raster_overlap=True,
@@ -183,7 +183,7 @@ class WindowChecks(unittest.TestCase):
         from gaussian_splatting_slam.joint_raster import render_joint
         from gaussian_splatting_slam.window_adjustment import LocalPose
 
-        mapper = OnlineMapper(monogs=True)
+        mapper = OnlineMapper(keyframe_mode=True)
         mapper.extend(self.view(self.eye), self.sample)
         model = mapper.model
         pose = self.eye.clone()
@@ -207,7 +207,7 @@ class WindowChecks(unittest.TestCase):
     def test_reference_opacity_reset(self):
         from gaussian_splatting_slam.refinement import DensityControl
 
-        mapper = OnlineMapper(monogs=True)
+        mapper = OnlineMapper(keyframe_mode=True)
         mapper.extend(self.view(self.eye), self.sample)
         model = mapper.model
         control = DensityControl(model.means, True, True, native=True)

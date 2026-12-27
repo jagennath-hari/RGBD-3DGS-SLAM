@@ -120,14 +120,14 @@ Each command processes the whole sequence. Only the first command runs checks.
 
 ```bash
 git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --profile monogs-window --check
-./scripts/start-splatslam.sh --profile monogs-window
-./scripts/start-splatslam.sh --profile monogs-window --motion-prior last
-./scripts/start-splatslam.sh --profile monogs-window --seed-spacing 6
-./scripts/start-splatslam.sh --profile monogs-window --motion-prior smooth
-./scripts/start-splatslam.sh --profile monogs-window --motion-prior regularized
-./scripts/start-splatslam.sh --profile monogs-window --rotation-keyframes
-./scripts/start-splatslam.sh --profile monogs-window --rotation-keyframes --motion-prior last
+./scripts/start-splatslam.sh --profile splatslam-window --check
+./scripts/start-splatslam.sh --profile splatslam-window
+./scripts/start-splatslam.sh --profile splatslam-window --motion-prior last
+./scripts/start-splatslam.sh --profile splatslam-window --seed-spacing 6
+./scripts/start-splatslam.sh --profile splatslam-window --motion-prior smooth
+./scripts/start-splatslam.sh --profile splatslam-window --motion-prior regularized
+./scripts/start-splatslam.sh --profile splatslam-window --rotation-keyframes
+./scripts/start-splatslam.sh --profile splatslam-window --rotation-keyframes --motion-prior last
 ```
 
 * **Last motion** extrapolates 80% of the last relative pose change

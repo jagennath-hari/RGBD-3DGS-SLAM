@@ -125,12 +125,12 @@ def train(args, run, report):
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
-    monogs = args.profile != "splatslam"
-    extra = args.keyframe_steps - args.mapping_steps if monogs else 0
+    keyframe_mode = args.profile != "splatslam"
+    extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
     mapper = OnlineMapper(
-        monogs=monogs,
+        keyframe_mode=keyframe_mode,
         keyframe_steps=extra,
-        joint_window=args.profile == "monogs-window",
+        joint_window=args.joint_window,
         seed_spacing=args.seed_spacing,
         rotation_keyframes=args.rotation_keyframes,
         near_plane=args.near_plane,
@@ -140,22 +140,22 @@ def train(args, run, report):
         scheduled_pruning=args.scheduled_pruning,
         exposure=args.exposure,
         local_ba=args.local_ba,
-        monogs_native=args.monogs_native,
+        rgbd_preset=args.rgbd_preset,
     )
     tracker = MapTracker(
         args.tracking_steps,
-        monogs=monogs,
+        keyframe_mode=keyframe_mode,
         motion_prior=args.motion_prior,
         near_plane=args.near_plane,
         stable_projection=args.stable_projection,
         exposure=args.exposure,
-        monogs_native=args.monogs_native,
+        rgbd_preset=args.rgbd_preset,
     )
-    init_steps = 1050 if monogs else 60 + args.mapping_steps
+    init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
     if mapper.scheduled_pruning:
-        report["pruning_policy"] = "monogs" if args.monogs_native else "selective"
+        report["pruning_policy"] = "rgbd" if args.rgbd_preset else "selective"
     report.update(
         seed=42,
         profile=args.profile,
@@ -173,9 +173,8 @@ def train(args, run, report):
         exposure_adjustment=args.exposure,
         bundle_adjustment=args.local_ba,
         pose_window=3 if args.local_ba else 0,
-        monogs_native=args.monogs_native,
         init_steps=init_steps,
-        keyframe_steps=args.keyframe_steps if monogs else None,
+        keyframe_steps=args.keyframe_steps if keyframe_mode else None,
         tracking_steps=args.tracking_steps,
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
@@ -225,7 +224,7 @@ def train(args, run, report):
                 batch["frame_index"] = i
             if args.exposure:
                 batch["exposure"] = stats["exposure"]
-            if args.monogs_native and i:
+            if args.rgbd_preset and i:
                 batch["rendered_median_m"] = stats["rendered_median_m"]
             entry.update(mapper.update(camera, batch, iterations))
             if args.local_ba and entry["keyframe"]:
@@ -264,7 +263,7 @@ def train(args, run, report):
         gaussians=mapper.model.num_points,
         mapping_seconds=time.perf_counter() - start,
     )
-    if monogs:
+    if keyframe_mode:
         report["keyframes"] = mapper.keyframes
     report["median_ms"] = dict(
         zip(
@@ -281,11 +280,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
-        "--profile", choices=["splatslam", "monogs", "monogs-window"], default="splatslam"
+        "--profile",
+        choices=["splatslam", "splatslam-keyframes", "splatslam-window", "splatslam-rgbd"],
+        default="splatslam",
     )
     parser.add_argument("--exposure", action="store_true")
     parser.add_argument("--local-ba", action="store_true")
-    parser.add_argument("--monogs-native", action="store_true")
     parser.add_argument("--adaptive-seeds", action="store_true")
     parser.add_argument("--densify", action="store_true")
     parser.add_argument("--raster-overlap", action="store_true")
@@ -303,9 +303,11 @@ def main():
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
-    if (args.exposure or args.local_ba or args.monogs_native) and args.profile != "monogs-window":
+    args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
+    args.rgbd_preset = args.profile == "splatslam-rgbd"
+    if (args.exposure or args.local_ba) and not args.joint_window:
         parser.error("Camera adjustment requires the joint keyframe window")
-    if args.monogs_native and not all(
+    if args.rgbd_preset and not all(
         (
             args.exposure,
             args.local_ba,
@@ -317,7 +319,7 @@ def main():
             args.stable_projection,
         )
     ):
-        parser.error("Incomplete MonoGS preset")
+        parser.error("Incomplete splatslam-rgbd preset")
     if args.profile == "splatslam" and (
         args.stable_projection
         or args.near_plane != 0.01
@@ -328,7 +330,7 @@ def main():
     ):
         parser.error("Refinements require a keyframe profile")
     if args.keyframe_steps is None:
-        args.keyframe_steps = 10 if args.profile == "monogs-window" else 150
+        args.keyframe_steps = 10 if args.joint_window else 150
     if args.tracking_steps is None:
         args.tracking_steps = 100 if args.profile != "splatslam" else 12
     if args.mapping_steps is None:
@@ -340,7 +342,9 @@ def main():
         or args.keyframe_steps < args.mapping_steps
         or os.environ.get("FIXED_CAMERA") != "1"
     ):
-        parser.error("MonoGS requires fixed predicted intrinsics and a valid keyframe budget")
+        parser.error(
+            "Keyframe mapping requires fixed predicted intrinsics and a valid keyframe budget"
+        )
     if args.steps is not None and (not args.frames or args.steps < args.frames):
         parser.error("Each mapping frame requires at least one update")
     Path.home().mkdir(exist_ok=True)

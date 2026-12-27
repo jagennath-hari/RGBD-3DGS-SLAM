@@ -38,7 +38,7 @@ class ExposureChecks(unittest.TestCase):
         # when building a fresh frozen map at the recovered pose.
         batch["depth_image"] += torch.linspace(-0.2, 0.2, w, device="cuda")[None, :, None]
         batch["depth_image"] += torch.linspace(-0.05, 0.05, h, device="cuda")[:, None, None]
-        tracker = MapTracker(60, monogs=True, stable_projection=True, exposure=True)
+        tracker = MapTracker(60, keyframe_mode=True, stable_projection=True, exposure=True)
         camera, initial = tracker.update(None, 0, k, batch)
         self.assertEqual(initial["exposure"], [0.0, 0.0])
         mapper = OnlineMapper()
@@ -69,7 +69,7 @@ class ExposureChecks(unittest.TestCase):
         # A brighter observation has negative gain and bias gradients, so
         # the first Adam step should increase both by the configured 0.01.
         native = MapTracker(
-            1, monogs=True, stable_projection=True, exposure=True, monogs_native=True
+            1, keyframe_mode=True, stable_projection=True, exposure=True, rgbd_preset=True
         )
         native.update(None, 0, k, batch)
         observed["image"] = ((rgb + 0.15).clamp(0, 1) * 255).round().byte()
