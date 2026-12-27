@@ -95,7 +95,12 @@ def main():
             elif line.startswith("UniDepthV2 inference passed"):
                 stage, text = "", "UniDepthV2 ready"
             elif line.startswith(
-                ("During mapping,", "Replay interrupted", "Evaluation interrupted")
+                (
+                    "During mapping,",
+                    "Replay interrupted",
+                    "Evaluation interrupted",
+                    "Viewer updates disabled",
+                )
             ):
                 stage, text = "", line
             else:

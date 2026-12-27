@@ -18,10 +18,12 @@ It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 
 For a complete FR1 Desk replay, run `./run.sh` from the repository root.
 It initializes the required submodules, builds the images with Docker's
-default local builder and opens PlotJuggler on a supported desktop.
-The dashboard and predictor share a CUDA 12.1 base image and ROS 2 layers.
-The predictor gets CUDA math libraries from the PyTorch wheels. The dashboard
-skips PyTorch and TensorRT. The mapper uses a separate CUDA 11.8 environment.
+default local builder and opens the [Gaussian viewer](../docs/splatslam-viewer.md)
+on a desktop. The viewer runs on loopback in a CPU-only container. Its
+separate build stage keeps Viser 1.1.1 independent of Nerfstudio's Viser
+pin. Node builds the WebGL client and stays out of the runtime image.
+The predictor uses the CUDA 12.1 base and ROS 2 layers. The mapper uses
+a separate CUDA 11.8 environment.
 
 For standalone developer checks and replay without the dashboard, only
 the SplatSLAM and UniDepth submodules are required.

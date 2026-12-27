@@ -212,6 +212,7 @@ def train(args, run, report, output):
     i = 0
     timings = []
     interrupted = False
+    live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -271,6 +272,23 @@ def train(args, run, report, output):
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
             report["unidepth_peak_allocated_mib"] = allocated / 2**20
+            if live_view:
+                try:
+                    from live_map import publish
+
+                    publish(
+                        mapper.model,
+                        tracker.pose,
+                        entry,
+                        rgb,
+                        depth,
+                        total_frames,
+                        (i + 1) / (time.perf_counter() - start),
+                        tracker.near_plane,
+                    )
+                except (OSError, RuntimeError, ValueError, ImportError) as error:
+                    print(f"Viewer updates disabled: {error}", flush=True)
+                    live_view = False
             if output:
                 from ros_output import write_update
 

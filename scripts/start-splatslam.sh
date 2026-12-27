@@ -292,6 +292,9 @@ fi
 
 # Only the predictor sees RGB. The mapper reads a binary pipe and has no dataset mount.
 map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
+if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]]; then
+    map_rgbd+=(-e SPLATSLAM_LIVE_MAP=1 -v "$SPLATSLAM_LIVE_DIR:/live")
+fi
 if ((ros)); then
     # A private socket carries frame acknowledgements, never pose data.
     sync_dir=$(mktemp -d)

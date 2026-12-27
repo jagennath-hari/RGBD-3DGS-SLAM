@@ -21,8 +21,8 @@ while (($#)); do
         -h|--help)
             cat <<'HELP'
 Run ./run.sh to download and score TUM FR1 Desk on GPU 0 with ROS 2.
-PlotJuggler opens before mapping on a local X11 or XWayland desktop.
-It stays open after the report until you close the window.
+On a desktop the Gaussian map opens in your browser before mapping.
+It stays available after the report until you close the tab.
 Press Ctrl+C once during mapping or scoring to save a partial report.
 
 Optional settings
@@ -67,9 +67,15 @@ setsid nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --
 sampler=$!
 observer=
 viewer=
-viewer_ready=false
+live_dir=
+unset SPLATSLAM_LIVE_DIR
 # shellcheck disable=SC2317  # Invoked through the EXIT trap.
 cleanup() {
+    if [[ -n $live_dir ]]; then
+        # The browser server keeps the final scene in memory after the replay.
+        rm -f -- "$live_dir/active" "$live_dir/current.npz" "$live_dir/writing.npz"
+        rmdir -- "$live_dir"
+    fi
     if [[ -n $viewer ]]; then
         kill -TERM -- "-$viewer" 2>/dev/null || true
         wait "$viewer" || true
@@ -83,49 +89,49 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sync_dashboard() {
-    # A parent git pull can leave a previously initialized viewer on the old tag.
-    if [[ -e PlotJuggler/.git ]]; then
-        [[ $(git -C PlotJuggler rev-parse HEAD) != "$(git rev-parse :PlotJuggler)" ]] || return 0
-        if git -C PlotJuggler symbolic-ref -q HEAD || [[ -n $(git -C PlotJuggler status --porcelain) ]]; then
-            echo 'PlotJuggler is on a branch or has local changes. Leaving it untouched.'
-            return 1
-        fi
-    fi
-    git submodule update --init --depth 1 -- PlotJuggler
-}
-
 open_dashboard() {
-    if [[ -z ${DISPLAY:-} || ! -d /tmp/.X11-unix ]] || ! command -v xauth >/dev/null; then
-        echo 'Using terminal progress. PlotJuggler needs a local X11 or XWayland display and xauth.'
+    if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+        echo 'No desktop detected. Using terminal progress.'
         return
     fi
-    echo 'Preparing the PlotJuggler dashboard ...'
-    if ! sync_dashboard > "$bundle/viewer.log" 2>&1; then
-        echo "Could not prepare PlotJuggler. Continuing in the terminal. See $bundle/viewer.log"
+    echo 'Preparing the Gaussian viewer ...'
+    local image deadline url
+    local reference=()
+    if [[ -s data/$folder/groundtruth.txt ]]; then
+        reference=(-v "$root/data/$folder/groundtruth.txt:/reference/groundtruth.txt:ro")
+    fi
+    if ! image=$(build_image "$IMAGE_PREFIX/gaussian-viewer:$IMAGE_TAG" "${build[@]}" \
+        -f "$root/docker/splatslam/Dockerfile" --target gaussian-viewer "$root"); then
+        echo 'Viewer build failed. Continuing in the terminal.'
         return
     fi
-    setsid ./scripts/start-splatslam-viewer.sh >> "$bundle/viewer.log" 2>&1 &
+    if ! live_dir=$(mktemp -d /dev/shm/splatslam.XXXXXXXX); then
+        echo 'Shared memory unavailable. Continuing in the terminal.'
+        return
+    fi
+    if ! touch "$live_dir/active"; then
+        echo 'Cannot initialize the viewer. Continuing in the terminal.'
+        return
+    fi
+    : > "$bundle/viewer.log"
+    setsid docker run --rm --init --network host --user "$host_uid:$host_gid" \
+        --cap-drop=ALL --security-opt=no-new-privileges -v "$live_dir:/live:ro" \
+        "${reference[@]}" "$image" > "$bundle/viewer.log" 2>&1 &
     viewer=$!
-    # Allow the initial Docker build to finish before timing window startup.
-    local start=$SECONDS
-    while [[ ! -f $bundle/viewer-started ]] && kill -0 "$viewer" 2>/dev/null; do
-        if [[ -t 1 ]]; then
-            printf '\r\033[KPreparing PlotJuggler ... %ds' "$((SECONDS - start))"
-        fi
-        sleep 0.25
-    done
-    if [[ -t 1 ]]; then printf '\r\033[K'; fi
-    local deadline=$((SECONDS + 20))
+    deadline=$((SECONDS + 20))
     while kill -0 "$viewer" 2>/dev/null && ((SECONDS < deadline)); do
-        if grep -q 'scene2dMediaViewer' "$bundle/viewer.log"; then
-            viewer_ready=true
-            echo 'PlotJuggler is open. RGB, predicted depth, the map and path appear with the first pose.'
+        url=$(awk '/^Viewer ready http:\/\/127[.]0[.]0[.]1:[0-9]+$/ {print $3; exit}' "$bundle/viewer.log")
+        if [[ -n $url ]]; then
+            export SPLATSLAM_LIVE_DIR="$live_dir"
+            echo "Live Gaussian map at $url"
+            if command -v xdg-open >/dev/null; then
+                setsid xdg-open "$url" </dev/null >/dev/null 2>&1 &
+            fi
             return
         fi
-        sleep 0.25
+        sleep 0.2
     done
-    echo "Could not confirm PlotJuggler startup. Continuing in the terminal. See $bundle/viewer.log"
+    echo "Viewer unavailable. Continuing in the terminal. See $bundle/viewer.log"
 }
 
 # Keep diagnostics for troubleshooting. Only show milestones and progress in the demo.
@@ -144,10 +150,12 @@ export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
 echo 'Preparing Docker images and UniDepthV2 ...'
 "${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
 audit=()
-if ((${#ros[@]})); then
+if ((${#ros[@]})) || [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     mkdir -p data
     ensure_replay_rgb "$root/data" "$folder"
     if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then open_dashboard; fi
+fi
+if ((${#ros[@]})); then
     read -r depth_image _ < "$bundle/images.txt"
     echo "Observing ROS 2 on domain $ROS_DOMAIN_ID"
     setsid docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
@@ -180,9 +188,12 @@ kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
 awk -F, 'NR > 1 && $2+0 > peak {peak=$2+0} END {if (!peak) exit 1; print peak}' "$bundle/samples.csv" > "$bundle/peak-device-mib.txt"
 status=0
 python3 scripts/summarize-splatslam.py "$run" || status=$?
-if $viewer_ready && ((status == 0 || status == 130)) && kill -0 "$viewer" 2>/dev/null; then
-    # The separate viewer session owns Docker and Xauthority until the window closes.
-    viewer=
-    echo 'PlotJuggler is still open. Close the window when you finish inspecting the run.'
+if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]] && ((status == 0 || status == 130)); then
+    if kill -0 "$viewer" 2>/dev/null; then
+        viewer=
+        echo 'Keep the Gaussian viewer tab open to explore the map. Close it when finished.'
+    else
+        echo "Viewer exited early. See $bundle/viewer.log"
+    fi
 fi
 exit "$status"

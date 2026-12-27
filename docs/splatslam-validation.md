@@ -4,7 +4,7 @@ This check runs [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/Spl
 with [our incremental RGB-D changes](https://github.com/jagennath-hari/SplatSLAM/tree/feat/splatslam-metric-rgbd)
 and UniDepthV2. It uses color images and timestamps to estimate a metric
 trajectory and Gaussian map. The origin is the first camera. During replay,
-the ROS output publisher reads reference poses for the XY plot. The predictor
+the viewer and ROS output publisher read reference poses for the XY plot. The predictor
 and mapper have no access to the reference file. Offline scoring uses both
 reference poses and sensor depth.
 
@@ -47,9 +47,9 @@ The launcher keeps a separate directory under `output/validation/` for
 each invocation. It prints its name at startup. A successful run includes
 the following steps.
 
-1. Prepare TensorRT and check inference. On a local desktop with X11 or
-   XWayland and `xauth`, the launcher initializes PlotJuggler and opens it
-   before mapping. For a headless benchmark including the full CUDA test
+1. Prepare TensorRT and check inference. On a desktop, the launcher builds
+   the [Viser dashboard](splatslam-viewer.md) and opens the local URL in
+   the default browser before mapping. Enable WebGL 2 and hardware acceleration. For a headless benchmark including the full CUDA test
    suite, use `./scripts/validate-splatslam.sh` instead of `./run.sh`.
 2. Replay every RGB image with `splatslam-rgbd` and TensorRT. The predictor
    buffers five frames for intrinsics and processes them again. The first

@@ -1,4 +1,46 @@
-# SplatSLAM dashboard in PlotJuggler
+# Live Gaussian map
+
+Run `./run.sh` on a Linux desktop. The launcher opens the local Viser URL
+in the default browser using `xdg-open`. If needed, open the URL printed
+after **Live Gaussian map**. The server binds to 127.0.0.1 and starts at
+port 8080. Use a browser with WebGL 2 and hardware acceleration. Headless
+runs skip the browser and its Docker build.
+
+- Drag to orbit, right-drag to pan and scroll to zoom. **Reset orbit**
+  returns to the overview. **Follow camera** moves with the estimated pose.
+  **Camera and path** toggles the frustum and the blue 3D trajectory.
+- The upper pair shows input RGB and the map rendered at the tracked pose.
+  The lower pair shows UniDepthV2 predictions and rendered depth. Yellow is
+  near, purple is 5 m or farther, and black means missing depth. Hover over a
+  pair and click its expand icon to enlarge it.
+- The XY plot uses the original map axes. Blue tracks the estimated camera
+  position and green shows the time-matched reference aligned at the first
+  shared pose. Reference poses are only available to the downstream viewer,
+  ROS publisher and offline scoring. The 3D scene uses Z up for navigation.
+- The FPS value measures mapping throughput. The browser can redraw the
+  latest scene independently while the next frame is being processed.
+
+You can close the tab and reopen the URL during replay. After the report,
+keep the tab open to inspect the final map. The server exits five seconds
+after the last client disconnects. If startup fails, check `viewer.log` in
+the validation directory. The replay can continue without visualization.
+
+## How it works
+
+The mapper writes one replaceable snapshot to a private directory in
+`/dev/shm` after each frame. A CPU-only Viser container mounts that directory
+read-only. It transforms the centers and oriented covariances into display
+coordinates and sends the splats, including opacity and degree-zero color,
+to the browser. A slow viewer can skip snapshots without skipping mapping
+frames. The live trajectory joins the positions in the displayed snapshots.
+The exported trajectory and offline evaluation use every mapped frame.
+
+The browser composites the interactive view with WebGL. The paired previews
+use SplatSLAM's CUDA rasterizer at 320 × 240. The two renderers can differ
+in projection, blending and precision. Use the offline report for scores.
+Only SplatSLAM and UniDepth are needed for the default demo.
+
+## Optional PlotJuggler dashboard
 
 ![PlotJuggler displaying the SplatSLAM Gaussian centers, tracked camera poses, RGB input and predicted depth during Freiburg 2 XYZ replay](../assets/splatslam-fr2-dashboard.png)
 
@@ -10,14 +52,6 @@ Use a Linux X11 or XWayland desktop.
 Install `xauth` on the host and follow the [Docker prerequisites](../docker/README.md#online-splatslam).
 The viewer uses ROS 2 Humble inside Docker and runs independently of the mapper.
 Its build requires the PlotJuggler submodule for the pinned release version.
-
-Run `./run.sh` to start the dashboard automatically before FR1 Desk
-mapping. The first run fetches the PlotJuggler submodule and builds its
-Docker image. Closing the window leaves the replay running. After a full
-or partial report, the terminal returns to the prompt and the dashboard
-stays open until you close it. Close it before the next run on the same
-ROS domain to keep the plots separate. If startup fails, see `viewer.log`
-inside the validation directory.
 
 For a standalone replay without automatic scoring, use one terminal.
 

@@ -6,7 +6,7 @@ with UniDepthV2, TensorRT and ROS 2 Humble. The only sensor input is
 Differentiable Gaussian rasterization estimates motion and optimizes the map.
 You can replay a dataset, subscribe to a camera, or run without ROS.
 
-[![SplatSLAM on Freiburg 2 XYZ with ROS 2 map, camera poses, RGB input and predicted depth](assets/splatslam-fr2-dashboard.png)](docs/splatslam-viewer.md)
+[![Live Gaussian reconstruction of Freiburg 1 Desk with paired RGB and depth views and XY trajectories](assets/splatslam-fr1-gaussians.png)](docs/splatslam-viewer.md)
 
 ## Quick start
 
@@ -26,14 +26,13 @@ The first run fetches SplatSLAM, UniDepthV2, model weights and data, builds
 the Docker images and prepares TensorRT. Run the same command again to
 reuse cached work. Use `./run.sh --help` for other datasets and GPUs.
 
-On a local X11 or XWayland desktop with `xauth`, PlotJuggler opens before
-mapping and shows RGB, predicted depth, Gaussian centers and the camera path.
-Open **Estimated camera path** to compare the online XY estimate in blue
-with the ground truth in green when available.
-After the report prints, the terminal is free and PlotJuggler stays open
-until you close its window.
-The launcher falls back to terminal progress when no display is available.
-The developer test suite is separate from the demo.
+On a desktop, the [live Gaussian viewer](docs/splatslam-viewer.md)
+opens in your browser. Drag to orbit the growing map or enable **Follow
+camera**. Compare the input RGB and predicted depth against the map renders.
+The XY plot shows the estimate in blue and the available reference in green.
+If the browser doesn't open, use the local URL printed in the terminal.
+Keep the tab open after scoring to inspect the final map. Headless runs
+use terminal progress. The developer test suite is separate from the demo.
 
 **To stop early**, press Ctrl+C once during mapping or scoring. Wait for
 the partial report under `output/validation/`. The terminal prints its path
@@ -57,7 +56,7 @@ Set `run` to the directory containing `metrics.json` under
 See [ROS topics and input format](docker/README.md#ros-2-and-camera-input),
 [PlotJuggler](docs/splatslam-viewer.md) and
 [export and evaluation](docs/splatslam-evaluation.md).
-The ROS output publisher can read reference poses for the plot. Only offline
+The viewer and ROS output publisher can read reference poses for the XY plot. Only offline
 scoring reads sensor depth.
 
 Dataset replay retains every frame. Live tracking samples the latest
@@ -354,6 +353,7 @@ This software is released under BSD-3-Clause license. You can view a license sum
 ## 🙏 Acknowledgement
 This work incorporates many open-source codes.
 
+- [Viser](https://github.com/nerfstudio-project/viser) renders the interactive Gaussian map in the browser.
 - [PlotJuggler](https://github.com/PlotJuggler/PlotJuggler) — provides the live SLAM visualization, timing plots, and MCP server used by our host Codex integration. Thanks to the PlotJuggler maintainers and contributors.
 - [Gaussian Splatting SLAM](https://github.com/muskie82/MonoGS)
 - [UniDepth: Universal Monocular Metric Depth Estimation](https://github.com/lpiccinelli-eth/UniDepth)

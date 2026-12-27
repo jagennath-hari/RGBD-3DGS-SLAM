@@ -1,4 +1,25 @@
 # syntax=docker/dockerfile:1
+# Viser's browser renders splats. Keep it independent of Nerfstudio's older Viser pin.
+FROM python:3.12-slim AS viewer-base
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --only-binary=:all: viser==1.1.1 scipy==1.15.3 && pip check
+
+# Compile the browser client separately so the runtime has no Node dependencies.
+FROM node:24-slim AS viewer-client
+COPY --from=viewer-base /usr/local/lib/python3.12/site-packages/viser /viser
+WORKDIR /viser/client
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
+COPY docker/splatslam/prepare_viewer.mjs ./
+RUN node prepare_viewer.mjs && ./node_modules/.bin/vite build
+
+FROM viewer-base AS gaussian-viewer
+COPY --from=viewer-client /viser/client/build/index.html /usr/local/lib/python3.12/site-packages/viser/client/build/index.html
+WORKDIR /app
+COPY docker/splatslam/gaussian_viewer.py docker/splatslam/ros_output.py ./
+ENV OPENBLAS_NUM_THREADS=1 HOME=/tmp
+USER 1000:1000
+CMD ["python", "-u", "gaussian_viewer.py"]
+
 # Build the pinned Python environment and CUDA extension without a GPU.
 FROM nvidia/cuda:11.8.0-devel-ubuntu22.04@sha256:94fd755736cb58979173d491504f0b573247b1745250249415b07fefc738e41f AS builder
 ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH \
@@ -49,6 +70,7 @@ RUN pip install --no-deps --no-build-isolation . && pip check \
 RUN --mount=type=bind,source=docker/splatslam/fix_sparse_bins.py,target=/tmp/fix_sparse_bins.py \
     python /tmp/fix_sparse_bins.py
 WORKDIR /opt/experiment
+COPY docker/splatslam/live_map.py ./
 COPY docker/splatslam/ros_*.py docker/splatslam/experiment.py docker/splatslam/scene.py docker/splatslam/stream.py docker/splatslam/checks.py docker/splatslam/raster_checks.py docker/splatslam/replica_checks.py docker/splatslam/exposure_checks.py docker/splatslam/window_checks.py docker/splatslam/joint_checks.py ./
 ARG SPLATSLAM_REVISION=unknown
 ENV SPLATSLAM_REVISION=${SPLATSLAM_REVISION} HOME=/tmp/home XDG_CACHE_HOME=/cache TORCH_HOME=/cache/torch \

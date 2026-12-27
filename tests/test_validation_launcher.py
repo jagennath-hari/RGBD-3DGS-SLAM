@@ -26,8 +26,6 @@ def checkout(root):
     shutil.copy(ROOT / "run.sh", root)
     for name in (
         "start-splatslam.sh",
-        "start-splatslam-viewer.sh",
-        "splatslam-viewer-common.sh",
         "validate-splatslam.sh",
         "evaluate-splatslam.sh",
         "docker-common.sh",
@@ -37,21 +35,18 @@ def checkout(root):
         shutil.copy(ROOT / "scripts" / name, root / "scripts")
     shutil.copy(ROOT / "config/docker.env", root / "config")
     stub(root / "id", "echo 1000")
+    stub(root / "xdg-open", 'echo "$1" > url')
     stub(
-        root / "xauth",
+        root / "mktemp",
         """
-if [[ $1 == nlist ]]; then echo fake-cookie; else cat > "$2"; fi
+if [[ ${2:-} == /dev/shm/splatslam.* ]]; then exec /usr/bin/mktemp -d; fi
+exec /usr/bin/mktemp "$@"
 """,
     )
     stub(
         root / "git",
         """
 if [[ $1 == submodule ]]; then
-    if [[ ${!#} == PlotJuggler ]]; then
-        mkdir -p PlotJuggler
-        touch PlotJuggler/versions.env
-        exit 0
-    fi
     [[ "$*" == 'submodule update --init -- SplatSLAM UniDepth' ]]
     mkdir -p SplatSLAM/gaussian_splatting_slam UniDepth
     touch SplatSLAM/gaussian_splatting_slam/online.py UniDepth/hubconf.py
@@ -87,7 +82,7 @@ if [[ "$*" == *-lms* ]]; then exec sleep 30; fi
 case "$1" in
     info|buildx) exit 0 ;;
     build)
-        if [[ "$*" == *"--target splatslam-viewer"* ]]; then
+        if [[ "$*" == *"--target gaussian-viewer"* ]]; then
             echo sha256:viewer > "$3"
             exit 0
         fi
@@ -101,10 +96,12 @@ case "$1" in
 esac
 case "$*" in
     *sha256:viewer*)
+        [[ "$*" != *--gpus* && "$*" == *"/groundtruth.txt:/reference/groundtruth.txt:ro"* ]]
         for arg in "$@"; do
-            if [[ $arg == *:/tmp/viewer.Xauthority:ro ]]; then echo "${arg%%:*}" > opened; fi
+            if [[ $arg == *:/live:ro ]]; then echo "${arg%%:*}" > opened; fi
         done
-        echo 'pj.graphics: "scene2dMediaViewer"'
+        [[ -f $(cat opened)/active ]]
+        echo 'Viewer ready http://127.0.0.1:8091'
         while [[ ! -f close-viewer && -f opened && $SECONDS -lt 15 ]]; do sleep .02; done
         touch closed ;;
     *experiment.py*|*evaluate.py*) [[ "$*" == *sha256:mapper* ]] ;;
@@ -134,7 +131,12 @@ JSON
         [[ "$*" != *groundtruth* ]]
         [[ "$*" == *SPLATSLAM_VALIDATION=1* && "$*" == *device=0* ]]
         [[ "$*" == *SPLATSLAM_TOTAL_FRAMES=1* ]]
-        if [[ -n "$DISPLAY" && -d /tmp/.X11-unix ]]; then [[ -f opened ]]; fi
+        if [[ -n "$DISPLAY" ]]; then
+            [[ "$*" == *"$(cat opened):/live "* && "$*" == *SPLATSLAM_LIVE_MAP=1* ]]
+            touch "$(cat opened)/current.npz"
+        else
+            [[ "$*" != *:/live* ]]
+        fi
         [[ "$*" == *"--profile splatslam-rgbd"* ]]
         echo 'mapping diagnostic' >&2
         echo 'Mapping 1/1 RGB frames' >&2
@@ -238,11 +240,12 @@ class ValidationLauncher(unittest.TestCase):
             ):
                 root = Path(directory)
                 checkout(root)
-                expect_viewer = not options and Path("/tmp/.X11-unix").is_dir()
+                expect_viewer = not options
                 if not interrupt:
                     (root / "complete").touch()
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
                 env["DISPLAY"] = "" if options else ":0"
+                env.pop("WAYLAND_DISPLAY", None)
                 env.pop("TORCH_CUDA_ARCH_LIST", None)
                 if options:
                     env["TORCH_CUDA_ARCH_LIST"] = "8.0;8.9"
@@ -265,12 +268,14 @@ class ValidationLauncher(unittest.TestCase):
                         os.killpg(process.pid, signal.SIGINT)
                     log, _ = process.communicate(timeout=8)
                     if expect_viewer:
-                        self.assertIn("PlotJuggler is still open", log)
-                        auth = Path((root / "opened").read_text().strip())
-                        self.assertTrue(auth.is_file())
+                        self.assertIn("Keep the Gaussian viewer tab open", log)
+                        url = (root / "url").read_text().strip()
+                        self.assertEqual(url, "http://127.0.0.1:8091")
+                        self.assertIn(url, log)
+                        self.assertFalse(Path((root / "opened").read_text().strip()).exists())
                         self.assertFalse((root / "closed").exists())
                     else:
-                        self.assertNotIn("PlotJuggler is still open", log)
+                        self.assertNotIn("Keep the Gaussian viewer tab open", log)
                 finally:
                     (root / "close-viewer").touch()
                     if process.poll() is None:
@@ -278,10 +283,9 @@ class ValidationLauncher(unittest.TestCase):
                         process.communicate(timeout=5)
                 if expect_viewer:
                     deadline = time.monotonic() + 3
-                    while auth.exists() and time.monotonic() < deadline:
+                    while not (root / "closed").exists() and time.monotonic() < deadline:
                         time.sleep(0.02)
                     self.assertTrue((root / "closed").exists())
-                    self.assertFalse(auth.exists())
                 self.assertEqual(process.returncode, 130 if interrupt else 0, log)
                 progress = "plain" if options else "tty"
                 self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
