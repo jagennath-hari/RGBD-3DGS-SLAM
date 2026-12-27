@@ -44,7 +44,11 @@ if [[ $1 == nlist ]]; then echo fake-cookie; else cat > "$2"; fi
     stub(
         root / "git",
         """
-if [[ $1 == submodule ]]; then
+if [[ $1 == -C && $3 == config ]]; then
+    [[ $4 == --local && $5 == --get && $6 == splatslam.builder ]]
+    [[ -f test-builder ]] || exit 1
+    cat test-builder
+elif [[ $1 == submodule ]]; then
     if [[ ${!#} == PlotJuggler ]]; then
         mkdir -p PlotJuggler
         touch PlotJuggler/versions.env
@@ -85,6 +89,7 @@ if [[ "$*" == *-lms* ]]; then exec sleep 30; fi
 case "$1" in
     info|buildx) exit 0 ;;
     build)
+        echo "${BUILDX_BUILDER:-default}" >> builders
         if [[ "$*" == *"--target splatslam-viewer"* ]]; then
             echo sha256:viewer > "$3"
             exit 0
@@ -184,6 +189,11 @@ class ValidationLauncher(unittest.TestCase):
                 if not interrupt:
                     (root / "complete").touch()
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+                env.pop("BUILDX_BUILDER", None)
+                if interrupt:
+                    (root / "test-builder").write_text("isolated")
+                if options:
+                    env["BUILDX_BUILDER"] = "explicit"
                 env["DISPLAY"] = "" if options else ":0"
                 env.pop("TORCH_CUDA_ARCH_LIST", None)
                 if options:
@@ -225,6 +235,10 @@ class ValidationLauncher(unittest.TestCase):
                     self.assertTrue((root / "closed").exists())
                     self.assertFalse(auth.exists())
                 self.assertEqual(process.returncode, 130 if interrupt else 0, log)
+                builder = "explicit" if options else "isolated" if interrupt else "default"
+                self.assertEqual(
+                    (root / "builders").read_text().splitlines(), [builder] * (2 + expect_viewer)
+                )
                 progress = "plain" if options else "tty"
                 self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
                 self.assertEqual((root / "published").exists(), not options)

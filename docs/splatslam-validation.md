@@ -21,7 +21,7 @@ cd RGBD-3DGS-SLAM
 ./run.sh
 ```
 
-The first invocation initializes the two missing submodules at their pinned
+The first invocation initializes SplatSLAM and UniDepth at their pinned
 commits, downloads build dependencies, UniDepthV2 weights and missing TUM
 data, compiles the CUDA extensions and builds a local TensorRT engine.
 The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
@@ -36,6 +36,11 @@ for checks, replay and scoring. To test a clean Docker build, use
 `./run.sh --fresh-build`. This pulls base images and bypasses cached layers.
 BuildKit may reuse package downloads. Keep the machine plugged in and close
 other GPU workloads for comparable timing and memory measurements.
+
+For first-run testing on a machine with existing Docker caches, the
+checkout-local Git setting `splatslam.builder` can select an empty Buildx
+builder configured to load images into Docker. Ordinary clones use Docker's
+default builder. An explicit `BUILDX_BUILDER` takes precedence.
 
 The launcher keeps a separate directory under `output/validation/` for
 each invocation. It prints its name at startup. A successful run includes
