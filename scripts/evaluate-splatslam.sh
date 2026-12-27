@@ -54,7 +54,8 @@ mounts=(-v "$run:/results/$(basename -- "$run"):ro" -v "$ROOT_DIR/tests/$evaluat
 if [[ $evaluator != compare-splatslam-raster.py ]]; then
     dataset=$(realpath -- "$data_dir/rgbd_dataset_freiburg3_long_office_household")
     [[ -s "$dataset/rgb.txt" ]] || fail "Expected rgb.txt"
-    mounts+=(-v "$dataset/rgb.txt:/data/rgb.txt:ro")
+    mounts+=(-v "$dataset/rgb.txt:/data/rgb.txt:ro"
+             -v "$ROOT_DIR/tests/verify-splatslam-replay.py:/opt/experiment/verify-splatslam-replay.py:ro")
     if [[ $evaluator == evaluate-splatslam-geometry.py ]]; then
         [[ -d "$dataset/depth" && -s "$dataset/depth.txt" && -s "$dataset/groundtruth.txt" ]] || fail "Geometry scoring requires TUM sensor depth and reference poses"
         mounts+=(-v "$dataset/depth:/data/depth:ro" -v "$dataset/depth.txt:/data/depth.txt:ro"

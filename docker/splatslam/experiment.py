@@ -89,7 +89,14 @@ def save_map(mapper, entry, run):
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
             "timestamp": entry["timestamp"],
-            "world_from_cv": entry["world_from_cv"],
+            "world_from_cv": next(
+                (
+                    update["world_from_cv"]
+                    for update in entry.get("keyframe_updates", ())
+                    if update["index"] == entry["index"] and "world_from_cv" in update
+                ),
+                entry["world_from_cv"],
+            ),
         },
         temporary,
     )
@@ -131,6 +138,9 @@ def train(args, run, report):
         densify=args.densify,
         raster_overlap=args.raster_overlap,
         scheduled_pruning=args.scheduled_pruning,
+        exposure=args.exposure,
+        local_ba=args.local_ba,
+        monogs_native=args.monogs_native,
     )
     tracker = MapTracker(
         args.tracking_steps,
@@ -138,12 +148,14 @@ def train(args, run, report):
         motion_prior=args.motion_prior,
         near_plane=args.near_plane,
         stable_projection=args.stable_projection,
+        exposure=args.exposure,
+        monogs_native=args.monogs_native,
     )
     init_steps = 1050 if monogs else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
     if mapper.scheduled_pruning:
-        report["pruning_policy"] = "selective"
+        report["pruning_policy"] = "monogs" if args.monogs_native else "selective"
     report.update(
         seed=42,
         profile=args.profile,
@@ -158,8 +170,10 @@ def train(args, run, report):
         densify=mapper.densify,
         raster_overlap=mapper.raster_overlap,
         scheduled_pruning=mapper.scheduled_pruning,
-        exposure_adjustment=False,
-        bundle_adjustment=False,
+        exposure_adjustment=args.exposure,
+        bundle_adjustment=args.local_ba,
+        pose_window=3 if args.local_ba else 0,
+        monogs_native=args.monogs_native,
         init_steps=init_steps,
         keyframe_steps=args.keyframe_steps if monogs else None,
         tracking_steps=args.tracking_steps,
@@ -207,7 +221,18 @@ def train(args, run, report):
             entry = dict(
                 index=i, timestamp=stamp, world_from_cv=pose, intrinsics=intrinsics, **stats
             )
+            if args.exposure or args.local_ba:
+                batch["frame_index"] = i
+            if args.exposure:
+                batch["exposure"] = stats["exposure"]
+            if args.monogs_native and i:
+                batch["rendered_median_m"] = stats["rendered_median_m"]
             entry.update(mapper.update(camera, batch, iterations))
+            if args.local_ba and entry["keyframe"]:
+                # Keep the incoming estimate in the log. Propagate the refined
+                # current camera to the next track, including motion history.
+                axes = tracker.pose.new_tensor([1, -1, -1, 1])
+                tracker.pose[:3].copy_(camera.camera_to_worlds[0] * axes)
             mapped = time.perf_counter()
             if i % 50 == 0:
                 save_map(mapper, entry, run)
@@ -258,6 +283,9 @@ def main():
     parser.add_argument(
         "--profile", choices=["splatslam", "monogs", "monogs-window"], default="splatslam"
     )
+    parser.add_argument("--exposure", action="store_true")
+    parser.add_argument("--local-ba", action="store_true")
+    parser.add_argument("--monogs-native", action="store_true")
     parser.add_argument("--adaptive-seeds", action="store_true")
     parser.add_argument("--densify", action="store_true")
     parser.add_argument("--raster-overlap", action="store_true")
@@ -275,6 +303,21 @@ def main():
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
+    if (args.exposure or args.local_ba or args.monogs_native) and args.profile != "monogs-window":
+        parser.error("Camera adjustment requires the joint keyframe window")
+    if args.monogs_native and not all(
+        (
+            args.exposure,
+            args.local_ba,
+            args.adaptive_seeds,
+            args.densify,
+            args.raster_overlap,
+            args.scheduled_pruning,
+            args.near_plane == 0.2,
+            args.stable_projection,
+        )
+    ):
+        parser.error("Incomplete MonoGS preset")
     if args.profile == "splatslam" and (
         args.stable_projection
         or args.near_plane != 0.01
@@ -310,7 +353,18 @@ def main():
             stdout=subprocess.DEVNULL,
         )
         subprocess.run(
-            ["python", "-m", "unittest", "-v", "checks", "raster_checks", "replica_checks"],
+            [
+                "python",
+                "-m",
+                "unittest",
+                "-v",
+                "checks",
+                "raster_checks",
+                "replica_checks",
+                "exposure_checks",
+                "window_checks",
+                "joint_checks",
+            ],
             check=True,
         )
         check_renderer()

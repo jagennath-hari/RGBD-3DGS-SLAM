@@ -50,7 +50,13 @@ class MapTracker:
         motion_prior=None,
         near_plane=0.01,
         stable_projection=False,
+        exposure=False,
+        monogs_native=False,
     ):
+        if (exposure or monogs_native) and not monogs:
+            raise ValueError("Camera adjustments require a keyframe profile")
+        self.exposure = exposure
+        self.monogs_native = monogs_native
         self.monogs = monogs
         self.near_plane = near_plane
         self.stable_projection = stable_projection
@@ -71,7 +77,7 @@ class MapTracker:
             raise ValueError("RGB timestamps must increase")
         if self.pose is None:
             pose = torch.eye(4, device=batch["image"].device)
-            stats = {}
+            stats = {"exposure": [0.0, 0.0]} if self.exposure else {}
         else:
             initial = self.pose
             if self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
@@ -99,6 +105,8 @@ class MapTracker:
                     motion_weight=weight,
                     near_plane=self.near_plane,
                     stable_projection=self.stable_projection,
+                    exposure=self.exposure,
+                    monogs_native=self.monogs_native,
                 )
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)

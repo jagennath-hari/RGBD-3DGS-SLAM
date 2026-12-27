@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import runpy
 import sys
 from pathlib import Path
 
@@ -64,6 +65,9 @@ def load_map(run, dataset, keyframes=None, monogs_ply=None):
     else:
         report = json.loads((run / "metrics.json").read_text())
         rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
+        # Match MonoGS final-camera scoring. Preserve raw map color for both systems.
+        audit = runpy.run_path(str(Path(__file__).with_name("verify-splatslam-replay.py")))
+        rows, _ = audit["final_rows"](rows, report)
     images = {}
     for line in (dataset / "rgb.txt").read_text().splitlines():
         row = line.partition("#")[0].strip()

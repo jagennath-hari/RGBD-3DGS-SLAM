@@ -3,13 +3,14 @@
 
 import argparse
 import json
+import runpy
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 
-def load_run(run):
+def load_run(run, *, final=False):
     run = Path(run)
     metrics = json.loads((run / "metrics.json").read_text())
     if not isinstance(metrics, dict):
@@ -26,21 +27,19 @@ def load_run(run):
     ):
         raise ValueError("invalid frames, start or stride in metrics.json (need at least 3 frames)")
     times, poses = [], []
-    with (run / "trajectory.jsonl").open() as file:
-        for i, line in enumerate(file):
-            row = json.loads(line)
-            if not isinstance(row, dict) or type(row.get("index")) is not int or row["index"] != i:
-                raise ValueError(f"expected consecutive trajectory index {i}")
-            stamp = row.get("timestamp")
-            pose = np.asarray(row.get("world_from_cv"))
-            if (
-                type(stamp) not in (int, float)
-                or pose.shape != (4, 4)
-                or pose.dtype.kind not in "fiu"
-            ):
-                raise ValueError(f"invalid timestamp or world_from_cv at index {i}")
-            times.append(stamp)
-            poses.append(pose)
+    rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
+    if final:
+        audit = runpy.run_path(str(Path(__file__).with_name("verify-splatslam-replay.py")))
+        rows, _ = audit["final_rows"](rows, metrics)
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or type(row.get("index")) is not int or row["index"] != i:
+            raise ValueError(f"expected consecutive trajectory index {i}")
+        stamp = row.get("timestamp")
+        pose = np.asarray(row.get("world_from_cv"))
+        if type(stamp) not in (int, float) or pose.shape != (4, 4) or pose.dtype.kind not in "fiu":
+            raise ValueError(f"invalid timestamp or world_from_cv at index {i}")
+        times.append(stamp)
+        poses.append(pose)
     if len(times) != frames:
         raise ValueError(f"expected {frames} frames, found {len(times)}")
     times, poses = np.asarray(times, float), np.asarray(poses, float)
@@ -127,9 +126,11 @@ def relative_errors(indices, poses, reference, lag):
     return dict(pairs=len(i), translation_m=stats(translation), rotation_deg=stats(rotation))
 
 
-def evaluate(run, groundtruth, max_gap=0.1, lags=(1, 30)):
+def evaluate(run, groundtruth, max_gap=0.1, lags=(1, 30), *, final=False):
     """Return JSON-compatible metrics and the matched samples for plotting."""
-    return score_trajectory(*load_run(run), groundtruth, max_gap, lags)
+    report, arrays = score_trajectory(*load_run(run, final=final), groundtruth, max_gap, lags)
+    report["poses"] = "final" if final else "online"
+    return report, arrays
 
 
 def score_trajectory(indices, times, poses, groundtruth, max_gap=0.1, lags=(1, 30)):
@@ -170,6 +171,9 @@ def main():
     parser.add_argument("run", type=Path, help="directory with trajectory.jsonl and metrics.json")
     parser.add_argument("groundtruth", type=Path, help="TUM groundtruth.txt")
     parser.add_argument(
+        "--final", action="store_true", help="apply all saved keyframe updates before scoring"
+    )
+    parser.add_argument(
         "--max-gap",
         type=float,
         default=0.1,
@@ -184,7 +188,7 @@ def main():
     )
     args = parser.parse_args()
     try:
-        report, _ = evaluate(args.run, args.groundtruth, args.max_gap, args.lags)
+        report, _ = evaluate(args.run, args.groundtruth, args.max_gap, args.lags, final=args.final)
         print(json.dumps(report, indent=2, allow_nan=False))
     except (OSError, ValueError, OverflowError, np.linalg.LinAlgError) as error:
         parser.error(str(error))

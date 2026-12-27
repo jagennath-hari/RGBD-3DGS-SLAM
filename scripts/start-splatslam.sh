@@ -21,7 +21,10 @@ Usage: scripts/start-splatslam.sh [options]
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
   --tracking-steps N  Pose updates per frame after initialization (default 12)
-  --profile NAME splatslam (default) or monogs / monogs-window (fixed predicted camera)
+  --profile NAME splatslam (default), monogs, monogs-window or monogs-native
+  --exposure     Fit per-camera RGB gain and bias in monogs-window
+  --local-ba     Jointly optimize recent keyframe poses and Gaussians in monogs-window
+  monogs-native enables both plus MonoGS-style keyframe insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (monogs 150 single-view, monogs-window 10 joint)
   --motion-prior NAME  Keyframe profiles only. Use last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
@@ -54,6 +57,7 @@ prior=()
 rotation=()
 seed_spacing=8
 refinements=()
+adjustments=()
 keyframe_steps=
 camera=()
 mapping_steps=
@@ -68,6 +72,7 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
@@ -110,7 +115,13 @@ done
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
 [[ $seed_spacing =~ ^[1-9][0-9]*$ ]] || fail 'Seed spacing must be a positive integer'
-profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}")
+if [[ $profile == monogs-native ]]; then
+    [[ $seed_spacing == 8 && ${#prior[@]} == 0 && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use monogs-window to override the native camera, sampling or density settings'
+    profile=monogs-window
+    adjustments=(--monogs-native --exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
+fi
+[[ $profile == monogs-window || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require monogs-window or monogs-native'
+profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     monogs|monogs-window)
         camera=(--fixed-camera)

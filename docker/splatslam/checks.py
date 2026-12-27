@@ -96,6 +96,8 @@ class MetricChecks(unittest.TestCase):
                 motion_weight,
                 near_plane,
                 stable_projection,
+                exposure,
+                monogs_native,
             ):
                 self.assertEqual(near_plane, 0.01)
                 self.assertFalse(stable_projection)

@@ -64,16 +64,27 @@ For a fixed lens, `./scripts/start-splatslam.sh --fixed-camera` estimates
 one camera from the first five RGB frames and uses it to condition depth
 and rendering.
 
+To compare against the standard MonoGS RGB-D optimizer, run
+
+```bash
+./scripts/start-splatslam.sh --profile monogs-native
+```
+
+This [SplatSLAM preset](docs/monogs-native.md) estimates exposure and
+jointly refines up to three recent camera poses with the Gaussian map.
+The first camera anchors the world frame. The output preserves each
+tracking estimate and all later revisions for offline scoring.
+
 Run `./scripts/start-splatslam.sh --profile monogs-window` for the
 [MonoGS-style SplatSLAM profile](docs/monogs-profile.md). It estimates a
 fixed camera, tracks at full resolution and revisits overlapping keyframes.
-Use `--profile monogs` to replay those views one at a time. All SplatSLAM
-profiles optimize only the current pose and keep accepted poses fixed.
-They omit exposure adjustment and bundle adjustment.
+Use `--profile monogs` to replay those views one at a time. These earlier profiles
+keep exposure and accepted poses fixed by default. The joint window also
+accepts `--exposure` and `--local-ba` independently.
 
 The [tracking and mapping experiments](docs/splatslam-refinements.md)
 compare camera gradients, Gaussian scale and density, visibility and pruning.
-For the lowest trajectory error measured in these trials, run
+For the lowest trajectory error in the fixed-pose trials, run
 
 ```bash
 ./scripts/start-splatslam.sh --profile monogs-window --near-plane 0.2 \
@@ -88,8 +99,9 @@ See the [motion and density comparison](docs/monogs-optimization.md) for
 full-sequence accuracy and throughput with optional motion prediction.
 
 The [full-sequence MonoGS rerun](docs/monogs-rebenchmark.md) compares both
-trackers on all 2,585 Freiburg 3 office images, including a MonoGS run with
-exposure and backend pose updates disabled. It also checks CUDA pose
+trackers on all 2,585 Freiburg 3 office images. The primary reference
+uses exposure and backend pose updates. The fixed run is a control.
+The report also checks CUDA pose
 gradients, Gaussian initialization and near-plane filtering on frozen maps.
 
 See the [earlier MonoGS comparison](docs/monogs-comparison.md),

@@ -1,6 +1,8 @@
 # MonoGS rerun on Freiburg 3 office
 
-**The constrained MonoGS run is the most useful target for SplatSLAM.**
+**Use the reference run for the [standard optimizer comparison](monogs-native.md).**
+It includes exposure and local pose refinement. The constrained run below
+was a control for the earlier fixed-pose SplatSLAM experiments.
 It tracked every image with predicted depth, no exposure fitting and no
 backend pose refinement. It achieved 13.00 cm ATE and 19.71 dB PSNR. The
 saved SplatSLAM joint-window baseline had 25.91 cm ATE and 16.54 dB PSNR

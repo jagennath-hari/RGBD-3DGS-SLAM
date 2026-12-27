@@ -86,7 +86,9 @@ the last frame. Frame selection and computation are independent.
 | `--start` | 0 | First RGB row, counting from zero after comments |
 | `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
 | `--frames` | All | Optional limit for a short debug replay |
-| `--profile` | `splatslam` | Use `monogs-window` for full-resolution tracking and joint keyframe updates, or `monogs` for single-view replay |
+| `--profile` | `splatslam` | Use `monogs-native` for the MonoGS RGB-D comparison, `monogs-window` for configurable joint updates or `monogs` for single-view replay. |
+| `--exposure` | On in `monogs-native` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `monogs-window`. |
+| `--local-ba` | On in `monogs-native` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `monogs-window`. |
 | `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
@@ -99,14 +101,21 @@ the last frame. Frame selection and computation are independent.
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Defaults to 100 for both keyframe profiles. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In both keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
-| `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for `monogs-window` or 150 for `monogs`. Must cover `--mapping-steps`. |
+| `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for either joint profile or 150 for `monogs`. Must cover `--mapping-steps`. |
 | `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
 
+Use `./scripts/start-splatslam.sh --profile monogs-native` to run the
+[MonoGS comparison](../docs/monogs-native.md) with exposure adjustment,
+local bundle adjustment, a 20 cm tracking cutoff, corrected projection
+gradients, raster overlap and keyframe-only insertion. This preset samples
+1/32 of eligible pixels at initialization and 1/128 on subsequent keyframes.
+It applies MonoGS-style density and reset thresholds instead of the
+selective pruning policy. All three keyframe profiles enable
+`--fixed-camera` and use per-frame budgets, so `--steps` is unavailable.
+Only intrinsics are fixed by `--fixed-camera`.
+
 Use `./scripts/start-splatslam.sh --profile monogs-window` for the
-[joint keyframe experiment](../docs/monogs-profile.md). Both keyframe
-profiles enable `--fixed-camera` and require per-frame budgets, so
-`--steps` is unavailable in these modes. All profiles leave exposure and
-previous poses unchanged.
+[earlier joint keyframe experiment](../docs/monogs-profile.md).
 
 The six refinement options above require `monogs` or `monogs-window`.
 They are independent. See the [full-sequence experiments](../docs/splatslam-refinements.md)
@@ -152,15 +161,15 @@ stop the run. The tracker has no fallback to external poses.
 | File | Contents |
 | --- | --- |
 | `map.pt` | Gaussian model, step, timestamp, estimated intrinsics and camera-to-world pose. Replaced atomically at frame indices 0, 50, 100 and so on, and at completion. A render snapshot excludes optimizer and replay state. |
-| `trajectory.jsonl` | One entry per processed frame with estimated pose, intrinsics, tracking residuals, map size, additions, removals and losses. The `ms` array records prediction, packet wait, tracking and mapping in that order. |
+| `trajectory.jsonl` | One entry per processed frame with online pose, intrinsics, tracking residuals, map size, additions, removals and losses. Adjusted runs also record active keyframes and subsequent revisions. The `ms` array records prediction, packet wait, tracking and mapping in that order. |
 | `metrics.json` | Revisions, frame and update counts, GPU usage, median stage times excluding startup, final-frame reconstruction and agreement with UniDepthV2 |
 | `last-frame.png` | Final input image on the left and reloaded map render on the right |
 | `last-frame-depth.png` | UniDepthV2 prediction on the left and rendered depth on the right, black to white over 0–5 m |
 | `last-frame-depth-m.npy` | Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
 | `packages.txt` | Mapper Python dependencies |
 
-The final frame participates in mapping. Its reconstruction is a reload
-check. Depth agreement uses valid predictions and render opacity ≥ 0.5.
+The last frame provides a reload check. In the native preset it can be a
+non-keyframe, in which case only the active window receives map updates. Depth agreement uses valid predictions and render opacity ≥ 0.5.
 Coverage reports the fraction scored. These measurements cannot establish
 absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 

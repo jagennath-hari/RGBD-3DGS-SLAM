@@ -123,6 +123,8 @@ class ReplicaChecks(unittest.TestCase):
                 motion_weight,
                 near_plane,
                 stable_projection,
+                exposure,
+                monogs_native,
             ):
                 weights.append(motion_weight)
                 result = self.pose.clone()

@@ -13,13 +13,111 @@ def require(condition, problem):
 
 
 def rigid(pose):
-    if len(pose) != 4 or pose[3] != [0, 0, 0, 1]:
+    if not isinstance(pose, list) or len(pose) != 4 or pose[3] != [0, 0, 0, 1]:
         return False
-    if not all(math.isfinite(value) for row in pose for value in row):
+    if any(not isinstance(row, list) or len(row) != 4 for row in pose):
+        return False
+    if not all(
+        type(value) in (int, float) and math.isfinite(value) for row in pose for value in row
+    ):
         return False
     x, y, z = (row[:3] for row in pose[:3])
     cross = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
     return math.dist(cross, z) < 1e-4 and all(abs(math.hypot(*v) - 1) < 1e-4 for v in (x, y, z))
+
+
+def valid_exposure(value):
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(type(x) in (float, int) and math.isfinite(x) for x in value)
+    )
+
+
+def final_rows(rows, report):
+    """Replay only logged, causal camera updates. Leave the online rows untouched."""
+    native = report.get("monogs_native", False)
+    ba = report.get("bundle_adjustment", False)
+    exposure = report.get("exposure_adjustment", False)
+    require(all(type(x) is bool for x in (native, ba, exposure)), "Invalid adjustment flags")
+    require(report.get("pose_window", 3 if ba else 0) == (3 if ba else 0), "Invalid pose window")
+    require(not native or (ba and exposure), "Native replay requires pose and exposure updates")
+    require(
+        not (ba or exposure) or report.get("profile") == "monogs-window",
+        "Camera adjustment requires a joint window",
+    )
+    result = []
+    active = []
+    pose_updates = exposure_updates = 0
+    for i, row in enumerate(rows):
+        require(
+            isinstance(row, dict) and type(row.get("index")) is int and row["index"] == i,
+            f"Invalid frame index at {i}",
+        )
+        result.append(row.copy())
+        updates = row.get("keyframe_updates", [])
+        require(isinstance(updates, list), f"Invalid keyframe updates at {i}")
+        require(("exposure" in row) == exposure, f"Unexpected exposure state at {i}")
+        if exposure:
+            require(valid_exposure(row["exposure"]), f"Invalid exposure at {i}")
+            require(i > 0 or row["exposure"] == [0, 0], "First exposure must be anchored")
+        if not (ba or exposure):
+            require(not updates, f"Unexpected camera updates at {i}")
+            continue
+
+        # Active IDs are newest first. An evicted view cannot return as an adjustable view.
+        ids = row.get("active_keyframes")
+        new = row.get("keyframe")
+        require(type(new) is bool and (i or new), f"Invalid keyframe flag at {i}")
+        require(
+            isinstance(ids, list)
+            and 1 <= len(ids) == row.get("window") <= 8
+            and all(type(j) is int for j in ids),
+            f"Invalid active window at {i}",
+        )
+        if new:
+            require(
+                ids[0] == i and ids[1:] == [j for j in active if j in ids],
+                f"Invalid keyframe insertion at {i}",
+            )
+        else:
+            require(ids == active, f"Unexpected window change at {i}")
+        active = ids
+        adjustable = [j for j in active if j != 0] if new or native else []
+        poses = set(adjustable[:3]) if ba else set()
+        exposures = set(adjustable) if exposure else set()
+        seen = set()
+        for change in updates:
+            require(
+                isinstance(change, dict) and type(change.get("index")) is int,
+                f"Invalid camera update at {i}",
+            )
+            j = change["index"]
+            require(j in poses | exposures and j not in seen, f"Invalid camera target {j} at {i}")
+            seen.add(j)
+            require(
+                ("world_from_cv" in change) == (j in poses)
+                and ("exposure" in change) == (j in exposures),
+                f"Unexpected camera parameters for {j} at {i}",
+            )
+            if j in poses:
+                require(rigid(change["world_from_cv"]), f"Invalid adjusted pose {j} at {i}")
+                result[j]["world_from_cv"] = change["world_from_cv"]
+                pose_updates += 1
+            if j in exposures:
+                require(valid_exposure(change["exposure"]), f"Invalid adjusted exposure {j} at {i}")
+                result[j]["exposure"] = change["exposure"]
+                exposure_updates += 1
+        require(seen == poses | exposures, f"Incomplete camera updates at {i}")
+    return result, dict(
+        monogs_native=native,
+        bundle_adjustment=ba,
+        exposure_adjustment=exposure,
+        pose_updates=pose_updates,
+        exposure_updates=exposure_updates,
+        revised_poses=sum(r["world_from_cv"] != f["world_from_cv"] for r, f in zip(rows, result)),
+        revised_exposures=sum(r.get("exposure") != f.get("exposure") for r, f in zip(rows, result)),
+    )
 
 
 def verify(run, index):
@@ -54,11 +152,18 @@ def verify(run, index):
         all(type(x) is bool and (reference or not x) for x in options.values()),
         "Invalid refinement options",
     )
+    _, revisions = final_rows(rows, report)
+    native = revisions["monogs_native"]
     policy = report.get("pruning_policy", "initial" if options["scheduled_pruning"] else None)
-    require(
-        policy in ("initial", "selective") if options["scheduled_pruning"] else policy is None,
-        "Invalid pruning policy",
-    )
+    if native:
+        require(
+            all(options.values()) and near == 0.2 and policy == "monogs", "Incomplete MonoGS preset"
+        )
+    else:
+        require(
+            policy in ("initial", "selective") if options["scheduled_pruning"] else policy is None,
+            "Invalid pruning policy",
+        )
     operations = dict(cloned=0, split=0, density_pruned=0, opacity_reset=0)
     spacing = report.get("seed_spacing", 8)
     require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
@@ -78,11 +183,7 @@ def verify(run, index):
         require(fixed_camera and report["window"] == 8, "Invalid reference camera or window")
         require(report["init_steps"] == 1050, "Invalid initialization budget")
         require(report["keyframe_steps"] >= report["mapping_steps"], "Invalid keyframe budget")
-    if "profile" in report:
-        require(
-            report["exposure_adjustment"] is False and report["bundle_adjustment"] is False,
-            "Unexpected pose or exposure refinement",
-        )
+    latest_poses = {}
     updates = keyframes = renders = 0
     refinements = []
     for i, (stamp, row) in enumerate(zip(stamps, rows)):
@@ -105,7 +206,7 @@ def verify(run, index):
                 # Independently check the angular bound on skipped keyframes using
                 # camera-to-world poses. Allow small float32 roundoff at the cutoff.
                 current = row["world_from_cv"]
-                last = rows[last_keyframe]["world_from_cv"]
+                last = latest_poses.get(last_keyframe, rows[last_keyframe]["world_from_cv"])
                 trace = sum(current[r][c] * last[r][c] for r in range(3) for c in range(3))
                 require(trace >= 1 + 2 * math.cos(0.1) - 1e-5, f"Missed rotation keyframe at {i}")
             require(
@@ -113,12 +214,15 @@ def verify(run, index):
                 and before <= row["window"] <= before + int(new),
                 f"Invalid active window at {i}",
             )
+            for change in row.get("keyframe_updates", []):
+                if "world_from_cv" in change:
+                    latest_poses[change["index"]] = change["world_from_cv"]
             budget = report["keyframe_steps"] if new else report["mapping_steps"]
             if i == 0:
                 budget = report["init_steps"]
             require(row["mapping_iterations"] == budget, f"Invalid mapping budget at {i}")
             if profile == "monogs-window":
-                views = row["window"] + min(2, keyframes - row["window"]) if new else 1
+                views = row["window"] + min(2, keyframes - row["window"]) if (new or native) else 1
                 require(row["mapping_views"] == views * budget, f"Invalid window replay at {i}")
             else:
                 require(row.get("mapping_views", budget) == budget, f"Invalid replay at {i}")
@@ -148,10 +252,18 @@ def verify(run, index):
             tracking_ms.append(timing[2])
             require(
                 math.isfinite(row["tracking_initial"])
-                and 0 <= row["tracking_loss"] <= row["tracking_initial"]
+                and row["tracking_initial"] >= 0
+                and math.isfinite(row["tracking_loss"])
+                and row["tracking_loss"] >= 0
+                and (native or row["tracking_loss"] <= row["tracking_initial"])
                 and row["tracking_support"] >= 0.025,
                 f"Invalid tracking result at {i}",
             )
+            if native:
+                require(
+                    math.isfinite(row["rendered_median_m"]) and row["rendered_median_m"] > 0,
+                    f"Invalid rendered depth at {i}",
+                )
             losses.append(row["tracking_loss"])
         if options["densify"] or options["scheduled_pruning"]:
             for key in operations:
@@ -194,6 +306,7 @@ def verify(run, index):
                 pruning_policy=policy,
                 **options,
                 **operations,
+                **revisions,
                 motion_mode=mode,
                 rotation_keyframes=rotation_keyframes,
                 seed_spacing=spacing,
