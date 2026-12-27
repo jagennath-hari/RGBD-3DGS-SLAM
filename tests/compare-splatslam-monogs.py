@@ -64,6 +64,7 @@ def values(name, sequence, trajectory, images, geometry, fps, memory):
         "SSIM ↑": rgb["ssim"],
         "LPIPS ↓": rgb["lpips"],
         "Depth RMSE (cm) ↓": 100 * geometry["reference_camera"]["rmse_m"],
+        "Depth coverage (%) ↑": 100 * geometry["reference_camera"]["coverage"],
         "Chamfer (cm) ↓": 100 * surface["chamfer_l1_m"],
         "F1 at 10 cm (%) ↑": 100 * surface["at_10cm"]["f_score"],
         "Loop FPS ↑": fps,
@@ -143,7 +144,7 @@ def markdown(paths):
     rows += [
         "",
         "Pose RMSE uses online estimates with rigid alignment and 30-frame relative errors.",
-        "Images use the shared renderer at final poses. Depth RMSE uses reference cameras.",
+        "Images use the shared renderer at final poses. Depth RMSE uses only covered reference pixels.",
         "FPS compares the SplatSLAM mapping loop with the MonoGS frontend. Timing and",
         "sampled device memory depend on the full pipelines and concurrent workloads.",
         "",

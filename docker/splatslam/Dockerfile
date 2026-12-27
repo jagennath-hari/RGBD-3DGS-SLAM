@@ -46,6 +46,8 @@ COPY SplatSLAM/pyproject.toml ./
 COPY SplatSLAM/gaussian_splatting_slam/*.py gaussian_splatting_slam/
 RUN pip install --no-deps --no-build-isolation . && pip check \
     && python -c "import torch, gsplat.csrc, _splatslam_rgbd"
+RUN --mount=type=bind,source=docker/splatslam/fix_sparse_bins.py,target=/tmp/fix_sparse_bins.py \
+    python /tmp/fix_sparse_bins.py
 WORKDIR /opt/experiment
 COPY docker/splatslam/ros_*.py docker/splatslam/experiment.py docker/splatslam/scene.py docker/splatslam/stream.py docker/splatslam/checks.py docker/splatslam/raster_checks.py docker/splatslam/replica_checks.py docker/splatslam/exposure_checks.py docker/splatslam/window_checks.py docker/splatslam/joint_checks.py ./
 ARG SPLATSLAM_REVISION=unknown

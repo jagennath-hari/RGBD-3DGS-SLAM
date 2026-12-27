@@ -54,7 +54,7 @@ class ComparisonTest(unittest.TestCase):
             voxel_m=0.02,
             grid_pixels=4,
             min_views=3,
-            reference_camera=dict(valid_sensor_pixels=300, rmse_m=0.3),
+            reference_camera=dict(valid_sensor_pixels=300, rmse_m=0.3, coverage=0.93),
             surface=dict(reference_voxels=500, chamfer_l1_m=0.02, at_10cm=dict(f_score=0.75)),
         )
         native = dict(**common, frontend_fps=1.5, peak_device_mib=4000, fixed_poses=False)

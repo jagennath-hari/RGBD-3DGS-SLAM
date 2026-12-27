@@ -29,6 +29,22 @@ class MetricChecks(unittest.TestCase):
             depth_image=torch.from_numpy(self.depth).cuda()[..., None],
         )
 
+    def test_sparse_reference_view(self):
+        # Only one Gaussian hits the last tile. All other pixels must stay empty.
+        camera = make_view(self.pose, self.intrinsics, self.batch)
+        xyz = self.pose.new_tensor([[(632 - 320) * 2 / 500, (472 - 240) * 2 / 510, 2]])
+        depth, alpha = render_depth(
+            camera,
+            xyz,
+            torch.full_like(xyz, 0.004),
+            xyz.new_tensor([[1, 0, 0, 0]]),
+            xyz.new_tensor([[0.9]]),
+        )
+        self.assertGreater(alpha[472, 632].item(), 0.5)
+        self.assertAlmostEqual(depth[472, 632].item(), 2.0, places=4)
+        self.assertEqual(alpha[:464].count_nonzero().item(), 0)
+        self.assertEqual(alpha[:, :624].count_nonzero().item(), 0)
+
     def test_stream(self):
         pipe = io.BytesIO()
         self.depth[0, 0] = np.nan
