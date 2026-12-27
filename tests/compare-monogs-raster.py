@@ -52,7 +52,16 @@ def draw(params, pose, k):
             step=0,
             config=SimpleNamespace(sh_degree_interval=1, sh_degree=0),
         )
-        scene = FrozenMap(model, pose, k, 480, 640, downsample=1)
+        scene = FrozenMap(
+            model,
+            pose,
+            k,
+            480,
+            640,
+            downsample=1,
+            near_plane=0.01 if sys.argv[1] == "splatslam" else 0.2,
+            stable_projection=sys.argv[1] == "stable",
+        )
         local = torch.zeros(6, device="cuda", requires_grad=True)
         rgb, z, alpha = scene.render(local, normalize=False)
         image = torch.cat([rgb, z[..., None], alpha[..., None]], dim=-1)
@@ -126,10 +135,6 @@ def check_scales(k):
 
 def probe_splatslam(files, timestamps):
     """Replay the objective on a frozen SplatSLAM map with two near planes."""
-    from functools import partial
-    from unittest.mock import patch
-
-    import gaussian_splatting_slam.raster_tracking as tracking
     from gaussian_splatting_slam.tracking_loss import TrackingLoss
     from PIL import Image
 
@@ -140,7 +145,6 @@ def probe_splatslam(files, timestamps):
     rows = list(map(json.loads, Path("/source/trajectory.jsonl").read_text().splitlines()))
     if [r["timestamp"] for r in rows] != timestamps or state["timestamp"] != timestamps[-1]:
         raise ValueError("expected the same RGB timestamps and a complete map")
-    projection = tracking.project_gaussians
     pairs = []
     for i, row in enumerate(rows):
         pose = torch.tensor(row["world_from_cv"], device="cuda")
@@ -152,10 +156,8 @@ def probe_splatslam(files, timestamps):
         gradients = []
         for threshold in (0.01, 0.2):
             delta = torch.zeros(6, device="cuda", requires_grad=True)
-            with patch.object(
-                tracking, "project_gaussians", partial(projection, clip_thresh=threshold)
-            ):
-                loss, _ = objective(*scene.render(delta, normalize=False))
+            scene.near_plane = threshold
+            loss, _ = objective(*scene.render(delta, normalize=False))
             gradients.append(torch.autograd.grad(loss, delta)[0])
         pairs.append(torch.stack(gradients))
     a, b = torch.stack(pairs).double().unbind(1)
@@ -197,12 +199,7 @@ def main():
         u, _, vt = np.linalg.svd(matrix[:3, :3])
         matrix[:3, :3] = u @ vt
         pose = torch.tensor(matrix, device="cuda", dtype=torch.float32)
-        selected = params
-        if sys.argv[1] == "clip":
-            # Match MonoGS's near plane for this frozen-camera probe only.
-            keep = (params["_xyz"] - pose[:3, 3]) @ pose[:3, 2] > 0.2
-            selected = {key: value[keep] for key, value in params.items()}
-        image, grad = draw(selected, pose, k)
+        image, grad = draw(params, pose, k)
         path = work / f"frame-{i}.npy"
         if native:
             np.save(path, image.detach().cpu().numpy())

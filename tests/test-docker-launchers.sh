@@ -8,7 +8,11 @@ export PATH="$work:$PATH" DOCKER_LOG="$work/log"
 cat > "$work/docker" <<'SH'
 #!/usr/bin/env bash
 set -eu
-printf '%s\n' "$@" >> "$DOCKER_LOG"
+# The predictor and mapper run concurrently. Keep each command's arguments together.
+{
+    flock 9
+    printf '%s\n' "$@" >&9
+} 9>> "$DOCKER_LOG"
 if [[ $1 == build && $2 == --iidfile ]]; then
     [[ ${FAIL_BUILD:-0} == 0 ]] || exit 42
     echo sha256:test > "$3"
@@ -24,6 +28,8 @@ for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth
     '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' \
     '--gpu -1' --cache '--build-only --check' '--profile bad' '--keyframe-steps 10' \
     '--profile monogs-window --mapping-steps 11' '--profile monogs-window --steps 9 --frames 4' \
+    '--near-plane 0.2' '--profile monogs --near-plane -1' '--profile monogs --near-plane 0.5' \
+    '--adaptive-seeds' '--densify' '--scheduled-pruning' '--raster-overlap' '--stable-projection' \
     '--seed-spacing 0' '--seed-spacing 1.5' '--seed-spacing -2' '--motion-prior' '--motion-prior last' '--rotation-keyframes' \
     '--profile monogs-window --motion-prior invalid' '--profile monogs --steps 123 --frames 10' '--profile monogs --keyframe-steps 0' \
     '--profile monogs --mapping-steps 5 --keyframe-steps 3' '--profile monogs --probe-depth'; do
@@ -59,6 +65,11 @@ for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; 
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
     grep -Fxq -- "${pair#* }" "$DOCKER_LOG"
 done
+: > "$DOCKER_LOG"
+options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning)
+"$launcher" "${paths[@]}" --profile monogs-window "${options[@]}"
+for arg in "${options[@]}"; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
+if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --fixed-camera
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"

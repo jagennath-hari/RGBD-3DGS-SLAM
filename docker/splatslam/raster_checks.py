@@ -125,6 +125,21 @@ class RasterChecks(unittest.TestCase):
                 for grad, ref in zip(gradients, target):
                     torch.testing.assert_close(grad, ref, rtol=2e-4, atol=2e-6)
 
+    def test_half_transmittance_visibility(self):
+        import _splatslam_rgbd as cuda
+        from gaussian_splatting_slam.tracking_raster import _bins
+
+        # Two subpixel footprints with only one contributing pixel. Front
+        # opacity .4 leaves .6 transmittance. The rear sample leaves .36.
+        xy, order, radii, conic, hits, features, opacity = self.scene(2)
+        xy = xy.new_tensor([[23.0, 7.0], [23.0, 7.0]])
+        conic = conic.new_tensor([[100.0, 0.0, 100.0]]).repeat(2, 1)
+        ids, bins = _bins(xy, order, radii, hits, self.height, self.width)
+        mask = cuda.visibility(
+            self.height, self.width, ids, bins, xy, conic, features, opacity.fill_(0.4)
+        )
+        self.assertEqual(mask.tolist(), [0, 1])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

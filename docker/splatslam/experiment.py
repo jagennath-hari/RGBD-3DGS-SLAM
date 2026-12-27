@@ -126,19 +126,38 @@ def train(args, run, report):
         joint_window=args.profile == "monogs-window",
         seed_spacing=args.seed_spacing,
         rotation_keyframes=args.rotation_keyframes,
+        near_plane=args.near_plane,
+        adaptive_seeds=args.adaptive_seeds,
+        densify=args.densify,
+        raster_overlap=args.raster_overlap,
+        scheduled_pruning=args.scheduled_pruning,
     )
-    tracker = MapTracker(args.tracking_steps, monogs=monogs, motion_prior=args.motion_prior)
+    tracker = MapTracker(
+        args.tracking_steps,
+        monogs=monogs,
+        motion_prior=args.motion_prior,
+        near_plane=args.near_plane,
+        stable_projection=args.stable_projection,
+    )
     init_steps = 1050 if monogs else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
+    if mapper.scheduled_pruning:
+        report["pruning_policy"] = "selective"
     report.update(
         seed=42,
         profile=args.profile,
+        tracking_near_m=tracker.near_plane,
+        stable_projection=tracker.stable_projection,
         motion_prior=bool(tracker.motion_prior),
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
+        adaptive_seeds=mapper.adaptive_seeds,
+        densify=mapper.densify,
+        raster_overlap=mapper.raster_overlap,
+        scheduled_pruning=mapper.scheduled_pruning,
         exposure_adjustment=False,
         bundle_adjustment=False,
         init_steps=init_steps,
@@ -239,6 +258,12 @@ def main():
     parser.add_argument(
         "--profile", choices=["splatslam", "monogs", "monogs-window"], default="splatslam"
     )
+    parser.add_argument("--adaptive-seeds", action="store_true")
+    parser.add_argument("--densify", action="store_true")
+    parser.add_argument("--raster-overlap", action="store_true")
+    parser.add_argument("--scheduled-pruning", action="store_true")
+    parser.add_argument("--stable-projection", action="store_true")
+    parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
     parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized"])
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
@@ -250,6 +275,15 @@ def main():
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
+    if args.profile == "splatslam" and (
+        args.stable_projection
+        or args.near_plane != 0.01
+        or args.adaptive_seeds
+        or args.densify
+        or args.raster_overlap
+        or args.scheduled_pruning
+    ):
+        parser.error("Refinements require a keyframe profile")
     if args.keyframe_steps is None:
         args.keyframe_steps = 10 if args.profile == "monogs-window" else 150
     if args.tracking_steps is None:

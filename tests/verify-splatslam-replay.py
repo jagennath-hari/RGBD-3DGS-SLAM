@@ -40,6 +40,26 @@ def verify(run, index):
     profile = report.get("profile", "splatslam")
     require(profile in ("splatslam", "monogs", "monogs-window"), "Unknown tracking profile")
     reference = profile != "splatslam"
+    near = report.get("tracking_near_m", 0.01)
+    require(near in (0.01, 0.2) and (reference or near == 0.01), "Invalid tracking near plane")
+    flags = (
+        "stable_projection",
+        "adaptive_seeds",
+        "densify",
+        "raster_overlap",
+        "scheduled_pruning",
+    )
+    options = {k: report.get(k, False) for k in flags}
+    require(
+        all(type(x) is bool and (reference or not x) for x in options.values()),
+        "Invalid refinement options",
+    )
+    policy = report.get("pruning_policy", "initial" if options["scheduled_pruning"] else None)
+    require(
+        policy in ("initial", "selective") if options["scheduled_pruning"] else policy is None,
+        "Invalid pruning policy",
+    )
+    operations = dict(cloned=0, split=0, density_pruned=0, opacity_reset=0)
     spacing = report.get("seed_spacing", 8)
     require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
     enabled = report.get("motion_prior", not reference)
@@ -133,6 +153,20 @@ def verify(run, index):
                 f"Invalid tracking result at {i}",
             )
             losses.append(row["tracking_loss"])
+        if options["densify"] or options["scheduled_pruning"]:
+            for key in operations:
+                enabled = options["densify" if key in ("cloned", "split") else "scheduled_pruning"]
+                value = row[key]
+                require(
+                    type(value) is int and value >= 0 and (enabled or value == 0),
+                    f"Invalid {key} count at {i}",
+                )
+                operations[key] += value
+            require(row["cloned"] + 2 * row["split"] <= row["added"], f"Missing children at {i}")
+            require(
+                row["split"] + row["density_pruned"] + row["unsupported_pruned"] <= row["removed"],
+                f"Missing removals at {i}",
+            )
         count += row["added"] - row["removed"]
         added += row["added"]
         removed += row["removed"]
@@ -156,6 +190,10 @@ def verify(run, index):
         json.dumps(
             dict(
                 profile=profile,
+                tracking_near_m=near,
+                pruning_policy=policy,
+                **options,
+                **operations,
                 motion_mode=mode,
                 rotation_keyframes=rotation_keyframes,
                 seed_spacing=spacing,

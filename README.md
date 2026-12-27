@@ -70,6 +70,16 @@ fixed camera, tracks at full resolution and revisits overlapping keyframes.
 Use `--profile monogs` to replay those views one at a time. All SplatSLAM
 profiles optimize only the current pose and keep accepted poses fixed.
 They omit exposure adjustment and bundle adjustment.
+
+The [tracking and mapping experiments](docs/splatslam-refinements.md)
+compare camera gradients, Gaussian scale and density, visibility and pruning.
+For the lowest trajectory error measured in these trials, run
+
+```bash
+./scripts/start-splatslam.sh --profile monogs-window --near-plane 0.2 \
+    --stable-projection --adaptive-seeds --densify
+```
+
 See the [motion and density comparison](docs/monogs-optimization.md) for
 full-sequence accuracy and throughput with optional motion prediction.
 

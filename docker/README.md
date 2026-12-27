@@ -90,6 +90,12 @@ the last frame. Frame selection and computation are independent.
 | `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
+| `--near-plane` | 0.01 | Tracking cutoff in metres. Use 0.2 to match MonoGS. |
+| `--stable-projection` | Off | Differentiate the clamped projected footprint in the pose-only CUDA pass. |
+| `--adaptive-seeds` | Off | Scale new Gaussians by local three-neighbor spacing and predicted scene depth. |
+| `--densify` | Off | Use accumulated RGB-D screen gradients to clone small Gaussians and split large ones. |
+| `--raster-overlap` | Off | Use per-Gaussian contributions to decide keyframe overlap and eviction. |
+| `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Defaults to 100 for both keyframe profiles. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In both keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
@@ -101,6 +107,10 @@ Use `./scripts/start-splatslam.sh --profile monogs-window` for the
 profiles enable `--fixed-camera` and require per-frame budgets, so
 `--steps` is unavailable in these modes. All profiles leave exposure and
 previous poses unchanged.
+
+The six refinement options above require `monogs` or `monogs-window`.
+They are independent. See the [full-sequence experiments](../docs/splatslam-refinements.md)
+for the measured combinations and reproduction commands.
 
 See the [motion and map density experiments](../docs/monogs-optimization.md)
 for the accuracy and timing tradeoffs. The motion prior uses only earlier

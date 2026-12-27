@@ -4,8 +4,9 @@
 It tracked every image with predicted depth, no exposure fitting and no
 backend pose refinement. It achieved 13.00 cm ATE and 19.71 dB PSNR. The
 saved SplatSLAM joint-window baseline had 25.91 cm ATE and 16.54 dB PSNR
-with higher throughput. The strongest next experiment is to match the
-20 cm tracking near plane and measure the full trajectory again.
+with higher throughput. The [follow-up experiments](splatslam-refinements.md)
+measure how the tracking near plane, CUDA pose gradients and map updates
+affect that gap.
 
 ## Full-sequence measurements
 
@@ -288,7 +289,10 @@ update per other frame. Copying the window size and loss weights still
 leaves different map histories, update counts and opportunities to
 revisit older views.
 
-## What to test next
+## Follow-up experiments
+
+The [full-sequence results](splatslam-refinements.md) cover the three
+experiments proposed after the reference replay.
 
 1. Apply a 20 cm near plane in the tracking projection only, keeping
    all other settings unchanged. Compare full-sequence ATE, ARE, the worst

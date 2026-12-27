@@ -24,11 +24,11 @@ if [[ -n ${3:-} ]]; then
     [[ -s $3/map.pt && -s $3/trajectory.jsonl ]] || exit 1
     args+=(-v "$(realpath -- "$3"):/source:ro")
 fi
-for mode in splatslam clip; do
+for mode in splatslam clip stable; do
     docker run "${args[@]}" -v "$test_file:/opt/experiment/compare.py:ro" \
         -v "$PWD/.cache/splatslam:/cache:ro" "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" python -u compare.py "$mode"
 done
 mkdir -p "$run/scores"
-for engine in monogs splatslam clip; do
+for engine in monogs splatslam clip stable; do
     cp "$scratch/$engine.json" "$run/scores/raster-$engine.json"
 done

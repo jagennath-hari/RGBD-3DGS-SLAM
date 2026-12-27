@@ -86,7 +86,19 @@ class MetricChecks(unittest.TestCase):
             tracker = MapTracker(10, monogs=True, motion_prior=prior)
             poses = []
 
-            def solve(model, initial, intrinsics, batch, iterations, *, motion_weight):
+            def solve(
+                model,
+                initial,
+                intrinsics,
+                batch,
+                iterations,
+                *,
+                motion_weight,
+                near_plane,
+                stable_projection,
+            ):
+                self.assertEqual(near_plane, 0.01)
+                self.assertFalse(stable_projection)
                 poses.append(initial.clone())
                 result = initial.clone()
                 result[0, 3] += 0.1

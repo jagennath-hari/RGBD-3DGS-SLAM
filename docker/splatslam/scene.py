@@ -42,8 +42,18 @@ def predict_motion(history, stamp):
 
 
 class MapTracker:
-    def __init__(self, iterations, *, monogs=False, motion_prior=None):
+    def __init__(
+        self,
+        iterations,
+        *,
+        monogs=False,
+        motion_prior=None,
+        near_plane=0.01,
+        stable_projection=False,
+    ):
         self.monogs = monogs
+        self.near_plane = near_plane
+        self.stable_projection = stable_projection
         if motion_prior not in (None, "last", "smooth", "regularized"):
             raise ValueError("Unknown motion prior")
         if motion_prior and not monogs:
@@ -81,7 +91,14 @@ class MapTracker:
             if self.monogs:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
                 pose, stats = track_monogs(
-                    model, initial, intrinsics, batch, self.iterations, motion_weight=weight
+                    model,
+                    initial,
+                    intrinsics,
+                    batch,
+                    self.iterations,
+                    motion_weight=weight,
+                    near_plane=self.near_plane,
+                    stable_projection=self.stable_projection,
                 )
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)

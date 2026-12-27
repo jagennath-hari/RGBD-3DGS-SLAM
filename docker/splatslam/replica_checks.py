@@ -36,6 +36,53 @@ class ReplicaChecks(unittest.TestCase):
             depth_image=self.pose.new_full((self.height, self.width, 1), 2.0),
         )
 
+    def test_projection_adjoint(self):
+        from gaussian_splatting_slam.raster_tracking import _PoseProjection
+        from nerfstudio.models.splatfacto import projection_matrix
+        import math
+
+        fx, fy = 110.0, 112.0
+        view = self.pose[:3].clone()
+        view[:3, :3] = self.pose.new_tensor(Rotation.from_rotvec([0.1, -0.2, 0.3]).as_matrix())
+        proj = projection_matrix(
+            0.001, 1000, 2 * math.atan(64 / fx), 2 * math.atan(48 / fy), "cuda"
+        )
+        params = (
+            view,
+            proj @ torch.cat([view, self.pose[3:]]),
+            fx,
+            fy,
+            67.0,
+            51.0,
+            96,
+            128,
+            (8, 6, 1),
+        )
+        q = F.normalize(self.pose.new_tensor([[1.0, 0.1, 0.4, -0.1]]))
+        scales = self.pose.new_tensor([[0.29, 0.19, 0.38]])
+        for point in ([0.25, 0.1, 1.5], [1.38, 0.15, 1.5], [0.1, -1.1, 1.5]):
+            xyz = self.pose.new_tensor([point]) @ view[:, :3]
+
+            def objective(d):
+                xy, z, r, q2, _ = _PoseProjection.apply(d, xyz, q, scales, params, 0.2)
+                self.assertGreater(r.item(), 0)
+                # Exercise both center and covariance components at similar scale.
+                return (
+                    (xy * xy.new_tensor([0.003, -0.005])).sum()
+                    + 0.2 * z.sum()
+                    + (q2 * q2.new_tensor([140.0, -53.0, 32.0])).sum()
+                )
+
+            d = self.pose.new_tensor([0.01, -0.015, 0.012, 0.01, 0.005, -0.02], requires_grad=True)
+            grad = torch.autograd.grad(objective(d), d)[0]
+            diff = torch.stack(
+                [
+                    (objective(d + e) - objective(d - e)) / 0.002
+                    for e in torch.eye(6, device="cuda") * 0.001
+                ]
+            )
+            torch.testing.assert_close(grad, diff, atol=0.00035, rtol=0.005)
+
     def test_camera_increment(self):
         for angle in (0.0, 1e-7, 0.3):
             x, y, z = angle, -0.5 * angle, 0.25 * angle
@@ -66,7 +113,17 @@ class ReplicaChecks(unittest.TestCase):
             tracker = MapTracker(5, monogs=True, motion_prior=mode)
             weights = []
 
-            def solve(model, initial, intrinsics, batch, iterations, *, motion_weight):
+            def solve(
+                model,
+                initial,
+                intrinsics,
+                batch,
+                iterations,
+                *,
+                motion_weight,
+                near_plane,
+                stable_projection,
+            ):
                 weights.append(motion_weight)
                 result = self.pose.clone()
                 result[0, 3] = len(weights) * 0.1
@@ -284,6 +341,131 @@ class ReplicaChecks(unittest.TestCase):
         self.assertEqual(set(joint[:8]), active)
         self.assertEqual(len(set(joint[8:]) & history), 2)
         self.assertEqual(len(joint), 10)
+
+    def test_neighbor_scales(self):
+        from gaussian_splatting_slam.refinement import adaptive_scales
+
+        points = self.pose.new_tensor(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 3.0]]
+        )
+        grid = torch.zeros_like(points)
+        depth = self.pose.new_tensor([0.0, 2.0, 2.0, float("nan")])
+        result = adaptive_scales(points, depth, grid)
+        torch.testing.assert_close(result[0].exp(), grid[0].new_full((3,), (14 / 3 * 0.02) ** 0.5))
+        torch.testing.assert_close(adaptive_scales(points[:2], depth, grid[:2]), grid[:2])
+        torch.testing.assert_close(adaptive_scales(points, depth, grid - 6), grid - 6)
+
+    def test_density_resize_and_reset(self):
+        mapper = OnlineMapper(
+            monogs=True, densify=True, scheduled_pruning=True, adaptive_seeds=True
+        )
+        view = make_view(self.pose, self.intrinsics, self.batch)
+        mapper.update(view, self.batch, 2)
+        model, control = mapper.model, mapper.density
+        self.assertTrue((control.stats[:, 0] > 0).any())
+        self.assertTrue(torch.isfinite(control.stats).all())
+        n = model.num_points
+        with torch.no_grad():
+            model.scales.fill_(-5.0)
+            model.scales[1, 0] = -3.0
+            model.opacities.fill_(3.0)
+            model.opacities[2] = -1.0
+            control.stats.zero_()
+            control.stats[:2, 0] = 1.0
+            control.stats[:, 1] = 3
+            control.stats[3, 2] = 30
+            control.stats[4, 3] = 170
+            model.opacities[4] = -1.0
+            control.stats[5, 2] = 30
+            mapper.support[5] = 3
+            mapper.support[3], mapper.conflicts[3] = 3, 4
+        original = model.means.detach().clone()
+        moment = mapper.optimizer.state[model.means]["exp_avg"].clone()
+        keep, extra, clones, splits, pruned = control.plan(
+            model, 200, False, n + 1, mapper.support, mapper.conflicts
+        )
+        self.assertEqual((clones, splits, pruned), (1, 1, 2))
+        self.assertTrue(keep[4] and keep[5])
+        self.assertFalse(keep[1] or keep[2] or keep[3])
+        torch.testing.assert_close(extra["means"][:2].mean(0), original[1])
+        torch.testing.assert_close(extra["means"][2], original[0])
+        mapper._resize(keep, extra)
+        self.assertEqual(model.num_points, n)
+        self.assertFalse(model.features_rest.requires_grad)
+        self.assertEqual(len(mapper.support), n)
+        self.assertEqual(len(control.stats), n)
+        updated = mapper.optimizer.state[model.means]["exp_avg"]
+        torch.testing.assert_close(updated[:-3], moment[keep])
+        self.assertFalse(updated[-3:].any())
+        control.stats[0, 4] = 1950
+        before = model.opacities.detach().clone()
+        self.assertEqual(
+            control.reset(model, mapper.optimizer, 2000, False, mapper.support, mapper.conflicts), 0
+        )
+        self.assertGreater(
+            control.reset(model, mapper.optimizer, 2001, False, mapper.support, mapper.conflicts), 0
+        )
+        torch.testing.assert_close(model.opacities[0], before[0])
+        torch.testing.assert_close(model.opacities[1:3], before[1:3])
+        self.assertTrue((model.opacities[3:].sigmoid() <= 0.40001).all())
+        self.assertFalse(mapper.optimizer.state[model.opacities]["exp_avg"][-1].any())
+        control.stats[:, 0:2] = 1
+        _, _, clones, splits, _ = control.plan(
+            model, 2010, False, n, mapper.support, mapper.conflicts
+        )
+        self.assertEqual(clones + splits, 0)
+
+    def test_pruning_without_densification(self):
+        mapper = OnlineMapper(monogs=True, scheduled_pruning=True)
+        view = make_view(self.pose, self.intrinsics, self.batch)
+        mapper.update(view, self.batch, 3)
+        control, model = mapper.density, mapper.model
+        n = model.num_points
+        observed = control.stats[:, 1] >= 3
+        self.assertGreater(int(observed.sum()), n // 50)
+        with torch.no_grad():
+            model.opacities.zero_()
+            # Repeated depth agreement protects even low-opacity surfaces.
+            mapper.support.fill_(3)
+            keep, _, _, _, count = control.plan(
+                model, 200, False, n, mapper.support, mapper.conflicts
+            )
+            self.assertTrue(keep.all())
+            self.assertEqual(count, 0)
+            # Repeated contradictions remove that protection, within budget.
+            control.stats[observed, 1] = 3
+            mapper.conflicts.fill_(4)
+            keep, _, clones, splits, count = control.plan(
+                model, 350, False, n, mapper.support, mapper.conflicts
+            )
+            self.assertEqual((clones, splits, count), (0, 0, n // 50))
+            self.assertTrue(keep[~observed].all())
+
+    def test_all_refinements(self):
+        mapper = OnlineMapper(
+            monogs=True,
+            joint_window=True,
+            adaptive_seeds=True,
+            densify=True,
+            raster_overlap=True,
+            scheduled_pruning=True,
+            near_plane=0.2,
+            max_points=900,
+        )
+        view = make_view(self.pose, self.intrinsics, self.batch)
+        stats = mapper.update(view, self.batch, 101)
+        self.assertGreater(stats["cloned"], 0)
+        self.assertLessEqual(stats["gaussians"], 900)
+        self.assertEqual(stats["gaussians"], stats["added"] - stats["removed"])
+        mask = mapper._visibility(view, self.batch)
+        self.assertTrue(mask.any())
+        mapper.frames_since_keyframe = 4
+        other = self.pose.clone()
+        other[0, 3] = 0.6
+        stats = mapper.update(make_view(other, self.intrinsics, self.batch), self.batch, 2)
+        self.assertTrue(stats["keyframe"])
+        self.assertLessEqual(stats["gaussians"], 900)
+        self.assertEqual(len(mapper.density.stats), stats["gaussians"])
 
 
 if __name__ == "__main__":

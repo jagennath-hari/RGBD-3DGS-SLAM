@@ -25,6 +25,12 @@ Usage: scripts/start-splatslam.sh [options]
   --keyframe-steps N  Total mapping steps per later keyframe (monogs 150 single-view, monogs-window 10 joint)
   --motion-prior NAME  Keyframe profiles only. Use last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
+  --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
+  --densify      Split and clone Gaussians using screen-space gradients
+  --raster-overlap  Use compositor visibility for keyframes and window eviction
+  --scheduled-pruning  Periodically prune weak or oversized Gaussians and reset opacity
+  --stable-projection  Use a pose derivative matching the clamped projected covariance
+  --near-plane M Tracking near plane for keyframe profiles (0.01 or 0.2 metres)
   --seed-spacing N  Gaussian seed grid interval in pixels (default 8)
   --fixed-camera  Estimate one camera from the first five selected RGB images
   --mapping-steps N   RGB-D updates per frame (default 4, plus 60 bootstrap updates)
@@ -47,6 +53,7 @@ profile=splatslam
 prior=()
 rotation=()
 seed_spacing=8
+refinements=()
 keyframe_steps=
 camera=()
 mapping_steps=
@@ -61,14 +68,18 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --near-plane)
+                    [[ $2 == 0.01 || $2 == 0.2 ]] || fail "Use --near-plane 0.01 or 0.2"
+                    refinements+=("$1" "$2") ;;
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
@@ -99,7 +110,7 @@ done
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
 [[ $seed_spacing =~ ^[1-9][0-9]*$ ]] || fail 'Seed spacing must be a positive integer'
-profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}")
+profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}")
 case "$profile" in
     monogs|monogs-window)
         camera=(--fixed-camera)
@@ -115,6 +126,7 @@ case "$profile" in
         ((keyframe_steps >= mapping_steps)) || fail 'Keyframe steps must cover mapping steps'
         profile_args+=(--keyframe-steps "$keyframe_steps") ;;
     splatslam)
+        ((${#refinements[@]} == 0)) || fail "Refinements require a keyframe profile"
         ((${#rotation[@]} == 0)) || fail "Rotation keyframes require a keyframe profile"
         ((${#prior[@]} == 0)) || fail "The splatslam profile already uses a motion prior"
         [[ -z $keyframe_steps ]] || fail '--keyframe-steps requires --profile monogs'
