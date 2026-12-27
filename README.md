@@ -7,9 +7,9 @@ with online RGB-D tracking and mapping, ROS 2, and a live browser viewer.
 camera intrinsics from timestamped RGB. The demo uses no ground-truth
 depth or poses for tracking or mapping.
 
-[![Time-lapse of the FR1 Desk Gaussian map, RGB, depth and camera paths](assets/splatslam-fr1.gif)](docs/splatslam-viewer.md)
+[![TUM FR3 Office time-lapse showing the growing Gaussian map, RGB, depth and camera paths](assets/splatslam-fr3-office.gif)](docs/splatslam-viewer.md)
 
-*TUM FR1 Desk time-lapse, frames 185–413.* [Full-resolution screenshot](assets/splatslam-fr1-gaussians.png)
+*TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
 
 ## Run the demo
 
@@ -33,9 +33,11 @@ On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
 Drag to orbit or select **Follow camera**. Keep the tab open after the run
 to explore the map. Headless runs show progress in the terminal.
 
-The demo processes all 613 frames and saves the map, trajectories and
-scores under `output/validation/`. Press **Ctrl+C once** during mapping
-or scoring to save a partial report.
+The default demo processes all 613 frames of FR1 Desk. To run the sequence
+shown above, use `./run.sh --sequence fr3-office`.
+
+Maps, trajectories and scores are saved under `output/validation/`. Press
+**Ctrl+C once** during mapping or scoring to save a partial report.
 
 ## Use your own ROS 2 camera
 

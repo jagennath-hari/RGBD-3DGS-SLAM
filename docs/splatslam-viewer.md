@@ -6,7 +6,11 @@ after **Live Gaussian map**. The server binds to 127.0.0.1 and starts at
 port 8080. Use a browser with WebGL 2 and hardware acceleration. Headless
 runs skip the browser and its Docker build.
 
-[![Live TUM FR1 Desk map with RGB, depth and camera paths](../assets/splatslam-fr1-gaussians.png)](../assets/splatslam-fr1-gaussians.png)
+Both screenshots show frame 282 of TUM FR3 Office. Run
+`./run.sh --sequence fr3-office` to follow the same scene.
+The default demo uses FR1 Desk.
+
+[![TUM FR3 Office Gaussian map with RGB, depth and camera paths](../assets/splatslam-fr3-office-gaussians.png)](../assets/splatslam-fr3-office-gaussians.png)
 
 - Drag to orbit, right-drag to pan and scroll to zoom. **Reset orbit**
   returns to the overview. **Follow camera** moves with the estimated pose.
@@ -22,7 +26,7 @@ runs skip the browser and its Docker build.
 - The FPS value measures mapping throughput. The browser can redraw the
   latest scene independently while the next frame is being processed.
 
-![Follow camera view at frame 613 of TUM FR1 Desk](../assets/splatslam-fr1-follow.png)
+![Follow camera view of the TUM FR3 Office reconstruction](../assets/splatslam-fr3-office-follow.png)
 
 You can close the tab and reopen the URL during replay. After the report,
 keep the tab open to inspect the final map. The server exits five seconds
