@@ -7,7 +7,7 @@ source "$ROOT_DIR/scripts/docker-common.sh"
 
 usage() {
     echo "Usage: scripts/evaluate-splatslam.sh images|raster RUN [--gpu N] [--stride N] [--data DATA_PARENT] [--cache CACHE]"
-    echo "Images also accept --keyframes MANIFEST [--monogs-ply FILE]. For MonoGS use the PyTorch replay as RUN to reconstruct intrinsics."
+    echo "Images accept a MonoGS replay directly or --keyframes MANIFEST [--monogs-ply FILE] for archived maps without intrinsics."
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
 if (($# < 2)); then usage >&2; exit 1; fi
@@ -40,7 +40,11 @@ while (($#)); do
     shift 2
 done
 [[ $gpu =~ ^[0-9]+$ && $stride =~ ^[1-9][0-9]*$ ]] || fail "Invalid GPU index or stride"
-[[ -s "$run/metrics.json" && -s "$run/map.pt" && -s "$run/trajectory.jsonl" ]] || fail "Expected a completed run"
+if [[ $evaluator == evaluate-splatslam-images.py && -s "$run/estimates.json" ]]; then
+    [[ -s "$run/timestamps.json" && -s "$run/point_cloud/final/point_cloud.ply" ]] || fail "Incomplete MonoGS replay"
+else
+    [[ -s "$run/metrics.json" && -s "$run/map.pt" && -s "$run/trajectory.jsonl" ]] || fail "Expected a completed run"
+fi
 check_docker
 image="$IMAGE_PREFIX/splatslam:$IMAGE_TAG"
 docker image inspect "$image" >/dev/null || fail "Run scripts/start-splatslam.sh --check to build the mapper image"

@@ -48,8 +48,21 @@ def monogs_map(path):
 
 @torch.no_grad()
 def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
-    report = json.loads((run / "metrics.json").read_text())
-    rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
+    replay = (run / "estimates.json").is_file()
+    if replay:
+        if monogs_ply:
+            raise ValueError("MonoGS replays already include their own final PLY")
+        report = json.loads((run / "estimates.json").read_text())
+        timestamps = json.loads((run / "timestamps.json").read_text())
+        matrix = np.asarray(report["intrinsics"])
+        intrinsic = matrix[[0, 1, 0, 1], [0, 1, 2, 2]].tolist()
+        rows = [
+            dict(timestamp=t, world_from_cv=pose, intrinsics=intrinsic)
+            for t, pose in zip(timestamps, report["final"], strict=True)
+        ]
+    else:
+        report = json.loads((run / "metrics.json").read_text())
+        rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
     images = {}
     for line in (dataset / "rgb.txt").read_text().splitlines():
         row = line.partition("#")[0].strip()
@@ -71,7 +84,11 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
             or indices[-1] >= len(rows)
         ):
             raise ValueError("Expected ordered, unique keyframes within the RGB sequence")
-    if monogs_ply:
+    if replay:
+        model = monogs_map(run / "point_cloud/final/point_cloud.ply")
+        if len(model.means) != report["gaussians"]:
+            raise ValueError("MonoGS map size differs from the replay")
+    elif monogs_ply:
         if not keyframes or len(manifest["monogs_poses"]) != len(indices):
             raise ValueError("Expected one MonoGS pose per keyframe")
         # The historical run didn't archive its fixed K. Reproduce the five-frame
@@ -116,7 +133,7 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
     keys = ("psnr_db", "ssim", "lpips", "coverage")
     return dict(
         run="MonoGS" if monogs_ply else run.name,
-        splatslam=None if monogs_ply else report["splatslam"],
+        splatslam=None if monogs_ply or replay else report["splatslam"],
         reconstructed_intrinsics=k if monogs_ply else None,
         frames=len(rows),
         evaluated=len(scores),

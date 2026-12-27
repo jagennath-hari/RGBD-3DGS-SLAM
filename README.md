@@ -73,6 +73,11 @@ They omit exposure adjustment and bundle adjustment.
 See the [motion and density comparison](docs/monogs-optimization.md) for
 full-sequence accuracy and throughput with optional motion prediction.
 
+The [full-sequence MonoGS rerun](docs/monogs-rebenchmark.md) compares both
+trackers on all 2,585 Freiburg 3 office images, including a MonoGS run with
+exposure and backend pose updates disabled. It also checks CUDA pose
+gradients, Gaussian initialization and near-plane filtering on frozen maps.
+
 See the [earlier MonoGS comparison](docs/monogs-comparison.md),
 [Docker guide](docker/README.md#online-splatslam) and
 [online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).

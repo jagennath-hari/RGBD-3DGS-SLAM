@@ -125,12 +125,16 @@ def relative_errors(indices, poses, reference, lag):
 
 def evaluate(run, groundtruth, max_gap=0.1, lags=(1, 30)):
     """Return JSON-compatible metrics and the matched samples for plotting."""
+    return score_trajectory(*load_run(run), groundtruth, max_gap, lags)
+
+
+def score_trajectory(indices, times, poses, groundtruth, max_gap=0.1, lags=(1, 30)):
+    """Use the same alignment and frame lags for each replay format."""
     lags = tuple(lags)
     if not np.isfinite(max_gap) or max_gap <= 0:
         raise ValueError("max_gap must be finite and positive")
     if any(type(lag) is not int or lag < 1 for lag in lags):
         raise ValueError("lags must be positive integers")
-    indices, times, poses = load_run(run)
     keep, reference, outside, rejected = match_reference(groundtruth, times, max_gap)
     indices = indices[keep]
     aligned = align(poses[keep], reference)

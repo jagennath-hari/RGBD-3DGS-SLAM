@@ -61,7 +61,7 @@ def load_keyframes(run, dataset, groundtruth):
     return indices, rgb[indices], poses, len(pairs)
 
 
-def score(poses, keep, reference):
+def rigid_poses(poses):
     # MonoGS exports slightly nonorthogonal rotations. Use the nearest proper
     # rotation for angular and relative errors, leaving metric centers unchanged.
     poses = poses.copy()
@@ -69,6 +69,11 @@ def score(poses, keep, reference):
     if np.any(np.linalg.det(u @ vt) < 0) or np.max(abs(singular - 1)) > 0.01:
         raise ValueError("invalid camera rotation")
     poses[:, :3, :3] = u @ vt
+    return poses
+
+
+def score(poses, keep, reference):
+    poses = rigid_poses(poses)
     aligned = trajectory["align"](poses[keep], reference)
     ate, are = trajectory["errors"](aligned, reference)
     return dict(
