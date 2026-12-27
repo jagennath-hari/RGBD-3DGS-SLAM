@@ -80,6 +80,10 @@ For the lowest trajectory error measured in these trials, run
     --stable-projection --adaptive-seeds --densify
 ```
 
+The [geometry evaluation](docs/geometry-fr3.md) measures depth error,
+surface accuracy, Chamfer distance and completeness against sensor data
+after mapping has finished.
+
 See the [motion and density comparison](docs/monogs-optimization.md) for
 full-sequence accuracy and throughput with optional motion prediction.
 

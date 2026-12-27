@@ -47,7 +47,8 @@ def monogs_map(path):
 
 
 @torch.no_grad()
-def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
+def load_map(run, dataset, keyframes=None, monogs_ply=None):
+    k = None
     replay = (run / "estimates.json").is_file()
     if replay:
         if monogs_ply:
@@ -110,6 +111,13 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
         model.load_state_dict(state["model"])
         model.step_cb(state["step"] - 1)
     model.eval()
+    return model, rows, images, indices, report, k
+
+
+@torch.no_grad()
+def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
+    model, rows, images, indices, report, k = load_map(run, dataset, keyframes, monogs_ply)
+    replay = (run / "estimates.json").is_file()
     scores = []
     for index in sorted(set(indices[::stride]) | {indices[-1]}):
         row = rows[index]

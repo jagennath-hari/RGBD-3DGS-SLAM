@@ -10,6 +10,9 @@ near 4.2 FPS and PSNR rose by 1.06 dB. A 2.11 dB gap to MonoGS remains.
     --stable-projection --adaptive-seeds --densify
 ```
 
+See the [geometry results](geometry-fr3.md) for depth and surface scores
+on these same maps.
+
 All six options are opt-in. The measurements give three reasons to keep
 them separate.
 

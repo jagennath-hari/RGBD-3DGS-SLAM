@@ -83,7 +83,7 @@ def match_reference(groundtruth, timestamps, max_gap):
     return keep, reference, int(outside.sum()), int(gaps.sum())
 
 
-def align(poses, reference):
+def rigid_transform(poses, reference):
     """Fit one proper rigid transform to camera centers, preserving metric scale."""
     x, y = poses[:, :3, 3], reference[:, :3, 3]
     mx, my = x.mean(axis=0), y.mean(axis=0)
@@ -94,7 +94,11 @@ def align(poses, reference):
     correction = np.diag([1, 1, np.sign(np.linalg.det(vt.T @ u.T))])
     transform[:3, :3] = vt.T @ correction @ u.T
     transform[:3, 3] = my - transform[:3, :3] @ mx
-    return transform @ poses
+    return transform
+
+
+def align(poses, reference):
+    return rigid_transform(poses, reference) @ poses
 
 
 def errors(estimated, reference):

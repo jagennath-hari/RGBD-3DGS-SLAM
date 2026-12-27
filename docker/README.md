@@ -164,6 +164,15 @@ check. Depth agreement uses valid predictions and render opacity ≥ 0.5.
 Coverage reports the fraction scored. These measurements cannot establish
 absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 
+To evaluate a completed map against measured surfaces, set `run` to the
+SplatSLAM or MonoGS replay directory. This [offline evaluation](../docs/geometry-fr3.md)
+requires the full Freiburg 3 office dataset including depth and poses.
+It mounts those files read-only in a separate scoring container.
+
+```bash
+./scripts/evaluate-splatslam.sh geometry "$run" > "$run/geometry.json"
+```
+
 The [Dockerfile](splatslam/Dockerfile) installs the [locked dependencies](splatslam/requirements.lock)
 and compiles gsplat 0.1.3 and the SplatSLAM RGB-D tracker in separate layers
 of the CUDA development stage. The runtime copies the virtual environment and

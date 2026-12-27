@@ -139,7 +139,23 @@ grep -Fxq -- --candidate "$DOCKER_LOG"
 grep -Fxq trt-mixed-depth "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
+run="$work/out/saved"
+mkdir -p "$run"
+for f in metrics.json map.pt trajectory.jsonl; do echo test > "$run/$f"; done
+evaluate="$root/scripts/evaluate-splatslam.sh"
+if "$evaluate" geometry "$run" --data "$work/my data" --cache "$work/cache" 2>/dev/null; then exit 1; fi
 for f in depth groundtruth; do echo index > "$scene/$f.txt"; done
+for mode in geometry images; do
+    : > "$DOCKER_LOG"
+    "$evaluate" "$mode" "$run" --data "$work/my data" --cache "$work/cache"
+    grep -Fxq -- "$run:/results/saved:ro" "$DOCKER_LOG"
+    if [[ $mode == geometry ]]; then
+        for path in depth depth.txt groundtruth.txt; do
+            grep -Fxq -- "$scene/$path:/data/$path:ro" "$DOCKER_LOG"
+        done
+    elif grep -Eq '/data/(depth|groundtruth)' "$DOCKER_LOG"; then exit 1; fi
+done
+: > "$DOCKER_LOG"
 "$root/scripts/start-tum-fr3-office.sh" --headless "${paths[@]}"
 grep -Fxq -- /config/tum.yaml "$DOCKER_LOG"
 grep -Fxq -- "$work/my data:/data" "$DOCKER_LOG"
