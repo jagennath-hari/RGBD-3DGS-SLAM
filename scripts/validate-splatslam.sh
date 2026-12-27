@@ -22,6 +22,7 @@ while (($#)); do
             cat <<'HELP'
 Run ./run.sh to download and score TUM FR1 Desk on GPU 0 with ROS 2.
 PlotJuggler opens before mapping on a local X11 or XWayland desktop.
+It stays open after the report until you close the window.
 Press Ctrl+C once during mapping or scoring to save a partial report.
 
 Optional settings
@@ -66,6 +67,8 @@ setsid nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --
 sampler=$!
 observer=
 viewer=
+viewer_ready=false
+# shellcheck disable=SC2317  # Invoked through the EXIT trap.
 cleanup() {
     if [[ -n $viewer ]]; then
         kill -TERM -- "-$viewer" 2>/dev/null || true
@@ -109,6 +112,7 @@ open_dashboard() {
     local deadline=$((SECONDS + 20))
     while kill -0 "$viewer" 2>/dev/null && ((SECONDS < deadline)); do
         if grep -q 'scene2dMediaViewer' "$bundle/viewer.log"; then
+            viewer_ready=true
             echo 'PlotJuggler is open. RGB, predicted depth, the map and path appear with the first pose.'
             return
         fi
@@ -175,4 +179,11 @@ trap ':' INT
 trap - INT
 kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
 awk -F, 'NR > 1 && $2+0 > peak {peak=$2+0} END {if (!peak) exit 1; print peak}' "$bundle/samples.csv" > "$bundle/peak-device-mib.txt"
-python3 scripts/summarize-splatslam.py "$run"
+status=0
+python3 scripts/summarize-splatslam.py "$run" || status=$?
+if $viewer_ready && ((status == 0 || status == 130)) && kill -0 "$viewer" 2>/dev/null; then
+    # The separate viewer session owns Docker and Xauthority until the window closes.
+    viewer=
+    echo 'PlotJuggler is still open. Close the window when you finish inspecting the run.'
+fi
+exit "$status"

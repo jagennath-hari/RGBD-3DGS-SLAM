@@ -99,9 +99,12 @@ case "$1" in
 esac
 case "$*" in
     *sha256:viewer*)
-        touch opened
+        for arg in "$@"; do
+            if [[ $arg == *:/tmp/viewer.Xauthority:ro ]]; then echo "${arg%%:*}" > opened; fi
+        done
         echo 'pj.graphics: "scene2dMediaViewer"'
-        exec sleep 30 ;;
+        while [[ ! -f close-viewer && -f opened && $SECONDS -lt 15 ]]; do sleep .02; done
+        touch closed ;;
     *experiment.py*|*evaluate.py*) [[ "$*" == *sha256:mapper* ]] ;;
     *) [[ "$*" == *sha256:depth* ]] ;;
 esac
@@ -111,8 +114,11 @@ case "$*" in
         for arg in "$@"; do
             if [[ $arg == *:/evaluation ]]; then dest=${arg%:/evaluation}; fi
         done
-        cat > "$dest/report.json" <<'JSON'
-{"sequence":"fr1-desk","frames":1,"total_frames":613,"partial":true,"interrupted":true,
+        stopped=true
+        total=613
+        if [[ -f complete ]]; then stopped=false; total=1; fi
+        cat > "$dest/report.json" <<JSON
+{"sequence":"fr1-desk","frames":1,"total_frames":$total,"partial":$stopped,"interrupted":$stopped,
  "fps":1.5,"images":{"mean":{"psnr_db":23,"ssim":0.8,"lpips":0.2}},
  "trajectory":null,"geometry":null,"skipped":{"trajectory":"Too few poses"}}
 JSON
@@ -137,7 +143,7 @@ JSON
         [[ $frame == frame ]]
         touch mapping
         read -r end
-        [[ $end == interrupted ]]
+        [[ $end == interrupted || $end == complete ]]
         mkdir "$run"
         echo '{"sequence":"fr1-desk"}' > "$run/metrics.json"
         echo map > "$run/map.pt"
@@ -148,6 +154,7 @@ JSON
         [[ "$*" == *trt-tuned-graph* ]]
         trap 'echo interrupted; exit 0' INT
         echo frame
+        if [[ -f complete ]]; then echo complete; exit 0; fi
         while true; do sleep .05; done ;;
 esac
 """,
@@ -161,14 +168,21 @@ print('{}')
 
 
 class ValidationLauncher(unittest.TestCase):
-    def test_terminal_interrupt(self):
+    def test_report_and_viewer_lifetime(self):
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, terminal)
-        for options in ([], ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]):
-            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
+        headless = ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]
+        for options, interrupt in (([], False), ([], True), (headless, True)):
+            with (
+                self.subTest(options=options, interrupt=interrupt),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 root = Path(directory)
                 checkout(root)
+                expect_viewer = not options and Path("/tmp/.X11-unix").is_dir()
+                if not interrupt:
+                    (root / "complete").touch()
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
                 env["DISPLAY"] = "" if options else ":0"
                 env.pop("TORCH_CUDA_ARCH_LIST", None)
@@ -189,20 +203,32 @@ class ValidationLauncher(unittest.TestCase):
                         if time.monotonic() >= deadline:
                             self.fail("Mock pipeline did not start")
                         time.sleep(0.02)
-                    if process.poll() is None:
+                    if interrupt and process.poll() is None:
                         os.killpg(process.pid, signal.SIGINT)
                     log, _ = process.communicate(timeout=8)
+                    if expect_viewer:
+                        self.assertIn("PlotJuggler is still open", log)
+                        auth = Path((root / "opened").read_text().strip())
+                        self.assertTrue(auth.is_file())
+                        self.assertFalse((root / "closed").exists())
+                    else:
+                        self.assertNotIn("PlotJuggler is still open", log)
                 finally:
+                    (root / "close-viewer").touch()
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGTERM)
                         process.communicate(timeout=5)
-                self.assertEqual(process.returncode, 130, log)
+                if expect_viewer:
+                    deadline = time.monotonic() + 3
+                    while auth.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue((root / "closed").exists())
+                    self.assertFalse(auth.exists())
+                self.assertEqual(process.returncode, 130 if interrupt else 0, log)
                 progress = "plain" if options else "tty"
                 self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
                 self.assertEqual((root / "published").exists(), not options)
-                self.assertEqual(
-                    (root / "opened").exists(), not options and Path("/tmp/.X11-unix").is_dir()
-                )
+                self.assertEqual((root / "opened").exists(), expect_viewer)
                 bundle = next((root / "output/validation").iterdir())
                 self.assertIn("check diagnostic", (bundle / "check.log").read_text())
                 self.assertIn("mapping diagnostic", (bundle / "replay.log").read_text())
@@ -215,8 +241,8 @@ class ValidationLauncher(unittest.TestCase):
                 arch = env.get("TORCH_CUDA_ARCH_LIST", "8.6")
                 self.assertIn(f"TORCH_CUDA_ARCH_LIST={arch} ", builds[1])
                 for expected in (
-                    "Interrupted (partial)",
-                    "1/613 frames",
+                    "Interrupted (partial)" if interrupt else "Completed",
+                    "1/613 frames" if interrupt else "1/1 frames",
                     "2345 MiB",
                     "PSNR 23.00",
                     "Too few poses",

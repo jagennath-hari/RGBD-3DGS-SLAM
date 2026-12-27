@@ -30,6 +30,8 @@ On a local X11 or XWayland desktop with `xauth`, PlotJuggler opens before
 mapping and shows RGB, predicted depth, Gaussian centers and the camera path.
 Open **Estimated camera path** to compare the online XY estimate in blue
 with the ground truth in green when available.
+After the report prints, the terminal is free and PlotJuggler stays open
+until you close its window.
 The launcher falls back to terminal progress when no display is available.
 The developer test suite is separate from the demo.
 

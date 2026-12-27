@@ -13,11 +13,13 @@ Its build requires the PlotJuggler submodule for the pinned release version.
 
 Run `./run.sh` to start the dashboard automatically before FR1 Desk
 mapping. The first run fetches the PlotJuggler submodule and builds its
-Docker image. Closing the window leaves the replay running. The demo
-closes the dashboard after scoring. If startup fails, see `viewer.log`
+Docker image. Closing the window leaves the replay running. After a full
+or partial report, the terminal returns to the prompt and the dashboard
+stays open until you close it. Close it before the next run on the same
+ROS domain to keep the plots separate. If startup fails, see `viewer.log`
 inside the validation directory.
 
-For a standalone replay with the dashboard left open for inspection, use one terminal.
+For a standalone replay without automatic scoring, use one terminal.
 
 ```bash
 git submodule update --init -- PlotJuggler
