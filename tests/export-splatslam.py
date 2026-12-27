@@ -100,6 +100,7 @@ def plot(dest, paths, scores):
                 color=color,
                 label=name.capitalize(),
                 linestyle="--" if name == "final" else "-",
+                marker="o" if len(poses) == 1 else None,
             )
             ax.set(xlabel="X (m)", ylabel="YZ"[y - 1] + " (m)")
             ax.set_aspect("equal", adjustable="datalim")
@@ -157,22 +158,44 @@ def evaluate(run, dest, data, report, paths, stride):
     result["run"] = run.name
     result["sequence"] = report.get("sequence", "fr3-office")
     result["fps"] = report["frames"] / report["mapping_seconds"]
-    scores = {}
+    interrupted = report.get("interrupted", False)
+    skipped, scores = {}, {}
     result.update(trajectory=None, geometry=None)
-    if (data / "groundtruth.txt").is_file():
-        result["trajectory"] = {}
-        for name, record in paths.items():
-            summary, scores[name] = trajectory["score_trajectory"](
-                *record, data / "groundtruth.txt"
-            )
-            result["trajectory"][name] = summary
-    plot(dest, paths, scores)
     with torch.no_grad():
         result["images"] = module("evaluate-splatslam-images")["evaluate"](run, data, stride)
-        if scores and (data / "depth.txt").is_file():
-            result["geometry"] = module("evaluate-splatslam-geometry")["evaluate"](
-                run, data, stride
-            )
+    if interrupted:
+        result.update(
+            verifier["coverage_status"](report["frames"], result["images"]["total_frames"], True)
+        )
+    gt = data / "groundtruth.txt"
+    if gt.is_file():
+        summaries = {}
+        try:
+            for name, record in paths.items():
+                summaries[name], scores[name] = trajectory["score_trajectory"](*record, gt)
+        except trajectory["InsufficientSupport"] as error:
+            if not interrupted:
+                raise
+            scores.clear()
+            skipped["trajectory"] = str(error)
+        else:
+            result["trajectory"] = summaries
+    elif interrupted:
+        skipped["trajectory"] = "No reference trajectory"
+    plot(dest, paths, scores)
+    if scores and (data / "depth.txt").is_file():
+        with torch.no_grad():
+            geometry = module("evaluate-splatslam-geometry")["evaluate"](run, data, stride)
+        if "skipped" in geometry:
+            skipped.update(geometry["skipped"])
+        else:
+            result["geometry"] = geometry
+    elif interrupted:
+        skipped["geometry"] = (
+            "No matched trajectory for geometry alignment" if not scores else "No reference depth"
+        )
+    if skipped:
+        result["skipped"] = skipped
     text = json.dumps(result, allow_nan=False, indent=2)
     (dest / "report.json").write_text(text + "\n")
     return text

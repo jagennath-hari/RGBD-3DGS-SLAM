@@ -1,4 +1,4 @@
-"""Audit a full-sequence SplatSLAM run against the RGB index only."""
+"""Audit a complete replay or a cleanly interrupted prefix against the RGB index."""
 
 import argparse
 import csv
@@ -11,6 +11,48 @@ from statistics import median, quantiles
 def require(condition, problem):
     if not condition:
         raise ValueError(problem)
+
+
+def matching_prefix(rows, report, stamps):
+    """Require ordered RGB coverage. Only an explicit interruption permits a prefix."""
+    interrupted = report.get("interrupted", False)
+    require(type(interrupted) is bool, "Invalid interruption flag")
+    # Legacy full MonoGS archives omit these two fields.
+    start = report.get("start", None if interrupted else 0)
+    stride = report.get("stride", None if interrupted else 1)
+    require(
+        type(start) is int and start == 0 and type(stride) is int and stride == 1,
+        "Expected an RGB sequence starting at zero with stride one",
+    )
+    frames = report.get("frames")
+    require(
+        type(frames) is int and 0 < frames == len(rows) <= len(stamps),
+        "Invalid RGB frame count",
+    )
+    require(interrupted or frames == len(stamps), "Incomplete RGB sequence")
+    require(
+        all(math.isfinite(t) for t in stamps) and all(a < b for a, b in zip(stamps, stamps[1:])),
+        "Expected finite increasing RGB timestamps",
+    )
+    for i, row in enumerate(rows):
+        require(
+            isinstance(row, dict)
+            and type(row.get("index", i)) is int
+            and row.get("index", i) == i
+            and type(row.get("timestamp")) in (float, int)
+            and row["timestamp"] == stamps[i],
+            f"RGB mismatch at row {i}",
+        )
+    return interrupted
+
+
+def coverage_status(frames, total_frames, interrupted):
+    return dict(
+        interrupted=interrupted,
+        partial=frames < total_frames,
+        total_frames=total_frames,
+        frame_coverage=frames / total_frames,
+    )
 
 
 def rigid(pose):
@@ -140,8 +182,11 @@ def final_rows(rows, report):
 
 
 def replay_timing(stamps, seconds):
+    require(len(stamps) and math.isfinite(seconds) and seconds > 0, "Invalid timing interval")
+    if len(stamps) == 1:
+        return dict(source_duration_s=0.0, source_hz=None, real_time_factor=None)
     duration = float(stamps[-1] - stamps[0])
-    require(duration > 0 and seconds > 0, "Invalid timing interval")
+    require(math.isfinite(duration) and duration > 0, "Invalid timing interval")
     return {
         "source_duration_s": duration,
         "source_hz": (len(stamps) - 1) / duration,
@@ -173,7 +218,8 @@ def audit_receipts(path, rows):
     require(all(received.values()), "Missing ROS topic")
     odom = received["odom"]
     times = list(odom.values())
-    require(len(times) >= 2 and times[-1] > times[0], "Insufficient odometry timing data")
+    if len(rows) > 1:
+        require(len(times) >= 2 and times[-1] > times[0], "Insufficient odometry timing data")
 
     def summary(values):
         require(values, "No paired ROS messages")
@@ -188,8 +234,10 @@ def audit_receipts(path, rows):
     return {
         "received": {name: len(items) for name, items in received.items()},
         "missing": {name: len(keys - received[name].keys()) for name, keys in expected.items()},
-        "odom_hz": (len(times) - 1) / (times[-1] - times[0]),
-        "odom_gap_ms": summary([(b - a) * 1000 for a, b in zip(times, times[1:])]),
+        "odom_hz": (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else None,
+        "odom_gap_ms": summary([(b - a) * 1000 for a, b in zip(times, times[1:])])
+        if len(times) > 1
+        else None,
         "delivery_skew_ms": {
             name: summary([abs(items[k] - odom[k]) * 1000 for k in odom.keys() & items.keys()])
             for name, items in received.items()
@@ -205,10 +253,10 @@ def verify(run, index, receipts=None):
         if line.partition("#")[0].strip()
     ]
     report = json.loads((run / "metrics.json").read_text())
-    require(report["start"] == 0 and report["stride"] == 1, "Expected all input rows")
+    require("start" in report and "stride" in report, "Missing RGB selection settings")
     require(report["mapping_steps"] > 0 and report["tracking_steps"] > 0, "Invalid update budget")
     rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
-    require(len(rows) == len(stamps) == report["frames"] > 1, "Incomplete RGB sequence")
+    interrupted = matching_prefix(rows, report, stamps)
     if receipts:
         require(report.get("ros2"), "Expected ROS telemetry enabled")
     count = added = removed = unsupported = 0
@@ -267,8 +315,7 @@ def verify(run, index, receipts=None):
     latest_poses = {}
     updates = keyframes = renders = 0
     refinements = []
-    for i, (stamp, row) in enumerate(zip(stamps, rows)):
-        require(row["timestamp"] == stamp and row["index"] == i, f"RGB mismatch at row {i}")
+    for i, row in enumerate(rows):
         require(rigid(row["world_from_cv"]), f"Invalid rigid pose at row {i}")
         require(
             all(math.isfinite(x) and x > 0 for x in row["intrinsics"]), f"Invalid camera at {i}"
@@ -373,10 +420,16 @@ def verify(run, index, receipts=None):
     require(
         count == report["gaussians"] and report["steps"] == rows[-1]["step"], "Final map mismatch"
     )
-    require(
-        math.isclose(median(tracking_ms), report["median_ms"]["tracking"]),
-        "Reported median tracking time differs from the trajectory",
-    )
+    stage_medians = dict(report.get("median_ms") or {})
+    if tracking_ms:
+        reported = stage_medians.get("tracking")
+        require(
+            type(reported) in (int, float) and math.isclose(median(tracking_ms), reported),
+            "Reported median tracking time differs from the trajectory",
+        )
+    else:
+        # The first pose is anchored. No tracking iteration has run yet.
+        stage_medians["tracking"] = None
     for name in ("map.pt", "last-frame.png", "last-frame-depth.png", "last-frame-depth-m.npy"):
         require((run / name).stat().st_size > 0, f"Missing {name}")
     print(
@@ -393,6 +446,7 @@ def verify(run, index, receipts=None):
                 keyframes=keyframes if reference else None,
                 median_pose_updates=median(refinements) if refinements else None,
                 frames=len(rows),
+                **coverage_status(len(rows), len(stamps), interrupted),
                 tracked=len(losses),
                 updates=report["steps"],
                 mapping_views=renders if reference else updates,
@@ -400,17 +454,17 @@ def verify(run, index, receipts=None):
                 added_including_seed=added,
                 removed=removed,
                 unsupported_pruned=unsupported,
-                median_tracking_loss=median(losses),
-                worst_tracking_loss=max(losses),
-                median_ms=report["median_ms"],
+                median_tracking_loss=median(losses) if losses else None,
+                worst_tracking_loss=max(losses, default=None),
+                median_ms=stage_medians,
                 tracking_p95_ms=(
                     quantiles(tracking_ms, n=100, method="inclusive")[94]
                     if len(tracking_ms) > 1
-                    else tracking_ms[0]
+                    else next(iter(tracking_ms), None)
                 ),
                 ros2=report.get("ros2", False),
                 ros_delivery=audit_receipts(receipts, rows) if receipts else None,
-                **replay_timing(stamps, report["mapping_seconds"]),
+                **replay_timing(stamps[: len(rows)], report["mapping_seconds"]),
                 loop_seconds=report["mapping_seconds"],
                 loop_fps=len(rows) / report["mapping_seconds"],
                 sampled_device_peak_mib=report["sampled_device_peak_mib"],

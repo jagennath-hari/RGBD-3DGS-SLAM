@@ -34,9 +34,13 @@ applied to scoring and plots.
 ./scripts/evaluate-splatslam.sh all "$run"
 ```
 
-The `all` action includes export. It requires a **full replay** matching
-the original `rgb.txt` in order, the corresponding `rgb/` images, access
-to a GPU and the mapper cache. The scorer reads sequence names from run metadata
+The `all` action includes export. It requires the original `rgb.txt`, the
+corresponding `rgb/` images, GPU access and the mapper cache. A normal replay
+must match the full index. A replay stopped with Ctrl+C can be scored when
+`metrics.json` records `interrupted: true` and the saved frames match the index
+from row zero without gaps. Its report records frame coverage and lists any
+scores skipped for insufficient data. A debug frame limit alone does not
+qualify for partial scoring. The scorer reads sequence names from run metadata
 for TUM (`fr3-office`, `fr1-desk`, `fr2-xyz`). Archived runs
 from before sequence selection default to `fr3-office`. Set `--data DIR`
 for a different parent containing the sequence folders. For a custom RGB

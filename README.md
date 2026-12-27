@@ -11,21 +11,25 @@ You can replay a dataset, subscribe to a camera, or run without ROS.
 ## Quick start
 
 Use Linux x86_64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
-Container Toolkit. Run as your regular user with Docker access.
+Container Toolkit. The validation script also uses Git, Python 3, tar,
+setsid and curl or wget. Run as your regular user with Docker access.
 
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --ros --profile splatslam-rgbd --sequence fr3-office
+./scripts/validate-splatslam.sh --sequence fr1-desk --gpu 0
 ```
 
-The first run builds the images, downloads missing weights and data, and builds
-a TensorRT plan on your GPU. The command processes every RGB timestamp.
-**For an independent benchmark**, run `./scripts/validate-splatslam.sh` instead
-of the last command. It checks CUDA, records ROS 2 deliveries in a separate
-subscriber, samples GPU memory, audits the trajectory and produces an offline
-quality report. See the
+FR1 Desk is the shortest bundled TUM sequence (613 frames). The validation
+script initializes missing SplatSLAM and UniDepth submodules, builds both
+Docker images, downloads weights and data, and builds a mixed FP16/FP32
+TensorRT engine on your GPU. It checks CUDA, records ROS 2 deliveries,
+samples GPU memory, audits the trajectory and scores the map offline.
+
+**To stop early**, press Ctrl+C once after frame progress appears. Wait for
+the partial report under `output/validation/`. The terminal prints its path
+and the available metrics. An interrupted run exits with status 130.
+See the
 [testing guide](docs/splatslam-validation.md) and
 [TUM comparison with MonoGS](docs/tum-comparison.md).
 
@@ -39,7 +43,8 @@ quality report. See the
 | Export Gaussian PLY and both TUM trajectories | `./scripts/evaluate-splatslam.sh export "$run"` |
 | Score a full dataset run and export | `./scripts/evaluate-splatslam.sh all "$run"` |
 
-Set `run` to the completed host run directory under `output/splatslam/`.
+Set `run` to the directory containing `metrics.json` under
+`output/validation/` or, for direct launches, `output/splatslam/`.
 See [ROS topics and input format](docker/README.md#ros-2-and-camera-input),
 [PlotJuggler](docs/splatslam-viewer.md) and
 [export and evaluation](docs/splatslam-evaluation.md).

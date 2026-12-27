@@ -87,6 +87,15 @@ def load_pair(report, scores):
     seq = s["sequence"]
     if seq not in COVERAGE or seq != t.get("sequence", "fr3-office"):
         raise ValueError("Expected the same supported sequence")
+    settings_path = report.parent.parent / "metrics.json"
+    settings = read(settings_path) if settings_path.is_file() else s
+    # A stop request can arrive during the final frame. Counts alone cannot
+    # distinguish that case from a normally completed run.
+    if any(
+        data.get("interrupted", False) is not False or data.get("partial", False) is not False
+        for data in (s, settings, t, i, g)
+    ):
+        raise ValueError(f"{seq} needs complete runs without interruption")
     if s["profile"] != "splatslam-rgbd" or t["fixed_poses"] is not False:
         raise ValueError("Expected splatslam-rgbd and standard MonoGS")
     if s["frames"] != t["frames"] or s["frames"] != COVERAGE[seq][0] or s["gpu"] != t["gpu"]:
@@ -112,9 +121,6 @@ def load_pair(report, scores):
         s["run"], seq, s["trajectory"], s["images"], sg, s["fps"], s["sampled_device_peak_mib"]
     )
     b = values(i["run"], seq, t, i, g, t["frontend_fps"], t["peak_device_mib"])
-    settings = s
-    if (report.parent.parent / "metrics.json").is_file():
-        settings = read(report.parent.parent / "metrics.json")
     mode = settings.get("motion_mode", "unknown") or "off"
     source = f"{seq} | `{s['run']}` | `{i['run']}` | {s['gpu']} | {s.get('ros2', False)} | {mode}"
     return seq, (a, b, source)

@@ -11,6 +11,7 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 trajectory = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-trajectory.py")))
+InsufficientSupport = trajectory["InsufficientSupport"]
 # Offline RGB-D reference cameras. Depth images are registered to the RGB sensor.
 # Parameters follow configs/rgbd/tum/{fr1_desk,fr2_xyz,fr3_office}.yaml in the reference.
 CAMERAS = {
@@ -48,7 +49,7 @@ def reference_camera(sequence):
     return intrinsics, pinhole.reshape(pixels.shape)
 
 
-def match_depth(rgb, depth):
+def match_depth(rgb, depth, *, interrupted=False):
     """Mutual nearest timestamps within 10 ms. Do not reuse a sensor image."""
     for times in (rgb, depth):
         if not len(times) or not np.isfinite(times).all() or (np.diff(times) <= 0).any():
@@ -61,6 +62,8 @@ def match_depth(rgb, depth):
 
     d = nearest(depth, rgb)
     keep = (nearest(rgb, depth)[d] == np.arange(len(rgb))) & (abs(rgb - depth[d]) <= TIME_LIMIT)
+    if interrupted:
+        keep &= (depth[d] >= rgb[0]) & (depth[d] <= rgb[-1])
     return np.flatnonzero(keep), d[keep]
 
 
@@ -83,7 +86,7 @@ class DepthErrors:
 
     def result(self):
         if not self.covered:
-            raise ValueError("No covered sensor pixels")
+            raise InsufficientSupport("No covered sensor pixels")
         return dict(
             valid_sensor_pixels=self.observed,
             covered_pixels=self.covered,
@@ -124,7 +127,7 @@ class Surface:
         self.views.clear()
         keys = keys[n >= MIN_VIEWS]
         if not len(keys):
-            raise ValueError("No multi-view surface support")
+            raise InsufficientSupport("No multi-view surface support")
         mask = (1 << 21) - 1
         cells = np.column_stack((keys >> 42, (keys >> 21) & mask, keys & mask))
         return (cells - (1 << 20) + 0.5) * VOXEL
@@ -150,19 +153,37 @@ def surface_scores(predicted, reference):
 
 
 def evaluate(run, dataset, stride):
+    images = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-images.py")))
+    model, rows, index, _, report, _ = images["load_map"](run, dataset)
+    sequence = report.get("sequence", "fr3-office")
+    if not report.get("interrupted"):
+        return score_geometry(run, dataset, stride, model, rows, sequence)
+    status = images["audit"]["coverage_status"](len(rows), len(index), True)
+    try:
+        result = score_geometry(run, dataset, stride, model, rows, sequence, interrupted=True)
+    except InsufficientSupport as error:
+        result = dict(
+            run=run.name, sequence=sequence, rgb_frames=len(rows), skipped={"geometry": str(error)}
+        )
+    return {**status, **result}
+
+
+def score_geometry(run, dataset, stride, model, rows, sequence, *, interrupted=False):
     import torch
     from gaussian_splatting_slam.metric import render_depth
     from scene import make_view
 
-    images = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-images.py")))
-    model, rows, _, _, report, _ = images["load_map"](run, dataset)
-    sequence = report.get("sequence", "fr3-office")
     reference_k, pinhole = reference_camera(sequence)
     times = np.array([r["timestamp"] for r in rows])
     poses = np.array([r["world_from_cv"] for r in rows])
-    stamps, files = np.loadtxt(dataset / "depth.txt", dtype=str, ndmin=2).T
+    depth_rows = np.loadtxt(dataset / "depth.txt", dtype=str, ndmin=2)
+    if not depth_rows.size:
+        raise InsufficientSupport("No sensor depth timestamps")
+    stamps, files = depth_rows.T
     stamps = stamps.astype(float)
-    rgb, dep = match_depth(times, stamps)
+    rgb, dep = match_depth(times, stamps, interrupted=interrupted)
+    if len(dep) < MIN_VIEWS:
+        raise InsufficientSupport(f"Need at least {MIN_VIEWS} matching depth views")
     gt = dataset / "groundtruth.txt"
     metadata = {}
     keep, reference, *_ = trajectory["match_reference"](gt, times, 0.1, metadata=metadata)
@@ -171,7 +192,7 @@ def evaluate(run, dataset, stride):
     matched = int(valid.sum())
     rgb, dep, cameras = rgb[valid][::stride], dep[valid][::stride], cameras[::stride]
     if len(dep) < MIN_VIEWS:
-        raise ValueError("Too few matched views")
+        raise InsufficientSupport("Too few matched depth views after reference matching and stride")
     inverse = np.linalg.inv(transform)
     batch = {"image": np.empty((480, 640, 3), dtype=np.uint8)}
     params = (

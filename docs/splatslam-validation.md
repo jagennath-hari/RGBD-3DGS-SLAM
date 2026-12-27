@@ -9,20 +9,26 @@ poses and sensor depth are available only to the offline scoring container.
 ## Run on a fresh machine
 
 Use Linux x86_64, an NVIDIA GPU with its driver and `nvidia-smi`, Docker
-Engine with Buildx and NVIDIA Container Toolkit, Git, Python 3, tar and curl
+Engine with Buildx and NVIDIA Container Toolkit, Git, Python 3, setsid (util-linux), tar and curl
 or wget. Run as a regular user with Docker access. No desktop, ROS host
 installation, calibration file or MonoGS checkout is required.
 
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-git submodule update --init -- SplatSLAM UniDepth
-./scripts/validate-splatslam.sh --sequence fr3-office --gpu 0
+./scripts/validate-splatslam.sh --fresh-build --sequence fr1-desk --gpu 0
 ```
 
-The first invocation downloads the build dependencies, UniDepthV2 weights
-and missing TUM data. It compiles the CUDA extensions and builds a local
-TensorRT engine. A later run can reuse those caches. Keep the machine
+The first invocation initializes the two missing submodules at their pinned
+commits, downloads build dependencies, UniDepthV2 weights and missing TUM
+data, compiles the CUDA extensions and builds a local TensorRT engine.
+The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
+inference with a CUDA graph. No manual conversion or INT8 calibration is
+needed. A new checkout starts with empty project caches. `--fresh-build`
+passes `--pull --no-cache` to both Docker builds during preflight. BuildKit
+can still reuse package downloads. Omit the flag on subsequent runs to
+reuse Docker layers. The launcher also reuses `data/`, `.cache/docker/`
+and `.cache/splatslam/`. Keep the machine
 plugged in and close other GPU workloads for comparable timing and memory
 measurements. For a 4070-only build you can set `TORCH_CUDA_ARCH_LIST=8.9`
 before running the command. This reduces the architectures compiled.
@@ -43,8 +49,9 @@ the following steps.
    and surfaces using the available offline references. For the standard
    test keep the whole downloaded TUM directory, including the references.
 
-Use `--sequence fr1-desk` for a shorter full run or `--sequence fr2-xyz`
-for a longer one. The default includes ROS 2 and a separate CPU subscriber.
+FR1 Desk is the shortest supported sequence with **613 RGB frames**.
+The other options are `--sequence fr3-office` (the default) and
+`--sequence fr2-xyz`. Validation includes ROS 2 and a separate CPU subscriber.
 Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
 rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
@@ -53,6 +60,24 @@ See [TUM results](tum-comparison.md) for the separate MonoGS comparison. The opt
 `--motion-prior raster` tests pose hypotheses with downsampled RGB-D
 renders when successive timestamps are at least 1/15 second apart.
 The standard benchmark leaves the motion prior off.
+
+## Stop early and keep the metrics
+
+After you see `Frame 0` or later, press **Ctrl+C once**. Keep the terminal
+open while queued frames finish, the map is saved and offline scoring runs.
+The command prints the number of saved frames, loop FPS, peak device memory,
+PSNR, SSIM, LPIPS and, when there is enough reference data, ATE, ARE and
+geometry scores. The report explains skipped scores. A short trajectory
+may have too few distinct camera positions for rigid alignment.
+
+An interrupted validation exits with status 130 after writing its report.
+Only an explicit stop permits a shorter replay. All saved timestamps must
+match the beginning of the sequence. Interrupted runs are excluded from
+full-sequence comparisons. Running the command again starts a new replay.
+Stopping the initial build, check or download leaves no mapped frames to score.
+A forced kill or another interrupt during scoring can prevent the report
+from being written. If the map and `metrics.json` are present, you can
+[run offline evaluation again](splatslam-evaluation.md).
 
 ## Inspect the results
 

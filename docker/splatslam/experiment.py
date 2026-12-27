@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 
 from scene import MapTracker
-from stream import WEIGHTS, read_frame
+from stream import WEIGHTS, ReplayInterrupted, read_frame, valid_count
 
 
 def check_renderer():
@@ -199,10 +199,15 @@ def train(args, run, report, output):
     peak = 0
     i = 0
     timings = []
+    interrupted = False
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
-            packet = read_frame(sys.stdin.buffer)
+            try:
+                packet = read_frame(sys.stdin.buffer)
+            except ReplayInterrupted:
+                interrupted = True
+                break
             if packet is None:
                 break
             stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms = packet
@@ -259,11 +264,14 @@ def train(args, run, report, output):
 
                 write_update(output, entry, tracker.pose, mapper.model, total - free, before)
             i += 1
-    if not i or (args.frames and i != args.frames):
+    if not valid_count(i, args.frames, interrupted):
         raise RuntimeError(f"Unexpected frame count {i}")
+    if interrupted:
+        print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
     save_map(mapper, entry, run)
     report.update(
         frames=i,
+        interrupted=interrupted,
         steps=mapper.step,
         gaussians=mapper.model.num_points,
         mapping_seconds=time.perf_counter() - start,
@@ -407,10 +415,10 @@ def main(output=None):
 
 
 if __name__ == "__main__":
+    if "--check" not in sys.argv:
+        # The producer handles Ctrl-C. Drain complete frames and save the final map.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     if os.environ.get("SPLATSLAM_ROS") == "1":
-        if os.environ.get("SPLATSLAM_SEQUENCE") == "live":
-            # Let the camera handle Ctrl-C. Drain complete frames and save the final map.
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
         # Only the framed stream reaches the ROS bridge, including with native logging.
         with os.fdopen(os.dup(1), "wb") as stream:
             os.dup2(2, 1)

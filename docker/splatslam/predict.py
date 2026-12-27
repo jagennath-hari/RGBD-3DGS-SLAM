@@ -2,12 +2,13 @@
 
 import argparse
 import os
+import signal
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from itertools import chain, islice
 from pathlib import Path
 
-from stream import HEIGHT, WEIGHTS, WIDTH, finish, validate_intrinsics, write_frame
+from stream import HEIGHT, WEIGHTS, WIDTH, finish, valid_count, validate_intrinsics, write_frame
 
 
 def images(args):
@@ -77,9 +78,6 @@ def configure(model, backend):
 
 
 def main(pipe):
-    import numpy as np
-    import torch
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--frames", type=int, default=None)
@@ -88,6 +86,24 @@ def main(pipe):
     parser.add_argument("--backend", default="pytorch")
     parser.add_argument("--fixed-camera", action="store_true")
     args = parser.parse_args()
+    interrupted = False
+
+    def request_stop(*_):
+        # Never raise inside the header, RGB payload, depth payload or ROS drain.
+        nonlocal interrupted
+        interrupted = True
+
+    with ExitStack() as stack:
+        if not args.check and not os.environ.get("SPLATSLAM_RGB_TOPIC"):
+            previous = signal.signal(signal.SIGINT, request_stop)
+            stack.callback(signal.signal, signal.SIGINT, previous)
+        predict(pipe, args, lambda: interrupted)
+
+
+def predict(pipe, args, interrupted):
+    import numpy as np
+    import torch
+
     if args.backend.startswith("trt-"):
         torch.cuda.set_stream(torch.cuda.Stream())
     model = load_model()
@@ -164,13 +180,14 @@ def main(pipe):
                     sync.drain(camera)
             del result
             count += 1
-            if count == args.frames:
+            if count == args.frames or interrupted():
                 break
         if camera:
             sync.drain(camera)
-    if not count or (args.frames and count != args.frames):
+    stopped = interrupted()
+    if not valid_count(count, args.frames, stopped):
         raise ValueError(f"Insufficient RGB frames, got {count}")
-    finish(pipe)
+    finish(pipe, interrupted=stopped)
 
 
 if __name__ == "__main__":

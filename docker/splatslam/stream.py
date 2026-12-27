@@ -19,8 +19,16 @@ def validate_intrinsics(intrinsics):
         raise ValueError("Invalid UniDepthV2 camera estimate")
 
 
-def finish(pipe):
-    pipe.write(HEADER.pack(b"DONE", *([0] * 8)))
+class ReplayInterrupted(InterruptedError):
+    """The producer sent an explicit stop after a complete frame."""
+
+
+def valid_count(count, limit, interrupted):
+    return count > 0 and (limit is None or count == limit or (interrupted and count < limit))
+
+
+def finish(pipe, *, interrupted=False):
+    pipe.write(HEADER.pack(b"INTR" if interrupted else b"DONE", *([0] * 8)))
     pipe.flush()
 
 
@@ -44,7 +52,11 @@ def read_frame(pipe):
         return data
 
     magic, stamp, peak, used, fx, fy, cx, cy, elapsed = HEADER.unpack(take(HEADER.size))
-    if magic == b"DONE":
+    if magic in (b"DONE", b"INTR"):
+        if any((stamp, peak, used, fx, fy, cx, cy, elapsed)):
+            raise ValueError("Invalid UniDepthV2 terminator")
+        if magic == b"INTR":
+            raise ReplayInterrupted("Replay interrupted by user")
         return None
     intrinsics = (fx, fy, cx, cy)
     validate_intrinsics(intrinsics)

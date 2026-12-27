@@ -10,6 +10,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 
+class InsufficientSupport(ValueError):
+    """A valid but short replay or reference cannot constrain this measurement."""
+
+
 def load_run(run, *, final=False, min_frames=3):
     run = Path(run)
     metrics = json.loads((run / "metrics.json").read_text())
@@ -60,8 +64,10 @@ def load_run(run, *, final=False, min_frames=3):
 
 def match_reference(groundtruth, timestamps, max_gap, *, metadata=None):
     data = np.loadtxt(groundtruth, ndmin=2)
-    if data.shape[1] != 8 or len(data) < 2 or not np.isfinite(data).all():
-        raise ValueError("expected at least two finite TUM rows with eight columns")
+    if data.size == 0:
+        raise InsufficientSupport("no reference poses")
+    if data.shape[1] != 8 or not np.isfinite(data).all():
+        raise ValueError("expected finite TUM rows with eight columns")
     # FR2 XYZ has repeated mocap times after rounding. Keep the last full
     # pose at each time so translation and quaternion use the same observation.
     delta = np.diff(data[:, 0])
@@ -71,7 +77,7 @@ def match_reference(groundtruth, timestamps, max_gap, *, metadata=None):
         metadata["duplicate_reference_rows"] = int(np.count_nonzero(delta == 0))
     data = data[np.r_[delta > 0, True]]
     if len(data) < 2:
-        raise ValueError("need at least two distinct reference timestamps")
+        raise InsufficientSupport("need at least two distinct reference timestamps")
     times = data[:, 0]
     orientations = Rotation.from_quat(data[:, 4:])
     outside = (timestamps < times[0]) | (timestamps > times[-1])
@@ -84,7 +90,7 @@ def match_reference(groundtruth, timestamps, max_gap, *, metadata=None):
     keep = ~(outside | gaps)
     query = timestamps[keep]
     if len(query) < 3:
-        raise ValueError("need at least three matched frames for rigid alignment")
+        raise InsufficientSupport("need at least three matched frames for rigid alignment")
     reference = np.tile(np.eye(4), (len(query), 1, 1))
     reference[:, :3, :3] = Slerp(times, orientations)(query).as_matrix()
     for axis in range(3):
@@ -98,7 +104,7 @@ def rigid_transform(poses, reference):
     mx, my = x.mean(axis=0), y.mean(axis=0)
     u, s, vt = np.linalg.svd((x - mx).T @ (y - my))
     if s[1] <= np.finfo(float).eps * 3 * s[0]:
-        raise ValueError("rigid alignment requires non-collinear camera centers")
+        raise InsufficientSupport("rigid alignment requires non-collinear camera centers")
     transform = np.eye(4)
     correction = np.diag([1, 1, np.sign(np.linalg.det(vt.T @ u.T))])
     transform[:3, :3] = vt.T @ correction @ u.T
@@ -138,7 +144,33 @@ def relative_errors(indices, poses, reference, lag):
 
 def evaluate(run, groundtruth, max_gap=0.1, lags=(1, 30), *, final=False):
     """Return JSON-compatible metrics and the matched samples for plotting."""
-    report, arrays = score_trajectory(*load_run(run, final=final), groundtruth, max_gap, lags)
+    metrics = json.loads((Path(run) / "metrics.json").read_text())
+    if not isinstance(metrics, dict):
+        raise ValueError("expected an object in metrics.json")
+    interrupted = metrics.get("interrupted", False)
+    if type(interrupted) is not bool:
+        raise ValueError("Invalid interruption flag")
+    record = load_run(run, final=final, min_frames=1 if interrupted else 3)
+    status = {}
+    if interrupted:
+        audit = runpy.run_path(str(Path(__file__).with_name("verify-splatslam-replay.py")))
+        stamps = np.loadtxt(Path(groundtruth).with_name("rgb.txt"), usecols=0, ndmin=1).tolist()
+        rows = [{"timestamp": t} for t in record[1].tolist()]
+        audit["matching_prefix"](rows, metrics, stamps)
+        status = audit["coverage_status"](len(rows), len(stamps), True)
+    if interrupted and not Path(groundtruth).is_file():
+        report, arrays = (
+            dict(frames=len(record[1]), skipped={"trajectory": "No reference trajectory"}),
+            {},
+        )
+    else:
+        try:
+            report, arrays = score_trajectory(*record, groundtruth, max_gap, lags)
+        except InsufficientSupport as error:
+            if not interrupted:
+                raise
+            report, arrays = dict(frames=len(record[1]), skipped={"trajectory": str(error)}), {}
+    report.update(status)
     report["poses"] = "final" if final else "online"
     return report, arrays
 

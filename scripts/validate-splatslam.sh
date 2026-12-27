@@ -8,17 +8,19 @@ gpu=0
 sequence=fr3-office
 ros=(--ros)
 prior=()
+build=()
 while (($#)); do
     case "$1" in
         --gpu) gpu=${2:?Missing GPU index}; shift 2 ;;
         --sequence) sequence=${2:?Missing sequence}; shift 2 ;;
+        --fresh-build) build=(--fresh-build); shift ;;
         --motion-prior)
             [[ ${2:-} == raster ]] || fail 'Validation supports --motion-prior raster'
             prior=(--motion-prior raster); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
-            echo 'Usage: scripts/validate-splatslam.sh [--sequence fr3-office|fr1-desk|fr2-xyz] [--gpu N] [--ros|--no-ros] [--motion-prior raster]'
+            echo 'Usage: scripts/validate-splatslam.sh [--fresh-build] [--sequence fr3-office|fr1-desk|fr2-xyz] [--gpu N] [--ros|--no-ros] [--motion-prior raster]'
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
     esac
@@ -27,13 +29,22 @@ done
 folder=$(sequence_folder "$sequence") || fail 'Unknown validation sequence'
 cd "$root"
 check_docker
+command -v setsid >/dev/null || fail 'Install util-linux for setsid'
+command -v python3 >/dev/null || fail 'Install Python 3 for the replay audit'
+missing=()
+[[ -f SplatSLAM/gaussian_splatting_slam/online.py ]] || missing+=(SplatSLAM)
+[[ -f UniDepth/hubconf.py ]] || missing+=(UniDepth)
+if ((${#missing[@]})); then
+    git submodule update --init -- "${missing[@]}"
+fi
 mkdir -p output/validation
 bundle=$(mktemp -d "output/validation/$sequence-XXXXXXXX")
 echo "Validation output $bundle"
 git describe --always --dirty --abbrev=40 > "$bundle/revision.txt"
 nvidia-smi -i "$gpu" --query-gpu=name,driver_version,memory.total --format=csv | tee "$bundle/gpu.csv"
 # Device-level sampling includes plan building, mapping and offline evaluation.
-nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,nounits -lms 500 > "$bundle/samples.csv" &
+# Keep the sampler and observer outside the terminal's Ctrl+C process group.
+setsid nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,nounits -lms 500 > "$bundle/samples.csv" &
 sampler=$!
 observer=
 cleanup() {
@@ -46,13 +57,13 @@ cleanup() {
 }
 trap cleanup EXIT
 launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
-"${launcher[@]}" --check 2>&1 | tee "$bundle/check.log"
+"${launcher[@]}" --check "${build[@]}" 2>&1 | tee "$bundle/check.log"
 audit=()
 if ((${#ros[@]})); then
     mkdir -p data
     ensure_replay_rgb "$root/data" "$folder"
     echo "Observing ROS 2 on domain $ROS_DOMAIN_ID"
-    docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
+    setsid docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
         --cap-drop=ALL --security-opt=no-new-privileges -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID" \
         -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" \
         -v "$root/tests/observe-splatslam-ros.py:/observer.py:ro" \
@@ -61,7 +72,10 @@ if ((${#ros[@]})); then
     observer=$!
     audit=(--ros-receipts "$bundle/ros-receipts.csv")
 fi
-"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" 2>&1 | tee "$bundle/replay.log"
+# Catch (don't ignore) INT so the predictor can handle it and close the stream.
+trap ':' INT
+"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" 2>&1 | tee -i "$bundle/replay.log"
+trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"
     observer=
@@ -70,8 +84,8 @@ runs=("$bundle"/*-online-*)
 [[ ${#runs[@]} == 1 && -s ${runs[0]}/metrics.json ]] || fail "Missing completed replay in $bundle"
 run=${runs[0]}
 python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" "${audit[@]}" | tee "$bundle/audit.json"
-./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu"
+echo "Scoring saved frames and exporting map ..."
+./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu" > "$bundle/evaluation.log"
 kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
 awk -F, 'NR > 1 && $2+0 > peak {peak=$2+0} END {if (!peak) exit 1; print peak}' "$bundle/samples.csv" > "$bundle/peak-device-mib.txt"
-echo "Completed $run/evaluation/report.json"
-echo "Peak sampled device memory $(cat "$bundle/peak-device-mib.txt") MiB"
+python3 scripts/summarize-splatslam.py "$run"

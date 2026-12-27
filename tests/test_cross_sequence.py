@@ -122,6 +122,19 @@ class ComparisonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "timestamps"):
             markdown([(a, b)])
 
+    def test_reject_interruption_even_on_final_frame(self):
+        report, scores = self.pair("fr1-desk", 0.1)
+        original = json.loads(report.read_text())
+        for frames in (612, 613):
+            result = dict(original, interrupted=True, partial=frames < 613, frames=frames)
+            report.write_text(json.dumps(result))
+            with self.assertRaisesRegex(ValueError, "without interruption"):
+                markdown([(report, scores)])
+        report.write_text(json.dumps(original))
+        (report.parent.parent / "metrics.json").write_text('{"interrupted":true}')
+        with self.assertRaisesRegex(ValueError, "without interruption"):
+            markdown([(report, scores)])
+
     def test_reject_fixed_or_invalid_poses(self):
         a, b = self.pair("fr2-xyz", 0.3)
         path = b / "trajectory.json"

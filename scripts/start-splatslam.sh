@@ -9,6 +9,7 @@ usage() {
     cat <<'HELP'
 Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the UniDepthV2 and SplatSLAM images and exit
+  --fresh-build  Pull base images and rebuild both images without cached layers
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
   --depth-backend NAME  trt-tuned-graph (default), pytorch, fp32, trt-fp32, trt-linear,
                         trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
@@ -73,6 +74,7 @@ adjustments=()
 keyframe_steps=
 camera=()
 mapping_steps=
+build_flags=()
 mode=rgbd
 frames=
 start=0
@@ -84,6 +86,7 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --fresh-build) build_flags=(--pull --no-cache); shift ;;
         --ros) ros=1; shift ;;
         --headless) viewer=none; shift ;;
         --viewer)
@@ -220,11 +223,11 @@ case "$backend" in
 esac
 check_docker
 depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
-depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \
+depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/Dockerfile" \
     --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
 if ((${#comparison[@]} == 0)); then
     revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
-    image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
+    image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
         --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
         --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
 fi
@@ -288,16 +291,21 @@ else
     predict+=("$depth_image")
 fi
 predict+=(--backend "$backend" "${camera[@]}" "${selection[@]}")
-map_rgbd+=("$image" python experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}")
+map_rgbd+=("$image" python -u experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}")
 if [[ $viewer == plotjuggler ]]; then
     launch_viewer
 fi
+# Only the predictor stops acquisition. Preserve its pipe through map export.
+trap ':' INT
+if [[ $sequence != live ]]; then
+    echo 'During mapping, press Ctrl+C once to finish the current frame and save progress.' >&2
+fi
 if ((ros)); then
-    # Let the predictor send DONE on Ctrl-C, then drain both downstream pipes.
     "${predict[@]}" | (trap '' INT; exec "${map_rgbd[@]}") | (trap '' INT; exec "${publish[@]}")
 else
-    "${predict[@]}" | "${map_rgbd[@]}"
+    "${predict[@]}" | (trap '' INT; exec "${map_rgbd[@]}")
 fi
+trap - INT
 if [[ $viewer == plotjuggler ]]; then
     echo 'SLAM finished. Close the viewer to exit.'
     wait_for_viewer

@@ -12,6 +12,24 @@ from gaussian_splatting_slam.online import OnlineMapper
 from PIL import Image
 from scene import make_view
 
+audit = runpy.run_path(str(Path(__file__).with_name("verify-splatslam-replay.py")))
+
+
+def rgb_index(dataset, rows, report):
+    images = {}
+    for line in (dataset / "rgb.txt").read_text().splitlines():
+        row = line.partition("#")[0].strip()
+        if row:
+            stamp, name = row.split()
+            if Path(name).parent != Path("rgb"):
+                raise ValueError("Expected an RGB path")
+            stamp = float(stamp)
+            if stamp in images:
+                raise ValueError("Duplicate RGB timestamp")
+            images[stamp] = name
+    audit["matching_prefix"](rows, report, list(images))
+    return images
+
 
 def monogs_map(path):
     """Read MonoGS's binary degree-zero PLY. Parameters use the same raw units."""
@@ -55,6 +73,8 @@ def load_map(run, dataset, keyframes=None, monogs_ply=None):
         if monogs_ply:
             raise ValueError("MonoGS replays already include their own final PLY")
         report = json.loads((run / "estimates.json").read_text())
+        if report.get("interrupted"):
+            raise ValueError("Expected a complete MonoGS replay")
         timestamps = json.loads((run / "timestamps.json").read_text())
         matrix = np.asarray(report["intrinsics"])
         intrinsic = matrix[[0, 1, 0, 1], [0, 1, 2, 2]].tolist()
@@ -66,18 +86,8 @@ def load_map(run, dataset, keyframes=None, monogs_ply=None):
         report = json.loads((run / "metrics.json").read_text())
         rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
         # Match MonoGS final-camera scoring. Preserve raw map color for both systems.
-        audit = runpy.run_path(str(Path(__file__).with_name("verify-splatslam-replay.py")))
         rows, _ = audit["final_rows"](rows, report)
-    images = {}
-    for line in (dataset / "rgb.txt").read_text().splitlines():
-        row = line.partition("#")[0].strip()
-        if row:
-            stamp, name = row.split()
-            if Path(name).parent != Path("rgb"):
-                raise ValueError("Expected an RGB path")
-            images[float(stamp)] = name
-    if len(rows) != report["frames"] or [row["timestamp"] for row in rows] != list(images):
-        raise ValueError("Expected a complete replay and matching RGB index")
+    images = rgb_index(dataset, rows, report)
     indices = range(len(rows))
     if keyframes:
         manifest = json.loads(keyframes.read_text())
@@ -143,7 +153,7 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
     if not np.isfinite(scores).all():
         raise ValueError("Non-finite reconstruction metric")
     keys = ("psnr_db", "ssim", "lpips", "coverage")
-    return dict(
+    result = dict(
         run="MonoGS" if monogs_ply else run.name,
         splatslam=None if monogs_ply or replay else report["splatslam"],
         reconstructed_intrinsics=k if monogs_ply else None,
@@ -154,6 +164,9 @@ def evaluate(run, dataset, stride, keyframes=None, monogs_ply=None):
         median=dict(zip(keys, np.median(scores, axis=0))),
         last=dict(zip(keys, scores[-1])),
     )
+    if report.get("interrupted"):
+        result.update(audit["coverage_status"](len(rows), len(images), True))
+    return result
 
 
 if __name__ == "__main__":
