@@ -40,6 +40,20 @@ def verify(run, index):
     profile = report.get("profile", "splatslam")
     require(profile in ("splatslam", "monogs", "monogs-window"), "Unknown tracking profile")
     reference = profile != "splatslam"
+    spacing = report.get("seed_spacing", 8)
+    require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
+    enabled = report.get("motion_prior", not reference)
+    mode = report.get("motion_mode", "last" if enabled else None)
+    require(mode in (None, "last", "smooth", "regularized"), "Unknown motion mode")
+    require(enabled is bool(mode) and (reference or mode == "last"), "Invalid motion mode")
+    weight = report.get("motion_weight", 0.0)
+    require(weight == (10.0 if mode == "regularized" else 0.0), "Unexpected motion penalty")
+    rotation_keyframes = report.get("rotation_keyframes", False)
+    require(
+        type(rotation_keyframes) is bool and (reference or not rotation_keyframes),
+        "Invalid rotation keyframe policy",
+    )
+    last_keyframe = 0
     if reference:
         require(fixed_camera and report["window"] == 8, "Invalid reference camera or window")
         require(report["init_steps"] == 1050, "Invalid initialization budget")
@@ -65,6 +79,15 @@ def verify(run, index):
             keyframes += int(new)
             require(row["keyframes"] == keyframes, f"Keyframe count mismatch at {i}")
             before = rows[i - 1]["window"] if i else 0
+            if new:
+                last_keyframe = i
+            elif rotation_keyframes and before == report["window"] and i - last_keyframe >= 5:
+                # Independently check the angular bound on skipped keyframes using
+                # camera-to-world poses. Allow small float32 roundoff at the cutoff.
+                current = row["world_from_cv"]
+                last = rows[last_keyframe]["world_from_cv"]
+                trace = sum(current[r][c] * last[r][c] for r in range(3) for c in range(3))
+                require(trace >= 1 + 2 * math.cos(0.1) - 1e-5, f"Missed rotation keyframe at {i}")
             require(
                 1 <= row["window"] <= min(keyframes, report["window"])
                 and before <= row["window"] <= before + int(new),
@@ -133,6 +156,9 @@ def verify(run, index):
         json.dumps(
             dict(
                 profile=profile,
+                motion_mode=mode,
+                rotation_keyframes=rotation_keyframes,
+                seed_spacing=spacing,
                 keyframes=keyframes if reference else None,
                 median_pose_updates=median(refinements) if refinements else None,
                 frames=len(rows),

@@ -13,6 +13,9 @@ PSNR. It still trailed MonoGS by 0.105 m ATE and 0.83 dB PSNR. The control
 ran faster and had slightly lower one-frame relative pose RMSE. The joint
 window improved relative motion over 30 frames and across the full loop.
 
+See the [motion and density experiments](monogs-optimization.md) for subsequent
+trials using this joint window as the baseline.
+
 ## Freiburg 3 office results
 
 All three replays processed 2,585 RGB frames in timestamp order. Each used

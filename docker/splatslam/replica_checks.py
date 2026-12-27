@@ -1,14 +1,22 @@
 """Dataset-free GPU checks for the MonoGS-style tracking and mapping profile."""
 
 import unittest
+from unittest.mock import patch
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from gaussian_splatting_slam.online import OnlineMapper
-from gaussian_splatting_slam.raster_tracking import FrozenMap, camera_increment, track_monogs
+from gaussian_splatting_slam.raster_tracking import (
+    FrozenMap,
+    camera_increment,
+    motion_penalty,
+    track_monogs,
+)
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
+from scipy.spatial.transform import Rotation
 
-from scene import make_view
+from scene import MapTracker, make_view, predict_motion
 
 
 class ReplicaChecks(unittest.TestCase):
@@ -39,6 +47,49 @@ class ReplicaChecks(unittest.TestCase):
             rotation, translation = camera_increment(twist.numpy())
             torch.testing.assert_close(torch.from_numpy(rotation.as_matrix()), expected[:3, :3])
             torch.testing.assert_close(torch.from_numpy(translation), expected[:3, 3])
+
+    def test_penalty_gradient_in_camera_frame(self):
+        rotation = Rotation.from_rotvec([0.05, -0.02, 0.04])
+        offset = np.array([-0.05, 0.01, 0.1])
+        _, gradient = motion_penalty(rotation, offset, 10)
+
+        def cost(delta):
+            dr, dt = camera_increment(delta)
+            return motion_penalty(dr * rotation, dr.apply(offset) + dt, 10)[0]
+
+        delta = np.eye(6) * 1e-6
+        numeric = np.array([(cost(d) - cost(-d)) / 2e-6 for d in delta])
+        np.testing.assert_allclose(gradient, numeric, atol=1e-9)
+
+    def test_motion_window(self):
+        for mode in ("smooth", "regularized"):
+            tracker = MapTracker(5, monogs=True, motion_prior=mode)
+            weights = []
+
+            def solve(model, initial, intrinsics, batch, iterations, *, motion_weight):
+                weights.append(motion_weight)
+                result = self.pose.clone()
+                result[0, 3] = len(weights) * 0.1
+                return result, {}
+
+            with patch("scene.track_monogs", side_effect=solve):
+                for stamp in range(10):
+                    tracker.update(None, stamp, self.intrinsics, self.batch)
+            self.assertEqual(len(tracker.history), 6)
+            self.assertEqual(weights, [0.0] + [10.0 if mode == "regularized" else 0.0] * 8)
+            for stamp, x in [(9.5, 0.94), (10, 0.98), (50, 1.06)]:
+                initial = predict_motion(tracker.history, stamp)
+                self.assertAlmostEqual(initial[0, 3].item(), x, places=5)
+            self.assertAlmostEqual(tracker.pose[0, 3].item(), 0.9, places=5)
+
+    def test_average_rotation(self):
+        def turn(angle):
+            p = self.pose.clone()
+            p[:3, :3] = p.new_tensor(Rotation.from_rotvec([0.0, angle, 0.0]).as_matrix())
+            return p
+
+        history = [(i, turn(0.1 * i)) for i in range(6)]
+        torch.testing.assert_close(predict_motion(history, 6), turn(0.58))
 
     def test_loss_and_gradients(self):
         # Compare against the channel-first Scharr masks and full-image
@@ -178,6 +229,31 @@ class ReplicaChecks(unittest.TestCase):
             torch.testing.assert_close(p.grad, grad, rtol=1e-4, atol=1e-6)
         for (view, _), before in zip(views, cameras):
             torch.testing.assert_close(view.camera_to_worlds, before, rtol=0, atol=0)
+
+    def test_rotation_keyframes(self):
+        mapper = OnlineMapper(monogs=True, rotation_keyframes=True)
+        first = make_view(self.pose, self.intrinsics, self.batch)
+        mapper.extend(first, self.batch)
+        mapper.window.extend([(first, self.batch)] * mapper.window.maxlen)
+        mapper.keyframes = len(mapper.window)
+
+        def select(angle):
+            pose = self.pose.clone()
+            pose[:3, :3] = pose.new_tensor(Rotation.from_rotvec([0, angle, 0]).as_matrix())
+            return mapper._select_keyframe(make_view(pose, self.intrinsics, self.batch), self.batch)
+
+        self.assertFalse(select(0.12))  # Wait at least five frames.
+        mapper.frames_since_keyframe = 4
+        self.assertFalse(select(0.09))
+        mapper.rotation_keyframes = False
+        self.assertFalse(select(0.12))
+        mapper.rotation_keyframes = True
+        self.assertTrue(select(0.12))
+        self.assertEqual(mapper.keyframes, 9)
+        self.assertEqual(len(mapper.window), 8)
+        self.assertEqual(mapper.frames_since_keyframe, 0)
+        mapper.frames_since_keyframe = 4
+        self.assertFalse(select(0.12))  # Compare with the newly accepted pose.
 
     def test_replay_retains_bounded_history(self):
         mapper = OnlineMapper(monogs=True)

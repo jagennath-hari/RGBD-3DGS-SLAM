@@ -70,6 +70,20 @@ def compare(reference, candidate, lag=30, *, allow_tracker_change=False, allow_c
     profile = ref.get("profile", "splatslam")
     if profile != run.get("profile", "splatslam"):
         raise ValueError("Different profile")
+    # Older runs used an eight-pixel grid and only the original tracker
+    # extrapolated motion. Keep their comparisons valid.
+    if ref.get("seed_spacing", 8) != run.get("seed_spacing", 8):
+        raise ValueError("Different seed_spacing")
+
+    if ref.get("rotation_keyframes", False) != run.get("rotation_keyframes", False):
+        raise ValueError("Different rotation_keyframes")
+
+    def motion_mode(info):
+        enabled = info.get("motion_prior", profile == "splatslam")
+        return info.get("motion_mode", "last" if enabled else None)
+
+    if not allow_tracker_change and motion_mode(ref) != motion_mode(run):
+        raise ValueError("Different motion_prior")
     # An adaptive run may select more keyframes and perform more total updates.
     budgets = ("init_steps", "keyframe_steps") if profile != "splatslam" else ("steps",)
     for key in (
@@ -110,7 +124,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--allow-tracker-change",
         action="store_true",
-        help="Allow different SplatSLAM revisions and require matching depth backends",
+        help="Allow different SplatSLAM revisions or motion priors with the same depth backend",
     )
     parser.add_argument(
         "--lag", type=int, default=30, help="Local motion interval in replay frames (default 30)"

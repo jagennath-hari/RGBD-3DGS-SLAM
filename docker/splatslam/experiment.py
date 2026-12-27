@@ -121,15 +121,24 @@ def train(args, run, report):
     monogs = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if monogs else 0
     mapper = OnlineMapper(
-        monogs=monogs, keyframe_steps=extra, joint_window=args.profile == "monogs-window"
+        monogs=monogs,
+        keyframe_steps=extra,
+        joint_window=args.profile == "monogs-window",
+        seed_spacing=args.seed_spacing,
+        rotation_keyframes=args.rotation_keyframes,
     )
-    tracker = MapTracker(args.tracking_steps, monogs=monogs)
+    tracker = MapTracker(args.tracking_steps, monogs=monogs, motion_prior=args.motion_prior)
     init_steps = 1050 if monogs else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
     report.update(
         seed=42,
         profile=args.profile,
+        motion_prior=bool(tracker.motion_prior),
+        motion_mode=tracker.motion_prior,
+        motion_weight=tracker.motion_weight,
+        seed_spacing=mapper.seed_spacing,
+        rotation_keyframes=mapper.rotation_keyframes,
         exposure_adjustment=False,
         bundle_adjustment=False,
         init_steps=init_steps,
@@ -230,6 +239,9 @@ def main():
     parser.add_argument(
         "--profile", choices=["splatslam", "monogs", "monogs-window"], default="splatslam"
     )
+    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized"])
+    parser.add_argument("--seed-spacing", type=int, default=8)
+    parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--tracking-steps", type=int)

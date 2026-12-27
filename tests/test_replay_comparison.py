@@ -116,6 +116,24 @@ class ReplayComparisonTest(unittest.TestCase):
             (b / "metrics.json").write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "Different keyframe_steps"):
                 compare(a, b)
+            report.update(keyframe_steps=150, seed_spacing=8, motion_prior=True)
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different motion_prior"):
+                compare(a, b)
+            self.assertEqual(compare(a, b, allow_tracker_change=True)["frames"], 32)
+            (a / "metrics.json").write_text(json.dumps(report))
+            report.update(motion_mode="smooth")
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different motion_prior"):
+                compare(a, b)
+            report["seed_spacing"] = 6
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different seed_spacing"):
+                compare(a, b, allow_tracker_change=True)
+            report.update(seed_spacing=8, rotation_keyframes=True)
+            (b / "metrics.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "Different rotation_keyframes"):
+                compare(a, b, allow_tracker_change=True)
 
 
 if __name__ == "__main__":

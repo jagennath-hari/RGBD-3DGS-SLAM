@@ -10,7 +10,7 @@ be compared directly with this replay.
 ## Scope and checkout
 
 The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
-at [180effe](https://github.com/jagennath-hari/SplatSLAM/tree/180effedf1a65f0a4b6af1e19ce921099a0c2a73).
+at [adeeb50](https://github.com/jagennath-hari/SplatSLAM/tree/adeeb5054e9693553f41d1d123869261326bbf42).
 It adds an online mapper and a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
 at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
 identifies the project as MIT licensed. This revision has no standalone license file.
@@ -48,7 +48,7 @@ calibration files or MonoGS prediction cache are read.
 
 The design draws on [MonoGS pose tracking](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_frontend.py#L140-L209)
 and its [RGB-D tracking loss](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/slam_utils.py#L87-L121).
-The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/180effedf1a65f0a4b6af1e19ce921099a0c2a73/gaussian_splatting_slam/raster_tracking.py)
+The [SplatSLAM tracker](https://github.com/jagennath-hari/SplatSLAM/blob/adeeb5054e9693553f41d1d123869261326bbf42/gaussian_splatting_slam/raster_tracking.py)
 runs before each mapping update after initialization.
 
 1. Define the origin at the first camera. Start the next pose at the previous
@@ -78,7 +78,7 @@ relocalization or live ROS ingestion.
 
 ### Map updates
 
-The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/180effedf1a65f0a4b6af1e19ce921099a0c2a73/gaussian_splatting_slam/online.py)
+The [incremental mapper](https://github.com/jagennath-hari/SplatSLAM/blob/adeeb5054e9693553f41d1d123869261326bbf42/gaussian_splatting_slam/online.py)
 uses the fork's metric Splatfacto model, Gaussian learning rates and RGB-D
 objective. A causal update loop replaces the original full-dataset sampler
 and periodic split callbacks.
@@ -122,7 +122,7 @@ python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
 
 ### Freiburg 3 office results
 
-See the [MonoGS profile evaluation](monogs-profile.md) for the latest
+See the [motion and density experiments](monogs-optimization.md) for the latest
 image quality, offline trajectory errors, repeatability and latency measurements.
 The results below use earlier revisions.
 

@@ -87,6 +87,9 @@ the last frame. Frame selection and computation are independent.
 | `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
 | `--frames` | All | Optional limit for a short debug replay |
 | `--profile` | `splatslam` | Use `monogs-window` for full-resolution tracking and joint keyframe updates, or `monogs` for single-view replay |
+| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. |
+| `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
+| `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Defaults to 100 for both keyframe profiles. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In both keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
@@ -98,6 +101,11 @@ Use `./scripts/start-splatslam.sh --profile monogs-window` for the
 profiles enable `--fixed-camera` and require per-frame budgets, so
 `--steps` is unavailable in these modes. All profiles leave exposure and
 previous poses unchanged.
+
+See the [motion and map density experiments](../docs/monogs-optimization.md)
+for the accuracy and timing tradeoffs. The motion prior uses only earlier
+poses estimated by Gaussian rasterization. Every pose after initialization
+still requires RGB and UniDepthV2 depth supervision.
 
 The first frame defines the world origin. Each later image gets one depth
 prediction and one output pose. At the default `--tracking-steps 12`, the

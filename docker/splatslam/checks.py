@@ -69,6 +69,38 @@ class MetricChecks(unittest.TestCase):
         rendered["accumulation"][4, 4] = 0
         self.assertEqual(len(candidates(camera, batch, rendered)[0]), 1)
 
+    def test_seed_spacing(self):
+        camera = make_view(self.pose, self.intrinsics, self.batch)
+        with self.assertRaisesRegex(ValueError, "spacing"):
+            OnlineMapper(seed_spacing=0)
+        for spacing in (6, 8):
+            mapper = OnlineMapper(monogs=True, joint_window=True, seed_spacing=spacing)
+            added, removed = mapper.extend(camera, self.batch)
+            expected = self.batch["image"][spacing // 2 :: spacing, spacing // 2 :: spacing]
+            self.assertEqual(added, expected.numel() // 3)
+            self.assertEqual(removed, 0)
+            self.assertEqual(mapper.model.num_points, added)
+
+    def test_keyframe_motion_prior(self):
+        for prior in ("last", None):
+            tracker = MapTracker(10, monogs=True, motion_prior=prior)
+            poses = []
+
+            def solve(model, initial, intrinsics, batch, iterations, *, motion_weight):
+                poses.append(initial.clone())
+                result = initial.clone()
+                result[0, 3] += 0.1
+                return result, {}
+
+            with patch("scene.track_monogs", side_effect=solve):
+                for stamp in range(3):
+                    tracker.update(None, stamp, self.intrinsics, self.batch)
+            self.assertEqual(len(poses), 2)
+            torch.testing.assert_close(poses[0], self.pose)
+            self.assertAlmostEqual(poses[1][0, 3].item(), 0.18 if prior else 0.1)
+            self.assertAlmostEqual(tracker.previous[0, 3].item(), 0.1)
+            self.assertAlmostEqual(tracker.pose[0, 3].item(), 0.28 if prior else 0.2)
+
     def test_rigid_prediction(self):
         tracker = MapTracker(1)
         tracker.previous = self.pose.clone()

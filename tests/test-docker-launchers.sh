@@ -24,7 +24,8 @@ for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth
     '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' \
     '--gpu -1' --cache '--build-only --check' '--profile bad' '--keyframe-steps 10' \
     '--profile monogs-window --mapping-steps 11' '--profile monogs-window --steps 9 --frames 4' \
-    '--profile monogs --steps 123 --frames 10' '--profile monogs --keyframe-steps 0' \
+    '--seed-spacing 0' '--seed-spacing 1.5' '--seed-spacing -2' '--motion-prior' '--motion-prior last' '--rotation-keyframes' \
+    '--profile monogs-window --motion-prior invalid' '--profile monogs --steps 123 --frames 10' '--profile monogs --keyframe-steps 0' \
     '--profile monogs --mapping-steps 5 --keyframe-steps 3' '--profile monogs --probe-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
@@ -81,6 +82,16 @@ grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq monogs-window
 grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 10
+grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 8
+if grep -Fxq -- --motion-prior "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --motion-prior regularized --profile monogs-window --rotation-keyframes --seed-spacing 6
+grep -Fxq -- --rotation-keyframes "$DOCKER_LOG"
+grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 6
+grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq regularized
+[[ $(grep -Fxc -- --motion-prior "$DOCKER_LOG") == 1 ]]
+[[ $(grep -Fxc -- --stride "$DOCKER_LOG") == 2 ]]
+if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
 for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do

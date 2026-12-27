@@ -1,8 +1,11 @@
 """Camera conventions and causal tracking against the last completed Gaussian map."""
 
+from collections import deque
+
 import torch
 import torch.nn.functional as F
 from nerfstudio.cameras.cameras import Cameras
+from scipy.spatial.transform import Rotation
 
 from gaussian_splatting_slam.raster_tracking import track, track_monogs
 
@@ -23,9 +26,31 @@ def make_view(pose, intrinsics, batch):
     ).to(pose.device)
 
 
+def predict_motion(history, stamp):
+    """Extrapolate average translation and rotation from accepted raster poses."""
+    first_time, first = history[0]
+    last_time, last = history[-1]
+    # Limit extrapolation to two typical frame intervals after a gap.
+    fraction = 0.8 * min((stamp - last_time) / (last_time - first_time), 2 / (len(history) - 1))
+    relative = last[:3, :3] @ first[:3, :3].T
+    rotvec = Rotation.from_matrix(relative.cpu().double().numpy()).as_rotvec()
+    increment = Rotation.from_rotvec(fraction * rotvec).as_matrix()
+    initial = last.clone()
+    initial[:3, :3] = last.new_tensor(increment) @ last[:3, :3]
+    initial[:3, 3] += fraction * (last[:3, 3] - first[:3, 3])
+    return initial
+
+
 class MapTracker:
-    def __init__(self, iterations, *, monogs=False):
+    def __init__(self, iterations, *, monogs=False, motion_prior=None):
         self.monogs = monogs
+        if motion_prior not in (None, "last", "smooth", "regularized"):
+            raise ValueError("Unknown motion prior")
+        if motion_prior and not monogs:
+            raise ValueError("The original tracker has a built-in motion prior")
+        self.motion_prior = motion_prior if monogs else "last"
+        self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
+        self.history = deque(maxlen=6)
         self.iterations = iterations
         self.pose = None
         self.previous = None
@@ -37,11 +62,11 @@ class MapTracker:
         if self.pose is None:
             pose = torch.eye(4, device=batch["image"].device)
             stats = {}
-        elif self.monogs:
-            pose, stats = track_monogs(model, self.pose, intrinsics, batch, self.iterations)
         else:
             initial = self.pose
-            if self.previous is not None:
+            if self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
+                initial = predict_motion(self.history, stamp)
+            elif self.motion_prior == "last" and self.previous is not None:
                 # Dampen the motion guess and re-orthogonalize to avoid accumulated
                 # scale/shear over long replays. Only raster residuals refine this guess.
                 # Compose T_now @ inverse(T_prev) @ T_now using the rigid
@@ -53,6 +78,14 @@ class MapTracker:
                 x = F.normalize(initial[:3, 0], dim=0)
                 z = F.normalize(torch.cross(x, initial[:3, 1], dim=0), dim=0)
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
-            pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+            if self.monogs:
+                weight = self.motion_weight if len(self.history) >= 2 else 0.0
+                pose, stats = track_monogs(
+                    model, initial, intrinsics, batch, self.iterations, motion_weight=weight
+                )
+            else:
+                pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+        if self.motion_prior in ("smooth", "regularized"):
+            self.history.append((stamp, pose))
         self.previous, self.pose, self.stamp = self.pose, pose, stamp
         return make_view(pose, intrinsics, batch), stats
