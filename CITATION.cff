@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "Please cite this project and Alessandro Potenza's original SplatSLAM implementation."
+message: "Please cite this project and SplatSLAM. For runs using UniDepthV2, please also cite the UniDepth and UniDepthV2 papers."
 title: "RGBD-3DGS-SLAM"
 authors:
   - family-names: "Hari"
@@ -15,3 +15,29 @@ references:
     year: 2024
     repository-code: "https://github.com/alepot55/SplatSLAM"
     notes: "Bachelor's thesis, Sapienza University of Rome"
+  - type: conference-paper
+    title: "UniDepth: Universal Monocular Metric Depth Estimation"
+    authors:
+      - {family-names: Piccinelli, given-names: Luigi}
+      - {family-names: Yang, given-names: Yung-Hsu}
+      - {family-names: Sakaridis, given-names: Christos}
+      - {family-names: Segu, given-names: Mattia}
+      - {family-names: Li, given-names: Siyuan}
+      - {family-names: Van Gool, given-names: Luc}
+      - {family-names: Yu, given-names: Fisher}
+    collection-title: "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)"
+    year: 2024
+  - type: article
+    journal: "arXiv"
+    title: "UniDepthV2: Universal Monocular Metric Depth Estimation Made Simpler"
+    authors:
+      - {family-names: Piccinelli, given-names: Luigi}
+      - {family-names: Sakaridis, given-names: Christos}
+      - {family-names: Yang, given-names: Yung-Hsu}
+      - {family-names: Segu, given-names: Mattia}
+      - {family-names: Li, given-names: Siyuan}
+      - {family-names: Abbeloos, given-names: Wim}
+      - {family-names: Van Gool, given-names: Luc}
+    year: 2025
+    doi: "10.48550/arXiv.2502.20110"
+    url: "https://arxiv.org/abs/2502.20110"
