@@ -34,7 +34,7 @@ WORKDIR /opt/inference
 ENTRYPOINT ["python", "-u", "predict.py"]
 
 FROM unidepth-base AS unidepth
-COPY docker/splatslam/predict.py docker/splatslam/stream.py \
+COPY docker/splatslam/ros_entry.sh docker/splatslam/ros_*.py docker/splatslam/predict.py docker/splatslam/stream.py \
      docker/splatslam/trt_encoder.py docker/splatslam/benchmark.py docker/splatslam/cuda_graph.py ./
 USER 1000:1000
 
@@ -116,6 +116,22 @@ RUN source /tmp/releases.env && source /tmp/plotjuggler-versions.env \
     && unzip -q /downloads/streamer.zip -d /plugins \
     && test -f /plugins/ros2-topic-subscriber/dist/humble/libros2_stream_plugin-humble.pjros2
 
+# Standalone SplatSLAM viewer only needs ROS and the visualization plugins.
+FROM base AS splatslam-viewer
+ARG DEBIAN_FRONTEND=noninteractive
+RUN --mount=type=bind,from=downloads,source=/downloads,target=/downloads \
+    --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    --mount=type=bind,source=docker/install-viewer.sh,target=/tmp/install-viewer.sh \
+    bash /tmp/install-viewer.sh
+# The application seeds bundled extensions into the user's writable persistent
+# store before discovery. PJ3/Qt5 ROS plugins are not compatible with PJ4.
+COPY --from=downloads /plugins /opt/plotjuggler4/lib/plotjuggler/plugins
+COPY config/plotjuggler/splatslam.pj4.xml /opt/splatslam/layout.xml
+COPY docker/splatslam/viewer.sh /opt/splatslam/viewer.sh
+ENTRYPOINT ["bash", "/opt/splatslam/viewer.sh"]
+USER 1000:1000
+
 FROM runtime AS plotjuggler
 ARG DEBIAN_FRONTEND=noninteractive
 ARG USER_UID=1000
@@ -124,12 +140,8 @@ USER root
 RUN --mount=type=bind,from=downloads,source=/downloads,target=/downloads \
     --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-      /downloads/plotjuggler.deb \
-      libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-      libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-      libxcb-xkb1 libxkbcommon-x11-0 libdbus-1-3 \
-      ros-humble-rosbag2-cpp ros-humble-rosidl-typesupport-introspection-cpp
+    --mount=type=bind,source=docker/install-viewer.sh,target=/tmp/install-viewer.sh \
+    bash /tmp/install-viewer.sh
 # The application seeds bundled extensions into the user's writable persistent
 # store before discovery. PJ3/Qt5 ROS plugins are not compatible with PJ4.
 COPY --from=downloads /plugins /opt/plotjuggler4/lib/plotjuggler/plugins

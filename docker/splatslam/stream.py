@@ -1,4 +1,4 @@
-"""Fixed-size FR3 RGB and UniDepthV2 packets for the two Docker environments."""
+"""Fixed-size RGB and UniDepthV2 packets for the two Docker environments."""
 
 import struct
 

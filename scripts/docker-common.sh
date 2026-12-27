@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 # Shared by the MonoGS and SplatSLAM launchers.
 fail() { echo "Error: $*" >&2; exit 1; }
+# Return the exact TUM directory name shared by replay, audit and offline evaluation.
+tum_folder() {
+    case "$1" in
+        fr3-office) echo rgbd_dataset_freiburg3_long_office_household ;;
+        fr1-desk) echo rgbd_dataset_freiburg1_desk ;;
+        fr2-xyz) echo rgbd_dataset_freiburg2_xyz ;;
+        *) return 1 ;;
+    esac
+}
+
 # Download the sequence selected by a bundled TUM config. Extract into a temporary
 # directory so interrupted downloads never appear to be a ready dataset.
 tum_ready() {

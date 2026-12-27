@@ -20,8 +20,8 @@ Usage: scripts/start-splatslam.sh [options]
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
-  --tracking-steps N  Pose updates per frame after initialization (default 12)
-  --profile NAME splatslam (default), splatslam-keyframes, splatslam-window or splatslam-rgbd
+  --tracking-steps N  Maximum pose updates (100 for keyframe profiles, otherwise 12)
+  --profile NAME splatslam-rgbd (ROS default), splatslam (legacy replay default), splatslam-keyframes or splatslam-window
   --exposure     Fit per-camera RGB gain and bias in splatslam-window
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
@@ -36,11 +36,17 @@ Usage: scripts/start-splatslam.sh [options]
   --near-plane M Tracking near plane for keyframe profiles (0.01 or 0.2 metres)
   --seed-spacing N  Gaussian seed grid interval in pixels (default 8)
   --fixed-camera  Estimate one camera from the first five selected RGB images
-  --mapping-steps N   RGB-D updates per frame (default 4, plus 60 bootstrap updates)
+  --mapping-steps N   RGB-D updates per ordinary frame (1 for keyframe profiles, otherwise 4)
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --data DIR     Dataset parent (default data/, downloads TUM FR3 if missing)
+  --sequence NAME   fr3-office (default), fr1-desk or fr2-xyz
+  --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
+  --data DIR     Parent of TUM sequences (default data/, downloads missing sequences)
+  --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
+  --rgb-topic TOPIC  Live 640x480 RGB ROS 2 input instead of replay (implies --ros)
+  --viewer NAME  none (default) or plotjuggler (implies --ros)
+  --headless     Run without a display (default)
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -52,7 +58,12 @@ backend=
 gpu=0
 steps=
 tracking_steps=
-profile=splatslam
+profile=
+sequence=
+sequence_dir=
+rgb_topic=
+ros=0
+viewer=none
 prior=()
 rotation=()
 seed_spacing=8
@@ -72,6 +83,22 @@ cache_dir="$ROOT_DIR/.cache/splatslam"
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --ros) ros=1; shift ;;
+        --headless) viewer=none; shift ;;
+        --viewer)
+            [[ ${2:-} == none || ${2:-} == plotjuggler ]] || fail 'Select none or plotjuggler'
+            viewer=$2; shift 2 ;;
+        --sequence|--sequence-dir|--rgb-topic)
+            [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
+            [[ -z $sequence ]] || fail 'Select exactly one sequence or live RGB topic'
+            case "$1" in
+                --sequence)
+                    tum_folder "$2" >/dev/null || fail 'Unknown sequence (see --help)'
+                    sequence=$2 ;;
+                --sequence-dir) sequence=custom; sequence_dir=$2 ;;
+                --rgb-topic) sequence=live; rgb_topic=$2; ros=1 ;;
+            esac
+            shift 2 ;;
         --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
@@ -115,6 +142,20 @@ done
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
 [[ $seed_spacing =~ ^[1-9][0-9]*$ ]] || fail 'Seed spacing must be a positive integer'
+sequence=${sequence:-fr3-office}
+if [[ $sequence == custom ]]; then
+    tum_ready "$sequence_dir" rgb || fail 'Custom sequence requires rgb/ and rgb.txt'
+elif [[ $sequence == live ]]; then
+    [[ $start == 0 && $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
+    [[ $rgb_topic == /* && $rgb_topic != /splatslam/* ]] || fail 'Use an absolute input topic outside /splatslam/'
+fi
+if [[ $viewer == plotjuggler ]]; then ros=1; fi
+if ((ros)); then
+    [[ $action == train || $action == --build-only ]] || fail 'ROS requires replay or live mapping'
+    [[ $ROS_DOMAIN_ID =~ ^(0|[1-9][0-9]?)$ || $ROS_DOMAIN_ID =~ ^(1[0-9]{2}|2[0-2][0-9]|23[0-2])$ ]] || fail 'ROS_DOMAIN_ID must be 0 to 232'
+    profile=${profile:-splatslam-rgbd}
+fi
+profile=${profile:-splatslam}
 # Normalize historical CLI spellings before building either container command.
 case "$profile" in
     monogs) profile=splatslam-keyframes ;;
@@ -186,6 +227,12 @@ if ((${#comparison[@]} == 0)); then
         --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
         --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
 fi
+if [[ $viewer == plotjuggler ]]; then
+    source "$ROOT_DIR/scripts/splatslam-viewer-common.sh"
+    build_only=false
+    if [[ $action == --build-only ]]; then build_only=true; fi
+    prepare_viewer "$build_only" "$ROOT_DIR/.cache/splatslam-viewer"
+fi
 [[ $action != --build-only ]] || exit 0
 
 mkdir -p -- "$cache_dir" "$depth_cache"
@@ -199,19 +246,52 @@ if [[ $action == --check ]]; then
     exec "${map_rgbd[@]}" "$image" python experiment.py --check "${profile_args[@]}" "${budget[@]}"
 fi
 
-mkdir -p -- "$data_dir" "$output_dir"
-sequence=rgbd_dataset_freiburg3_long_office_household
-ensure_tum_dataset "$data_dir" "$sequence" freiburg3 rgb
-dataset=$(realpath -- "$data_dir/$sequence")
+mkdir -p -- "$output_dir"
+if [[ $sequence != live ]]; then
+    if [[ $sequence != custom ]]; then
+        mkdir -p -- "$data_dir"
+        folder=$(tum_folder "$sequence")
+        family=${folder#rgbd_dataset_}
+        family=${family%%_*}
+        ensure_tum_dataset "$data_dir" "$folder" "$family" rgb
+        sequence_dir="$data_dir/$folder"
+    fi
+    dataset=$(realpath -- "$sequence_dir")
+    predict+=(-v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro")
+fi
 selection=(--start "$start" --stride "$stride")
 [[ -z $frames ]] || selection+=(--frames "$frames")
-predict+=(-v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro")
 out=$(realpath -- "$output_dir")
 if ((${#comparison[@]})); then
     exec "${predict[@]}" -v "$out:/output" --entrypoint python "$depth_image" \
         -u benchmark.py "${comparison[@]}" "${selection[@]}"
 fi
-# Only the predictor sees RGB. The mapper reads a bounded binary pipe and has no dataset mount.
-"${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" "${selection[@]}" | \
-    "${map_rgbd[@]}" -i -v "$out:/output" \
-    "$image" python experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}"
+
+# Only the predictor sees RGB. The mapper reads a binary pipe and has no dataset mount.
+map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
+if ((ros)); then
+    # Only ROS participants share DDS networking. No GPU or dataset is passed to the publisher.
+    dds=(--network host --ipc host -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
+         -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" -e SPLATSLAM_ROS=1 --entrypoint bash)
+    predict+=("${dds[@]}" -e "SPLATSLAM_RGB_TOPIC=$rgb_topic" "$depth_image" ros_entry.sh predict.py)
+    map_rgbd+=(-e SPLATSLAM_ROS=1 --log-driver=none)
+    publish=(docker run --rm --init -i --user "$host_uid:$host_gid" --cap-drop=ALL
+             --security-opt=no-new-privileges "${dds[@]}" "$depth_image" ros_entry.sh ros_output.py)
+else
+    predict+=("$depth_image")
+fi
+predict+=(--backend "$backend" "${camera[@]}" "${selection[@]}")
+map_rgbd+=("$image" python experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}")
+if [[ $viewer == plotjuggler ]]; then
+    launch_viewer
+fi
+if ((ros)); then
+    # Let the predictor send DONE on Ctrl-C, then drain both downstream pipes.
+    "${predict[@]}" | (trap '' INT; exec "${map_rgbd[@]}") | (trap '' INT; exec "${publish[@]}")
+else
+    "${predict[@]}" | "${map_rgbd[@]}"
+fi
+if [[ $viewer == plotjuggler ]]; then
+    echo 'SLAM finished. Close the viewer to exit.'
+    wait_for_viewer
+fi

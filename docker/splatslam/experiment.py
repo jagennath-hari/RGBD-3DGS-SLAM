@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import signal
 import subprocess
 import sys
 import tempfile
@@ -119,7 +120,7 @@ def evaluate(mapper, camera, batch, run):
     return metrics
 
 
-def train(args, run, report):
+def train(args, run, report, output):
     from gaussian_splatting_slam.online import OnlineMapper
 
     random.seed(42)
@@ -253,6 +254,10 @@ def train(args, run, report):
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
             report["unidepth_peak_allocated_mib"] = allocated / 2**20
+            if output:
+                from ros_output import write_update
+
+                write_update(output, entry, tracker.pose, mapper.model, total - free, before)
             i += 1
     if not i or (args.frames and i != args.frames):
         raise RuntimeError(f"Unexpected frame count {i}")
@@ -276,7 +281,7 @@ def train(args, run, report):
     report["sampled_device_peak_mib"] = peak / 2**20
 
 
-def main():
+def main(output=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
@@ -385,15 +390,31 @@ def main():
         "splatslam": os.environ["SPLATSLAM_REVISION"],
         "unidepth": os.environ["UNIDEPTH_REVISION"],
     }
-    run = Path(tempfile.mkdtemp(prefix="fr3-online-", dir="/output"))
+    sequence = os.environ.get("SPLATSLAM_SEQUENCE", "fr3-office")
+    if not sequence or Path(sequence).name != sequence or sequence in (".", ".."):
+        raise ValueError("Invalid sequence name")
+    report["sequence"] = sequence
+    report["ros2"] = output is not None
+    prefix = "fr3" if sequence == "fr3-office" else sequence
+    run = Path(tempfile.mkdtemp(prefix=f"{prefix}-online-", dir="/output"))
     print(f"Starting online mapping in {run}")
     with (run / "packages.txt").open("w") as packages:
         subprocess.run(["pip", "freeze", "--all"], check=True, stdout=packages)
-    train(args, run, report)
+    train(args, run, report, output)
     summary = json.dumps(report, allow_nan=False, indent=2)
     (run / "metrics.json").write_text(summary + "\n")
     print(summary, f"\nResults in {run}")
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("SPLATSLAM_ROS") == "1":
+        if os.environ.get("SPLATSLAM_SEQUENCE") == "live":
+            # Let the camera handle Ctrl-C. Drain complete frames and save the final map.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # Only the framed stream reaches the ROS bridge, including with native logging.
+        with os.fdopen(os.dup(1), "wb") as stream:
+            os.dup2(2, 1)
+            main(stream)
+            stream.write(b"DONE")
+    else:
+        main()

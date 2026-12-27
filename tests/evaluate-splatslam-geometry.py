@@ -1,4 +1,4 @@
-"""Offline depth and surface scores for completed Freiburg 3 office maps."""
+"""Offline depth and surface scores for completed TUM RGB-D maps."""
 
 import argparse
 import json
@@ -11,13 +11,41 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 trajectory = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-trajectory.py")))
-# Registered Freiburg 3 office camera, MonoGS/configs/rgbd/tum/fr3_office.yaml.
-CAMERA = (535.4, 539.2, 320.1, 247.6)
+# Offline TUM RGB-D reference cameras. Depth images are registered to the RGB sensor.
+# Parameters follow configs/rgbd/tum/{fr1_desk,fr2_xyz,fr3_office}.yaml in the reference.
+CAMERAS = {
+    "fr1-desk": (
+        (517.306408, 516.469215, 318.643040, 255.313989),
+        (0.262383, -0.953104, -0.005358, 0.002628, 1.163314),
+    ),
+    "fr2-xyz": (
+        (520.90862, 521.007327, 325.141442, 249.701764),
+        (0.2312, -0.7849, -0.0033, -0.0001, 0.9172),
+    ),
+    "fr3-office": ((535.4, 539.2, 320.1, 247.6), None),
+}
 DEPTH_SCALE = 5000.0
 TIME_LIMIT = 0.010
 GRID = 4
 VOXEL = 0.02
 MIN_VIEWS = 3
+
+
+def reference_camera(sequence):
+    """Map raw TUM pixels to their corresponding undistorted pinhole coordinates."""
+    if sequence not in CAMERAS:
+        raise ValueError("No registered reference camera for this sequence")
+    intrinsics, distortion = CAMERAS[sequence]
+    if distortion is None:
+        return intrinsics, None
+
+    import cv2
+
+    fx, fy, cx, cy = intrinsics
+    k = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]])
+    pixels = np.dstack(np.meshgrid(np.arange(640), np.arange(480))).astype(np.float32)
+    pinhole = cv2.undistortPoints(pixels.reshape(-1, 1, 2), k, np.array(distortion), P=k)
+    return intrinsics, pinhole.reshape(pixels.shape)
 
 
 def match_depth(rgb, depth):
@@ -67,11 +95,14 @@ class DepthErrors:
         )
 
 
-def backproject(z, intrinsics, pose):
+def backproject(z, intrinsics, pose, pinhole=None):
     fx, fy, cx, cy = intrinsics
     v, u = np.nonzero((z > 0) & np.isfinite(z))
     depth = z[v, u]
-    xyz = np.column_stack(((u * GRID - cx) * depth / fx, (v * GRID - cy) * depth / fy, depth))
+    u, v = u * GRID, v * GRID
+    if pinhole is not None:
+        u, v = pinhole[v, u].T
+    xyz = np.column_stack(((u - cx) * depth / fx, (v - cy) * depth / fy, depth))
     return xyz @ pose[:3, :3].T + pose[:3, 3]
 
 
@@ -124,7 +155,9 @@ def evaluate(run, dataset, stride):
     from scene import make_view
 
     images = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-images.py")))
-    model, rows, *_ = images["load_map"](run, dataset)
+    model, rows, _, _, report, _ = images["load_map"](run, dataset)
+    sequence = report.get("sequence", "fr3-office")
+    reference_k, pinhole = reference_camera(sequence)
     times = np.array([r["timestamp"] for r in rows])
     poses = np.array([r["world_from_cv"] for r in rows])
     stamps, files = np.loadtxt(dataset / "depth.txt", dtype=str, ndmin=2).T
@@ -162,12 +195,16 @@ def evaluate(run, dataset, stride):
         with Image.open(dataset / path) as image:
             raw = np.asarray(image)
         if raw.shape != (480, 640) or raw.dtype.kind not in "iu" or raw.itemsize < 2:
-            raise ValueError("Expected 16-bit Freiburg 3 depth")
+            raise ValueError("Expected 16-bit 640 x 480 TUM depth")
         target = raw.astype(np.float32) / DEPTH_SCALE
         camera = rows[r]["intrinsics"]
         predicted = render(poses[r], camera)
         local.add(target, predicted)
-        global_depth = render(inverse @ pose, CAMERA)
+        global_depth = render(inverse @ pose, reference_k)
+        if pinhole is not None:
+            import cv2
+
+            global_depth = cv2.remap(global_depth, pinhole, None, cv2.INTER_NEAREST)
         aligned.add(target, global_depth)
         # Bin by sensor depth so each run has the same denominator in every band.
         for errors, mask in zip(
@@ -176,12 +213,13 @@ def evaluate(run, dataset, stride):
             errors.add(target[mask], global_depth[mask])
         sensor = target[::GRID, ::GRID]
         visible = np.where(sensor > 0, predicted[::GRID, ::GRID], 0)
-        measured.add(backproject(sensor, CAMERA, pose))
+        measured.add(backproject(sensor, reference_k, pose, pinhole))
         reconstructed.add(backproject(visible, camera, transform @ poses[r]))
         if i % 250 == 0:
             print(f"{run.name} scored {i}/{len(dep)} pairs", file=sys.stderr)
     return dict(
         run=run.name,
+        sequence=sequence,
         rgb_frames=len(times),
         depth_frames=len(stamps),
         matched=matched,

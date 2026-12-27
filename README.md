@@ -1,34 +1,47 @@
 # RGBD-3DGS-SLAM
-RGBD-3DGS-SLAM is a sophisticated SLAM system that employs 3D Gaussian Splatting (3DGS) from Guassian Splatting SLAM (MonoGS) for precise point cloud and visual odometry estimations. It leverages neural network Universal Monocular Metric Depth Estimation (UniDepthV2) to infer depth and camera intrinsics from RGB images, and can also utilize additional camera information and depth maps if available. The system outputs high-quality point clouds and visual odometry data, making RGBD-3DGS-SLAM a versatile tool for a wide range of applications in robotics and computer vision.
 
-<div align="center">
-    <img src="assets/plotjuggler4_slam_map.png" alt="PlotJuggler showing the SLAM map, camera trajectory, RGB input and predicted depth" width="1000"/>
-    <p>SLAM map, trajectory, RGB input and UniDepth predictions in PlotJuggler.</p>
-</div>
+This branch runs [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
+with UniDepthV2, TensorRT and ROS 2 Humble. The only sensor input is
+**timestamped RGB**. UniDepthV2 predicts metric depth and camera intrinsics.
+Differentiable Gaussian rasterization estimates motion and optimizes the map.
+You can replay a dataset, subscribe to a camera, or run without ROS.
 
-## 🏁 Dependencies
+[![SplatSLAM on Freiburg 2 XYZ with ROS 2 map, camera poses, RGB input and predicted depth](assets/splatslam-fr2-dashboard.png)](docs/splatslam-viewer.md)
 
-Clone the repo and the submodules using 
+## Quick start
+
+Use Linux x86_64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
+Container Toolkit. Run as your regular user with Docker access.
+
+```bash
+git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+cd RGBD-3DGS-SLAM
+git submodule update --init -- SplatSLAM UniDepth
+./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr3-office
 ```
-git clone https://github.com/jagennath-hari/RGBD-3DGS-SLAM --recursive
-```
 
-Install the packages using
-```
-cd RGBD-3DGS-SLAM && chmod +x install.sh && source ./install.sh
-```
+The first run builds the images, downloads missing weights and data, and builds
+a TensorRT plan on your GPU. The command processes every RGB timestamp.
+**For an independent benchmark**, run `./scripts/validate-splatslam.sh` instead
+of the last command. It also checks CUDA, samples GPU memory, audits the saved
+trajectory and produces an offline quality report. See the
+[testing guide](docs/splatslam-validation.md).
 
-Or build from source using these libraries.
+| Task | Command |
+| --- | --- |
+| View the map and metrics | `git submodule update --init -- PlotJuggler` then `./scripts/start-splatslam.sh --viewer plotjuggler` |
+| Publish a replay to ROS 2 | `./scripts/start-splatslam.sh --ros --sequence fr1-desk` |
+| Track a live 640 × 480 camera | `./scripts/start-splatslam.sh --rgb-topic /camera/image_raw` |
+| Replay another dataset | `./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr2-xyz` |
+| Replay a custom RGB index | `./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence-dir /path/to/sequence` |
+| Export Gaussian PLY and both TUM trajectories | `./scripts/evaluate-splatslam.sh export "$run"` |
+| Score a full dataset run and export | `./scripts/evaluate-splatslam.sh all "$run"` |
 
-1) PyTorch ([Official Link](https://pytorch.org/)).
-2) MonoGS ([Official Link](https://github.com/muskie82/MonoGS)).
-3) UniDepth ([Official Link](https://github.com/lpiccinelli-eth/UniDepth)).
-4) RoboStack ROS 2 Humble ([Offical Link](https://robostack.github.io/GettingStarted.html)).
-
-There is also enviroment.yml file, you can install or use as a reference using
-```
-conda env create -f environment.yml
-```
+Set `run` to the completed host run directory under `output/splatslam/`.
+See [ROS topics and input format](docker/README.md#ros-2-and-camera-input),
+[PlotJuggler](docs/splatslam-viewer.md) and
+[export and evaluation](docs/splatslam-evaluation.md).
+Only offline scoring uses reference poses and sensor depth.
 
 ## Online SplatSLAM in Docker
 
@@ -42,18 +55,9 @@ mapper inserts, optimizes and prunes Gaussians. Every optimization step uses
 RGB and predicted depth. No calibration file, sensor depth or ground-truth
 trajectory is mounted.
 
-On Linux x86_64 with Docker, Buildx and NVIDIA Container Toolkit, run the following.
-
-```bash
-git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh
-```
-
-The default replay processes the entire Freiburg 3 office sequence from
-the first frame through the last. See `output/splatslam/fr3-online-*/` for
-`map.pt`, `trajectory.jsonl`, `metrics.json` and RGB/depth comparisons.
-This is incremental dataset replay. The ROS 2 launchers below still run MonoGS.
+Each replay writes `map.pt`, `trajectory.jsonl`, `metrics.json` and
+RGB/depth comparisons to a unique output directory. The ROS publisher
+and standalone dashboard run independently of MonoGS.
 The online launcher defaults to `trt-tuned-graph`. It uses TensorRT for
 the UniDepthV2 transformer blocks and a CUDA graph for metric depth and
 camera prediction. The first run builds a plan on the selected GPU. Use
@@ -74,8 +78,8 @@ This [SplatSLAM preset](docs/monogs-native.md) estimates exposure and
 jointly refines up to three recent camera poses with the Gaussian map.
 The first camera anchors the world frame. The output preserves each
 tracking estimate and all later revisions for offline scoring. All
-SplatSLAM profiles run independently of MonoGS. Omitting `--profile`
-still selects `splatslam`.
+SplatSLAM profiles run independently of MonoGS. ROS runs default to
+`splatslam-rgbd`. Non-ROS runs retain the earlier `splatslam` default.
 
 Run `./scripts/start-splatslam.sh --profile splatslam-window` for the
 [configurable joint window](docs/monogs-profile.md). It estimates a
@@ -110,7 +114,41 @@ See the [earlier MonoGS comparison](docs/monogs-comparison.md),
 [Docker guide](docker/README.md#online-splatslam) and
 [online mapper design](docs/splatslam.md#incremental-rgb-d-mapping).
 
-## Docker deployment
+## Separate MonoGS comparison stack
+
+The following setup, figures and launchers describe the original MonoGS
+backend. The SplatSLAM quick start above needs only its two listed submodules.
+
+<div align="center">
+    <img src="assets/plotjuggler4_slam_map.png" alt="PlotJuggler showing the SLAM map, camera trajectory, RGB input and predicted depth" width="1000"/>
+    <p>SLAM map, trajectory, RGB input and UniDepth predictions in PlotJuggler.</p>
+</div>
+
+### MonoGS dependencies
+
+Clone the repo and the submodules using
+```
+git clone https://github.com/jagennath-hari/RGBD-3DGS-SLAM --recursive
+```
+
+Install the packages using
+```
+cd RGBD-3DGS-SLAM && chmod +x install.sh && source ./install.sh
+```
+
+Or build from source using these libraries.
+
+1) PyTorch ([Official Link](https://pytorch.org/)).
+2) MonoGS ([Official Link](https://github.com/muskie82/MonoGS)).
+3) UniDepth ([Official Link](https://github.com/lpiccinelli-eth/UniDepth)).
+4) RoboStack ROS 2 Humble ([Offical Link](https://robostack.github.io/GettingStarted.html)).
+
+There is also enviroment.yml file, you can install or use as a reference using
+```
+conda env create -f environment.yml
+```
+
+### MonoGS Docker deployment
 
 On Linux x86_64 with an NVIDIA GPU and Docker, run either sequence from the repo root:
 
@@ -205,7 +243,7 @@ python slam.py --config configs/rgbd/tum/fr3_office.yaml
 An online [Guassian Viewer](https://antimatter15.com/splat/) can be used to view the cloud in the `result` directory.
 
 
-## 📈 Running Real-Time using ROS 2
+## MonoGS with ROS 2
 To run using any camera you can leverage ROS 2 publisher-subscriber (DDS) protocol. A new config file `MonoGS/configs/live/ROS.yaml` will allow you to use ROS 2.
 
 You can change the topic names in the config file. An example given below.

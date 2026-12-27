@@ -3,6 +3,7 @@
 import argparse
 import os
 import time
+from contextlib import nullcontext
 from itertools import chain, islice
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def images(args):
                 raise ValueError(f"Expected a relative rgb/ path, got {name}")
             image = cv2.imread(str(Path("/data") / name))
             if image is None or image.shape != (HEIGHT, WIDTH, 3):
-                raise ValueError(f"Invalid Freiburg 3 RGB frame {name}")
+                raise ValueError(f"Invalid 640x480 RGB frame {name}")
             yield float(stamp), cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
@@ -96,8 +97,13 @@ def main(pipe):
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     count = 0
-    with torch.inference_mode():
-        stream = iter(images(args))
+    ros = nullcontext()
+    if os.environ.get("SPLATSLAM_ROS") == "1" and not args.check:
+        from ros_camera import Camera
+
+        ros = Camera(os.environ.get("SPLATSLAM_RGB_TOPIC"))
+    with torch.inference_mode(), ros as camera:
+        stream = camera.frames() if camera and camera.live else iter(images(args))
         fixed_k = None
         if args.fixed_camera:
             # Buffer only the initial observations. Reprocess them with
@@ -134,6 +140,8 @@ def main(pipe):
                     f"UniDepthV2 inference passed, depth {depth.shape}, estimated camera {intrinsics}"
                 )
                 return
+            if camera:
+                camera.publish(stamp, rgb, depth, intrinsics)
             free, total = torch.cuda.mem_get_info()
             write_frame(
                 pipe,

@@ -1,0 +1,90 @@
+# SplatSLAM dashboard in PlotJuggler
+
+![PlotJuggler displaying the SplatSLAM Gaussian centers, tracked camera poses, RGB input and predicted depth during Freiburg 2 XYZ replay](../assets/splatslam-fr2-dashboard.png)
+
+This screenshot shows the live ROS 2 topics during a TUM Freiburg 2 XYZ
+replay. A virtual X server rendered the dashboard with software OpenGL.
+The mapper and depth predictor used the GPU.
+
+Use a Linux X11 or XWayland desktop.
+Install `xauth` on the host and follow the [Docker prerequisites](../docker/README.md#online-splatslam).
+The viewer uses ROS 2 Humble inside Docker and runs independently of the mapper.
+Its build requires the PlotJuggler submodule for the pinned release version.
+
+To start the dashboard and replay together, use one terminal.
+
+```bash
+git submodule update --init -- PlotJuggler
+./scripts/start-splatslam.sh --viewer plotjuggler --sequence fr3-office
+```
+
+The viewer stays open for inspection when mapping ends. For separate
+processes, start the viewer in the first terminal.
+
+```bash
+git submodule update --init -- PlotJuggler
+./scripts/start-splatslam-viewer.sh
+```
+
+In the second terminal, publish the predictions and estimates during a replay.
+
+```bash
+./scripts/start-splatslam.sh --profile splatslam-rgbd --ros
+```
+
+For a live camera, replace `--ros` with `--rgb-topic /camera/image_raw`
+and supply the actual 640 × 480 RGB topic. The viewer only receives ROS
+messages. It has no dataset, calibration or map file mounts. You can close
+the viewer and continue mapping, or keep it open when the replay ends.
+
+## Reading the dashboard
+
+* **SplatSLAM map and images** shows the colored Gaussian centers from
+  `/splatslam/points`, camera poses from `/splatslam/path`, RGB input
+  and predicted metric depth. The default depth range is 0–5 m.
+  The point cloud shows centers and colors without splat compositing.
+* **Performance and mapping** shows device memory in MiB, FPS, inference,
+  tracking and mapping latency, tracking and weighted depth losses,
+  Gaussian count, removals per frame, frame index and keyframe count.
+  These live losses are optimizer diagnostics. Use offline evaluation
+  to measure trajectory error and reconstruction quality.
+* **Estimated camera path** plots X against Z in metres in the initial
+  camera frame. The `x` and `y` fields of `/splatslam/trajectory_xy`
+  carry those coordinates. The online path preserves each tracking
+  estimate. Saved runs include later camera revisions for offline scoring.
+
+The performance tab uses the following colors where several curves share a plot.
+
+| Plot | Curves |
+| --- | --- |
+| Stage latency | Blue for inference, orange for tracking, teal for mapping |
+| Losses | Purple for tracking, green for weighted depth |
+| Gaussians | Gold for map size, green for removals per frame |
+| Progress | Blue for frame index, orange for keyframe count |
+
+The dashboard starts with the source panel collapsed. Use the left-panel
+toggle near the top right to inspect subscriptions. The initial orbit
+centers the map 1.1 m along the first camera's optical axis. Adjust the
+orbit and zoom to fit larger scenes.
+
+The [layout](../config/plotjuggler/splatslam.pj4.xml) uses a 120-second
+rolling buffer and message arrival time. The prediction and mapping nodes
+run separately, so the latest image can lead the latest pose. The path
+message contains up to 4,096 recent poses. Use `trajectory.jsonl` for
+the full sequence.
+
+![Live SplatSLAM stage times, tracking and depth losses, memory, Gaussian pruning and frame counts during Freiburg 2 XYZ replay](../assets/splatslam-fr2-metrics.png)
+
+## Troubleshooting
+
+The viewer joins the host network and IPC namespace for ROS discovery.
+Use the same `ROS_DOMAIN_ID` and `RMW_IMPLEMENTATION` in both terminals.
+Empty layers during discovery are expected until the first messages
+arrive. If they stay empty, check that the mapper uses `--ros` or
+`--rgb-topic` and that the Stream panel shows **ROS 2 Topic Subscriber**.
+
+Use `./scripts/start-splatslam-viewer.sh --build-only` on machines without
+a display. The viewer stores settings and plugins under
+`.cache/splatslam-viewer`. Use `--cache DIR` for a separate configuration.
+Run `python3 tests/test-splatslam-viewer.py` to check that all dashboard
+layers and plots match the published topic contract without starting ROS.

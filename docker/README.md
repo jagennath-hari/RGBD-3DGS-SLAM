@@ -4,7 +4,8 @@ Linux x86_64 with an NVIDIA GPU. Install Docker Engine with Buildx and the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
 on the host. Run the launcher as your regular user with Docker access, without
 sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
-needed. A compatible NVIDIA driver is required to run SLAM.
+needed for mapping. Validation and offline evaluation use host Python 3.
+A compatible NVIDIA driver is required to run SLAM.
 
 There are two independent multi-stage builds. [SplatSLAM](#online-splatslam)
 uses CUDA 11.8 and Nerfstudio for incremental mapping. The MonoGS stack
@@ -21,8 +22,8 @@ Only the SplatSLAM and UniDepth submodules are required for this launcher.
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --check
-./scripts/start-splatslam.sh
+./scripts/start-splatslam.sh --check --profile splatslam-rgbd
+./scripts/start-splatslam.sh --profile splatslam-rgbd
 ```
 
 The launcher builds two images. The `unidepth` target in the
@@ -68,13 +69,75 @@ local plan to rebuild after a load failure. There is no silent fallback.
 See [the precision study](../docs/unidepth-precision.md) for the other profiles,
 operation group tests and full replay results.
 
-The launcher reads only `rgb.txt` and `rgb/` from
-`data/rgbd_dataset_freiburg3_long_office_household`. An RGB-only copy is
-sufficient. If the directory is missing, the launcher downloads the TUM
-archive (about 1.5 GB) using tar and curl or wget. Only the two RGB inputs
-are mounted read-only in the prediction container. Set `--data` to the dataset
-parent. Use native 640 × 480 Freiburg 3 office images. The predictor
-receives no calibration or poses.
+### Datasets
+
+Select a TUM sequence with `--sequence`. The launcher downloads missing
+archives under `data/`. Change that parent with `--data DIR`.
+
+| Name | Folder | RGB frames |
+| --- | --- | ---: |
+| `fr3-office` (default) | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
+| `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
+| `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
+
+For a custom sequence use `--sequence-dir DIR` with 640 × 480 images in
+`DIR/rgb/` and a `DIR/rgb.txt` containing increasing timestamps in seconds
+and relative image paths. Blank lines and comments beginning with # are allowed.
+
+```text
+0.000000 rgb/000000.png
+0.033333 rgb/000001.png
+```
+
+Only the RGB folder and index are mounted read-only into the predictor.
+The mapper receives the resulting stream over stdin. A local RGB-only copy
+works even if the TUM archive also contains reference depth and poses.
+
+### ROS 2 and camera input
+
+```bash
+# Publish a complete RGB replay
+./scripts/start-splatslam.sh --ros --sequence fr3-office
+
+# Or subscribe to a live sensor_msgs/msg/Image
+./scripts/start-splatslam.sh --rgb-topic /camera/image_raw
+```
+
+Both commands select `splatslam-rgbd` by default. The predictor accepts
+`rgb8` and `bgr8` at 640 × 480 with strictly increasing header timestamps.
+Use a fixed lens. The first five observations estimate intrinsics.
+There is no live dataset mount or subscription to calibration, poses or depth.
+The input subscription uses best effort and a queue of one to bound latency.
+A fast live source can drop frames. Dataset replay processes all frames
+unless explicitly subsampled. Stop a live recording with Ctrl-C and let
+the mapper finish writing the run, or set `--frames N`.
+
+For ROS, two containers share the host network and IPC namespace for Fast DDS.
+They use the UniDepth image for camera input and a separate CPU publisher
+that reads the mapper's binary output. The mapper has no DDS connection.
+Set the same `ROS_DOMAIN_ID` in all terminals. The default is 0.
+Use `--viewer plotjuggler` to launch the dashboard and enable publishing
+together, or run the [standalone viewer](../docs/splatslam-viewer.md)
+before the replay. The optional viewer requires the PlotJuggler submodule,
+a local X11 or XWayland display and xauth.
+
+| Topic | ROS 2 type | Content |
+| --- | --- | --- |
+| `/splatslam/rgb` | sensor_msgs/Image | RGB8 input |
+| `/splatslam/depth` | sensor_msgs/Image | Predicted axial depth in metres, 32FC1 |
+| `/splatslam/camera_info` | sensor_msgs/CameraInfo | Estimated intrinsics |
+| `/splatslam/odom` | nav_msgs/Odometry | Camera pose, no velocity estimate |
+| `/tf` | tf2_msgs/TFMessage | `map` to `splatslam_camera_optical` |
+| `/splatslam/path` | nav_msgs/Path | Up to 4,096 recent online poses |
+| `/splatslam/points` | sensor_msgs/PointCloud2 | Colored Gaussian centers, every fifth frame and on keyframes |
+| `/splatslam/trajectory_xy` | geometry_msgs/Point | Camera X and Z projected onto plot axes |
+| `/splatslam/metrics/*` | std_msgs/Float64 | Frame rate, stage timings, losses, counts and device memory |
+
+The map axes coincide with the first optical frame (right, down, forward).
+The pose published for each frame includes any adjustment made to it in
+that step. Later revisions of older poses are recorded in the trajectory
+log. Use the final TUM export for the revised path. Synchronize images and
+poses by header stamp. Prediction can run ahead of mapping.
 
 ### Full sequence and optimization budgets
 
@@ -86,7 +149,7 @@ the last frame. Frame selection and computation are independent.
 | `--start` | 0 | First RGB row, counting from zero after comments |
 | `--stride` | 1 | Distance between selected rows. A stride of 3 selects rows 0, 3, 6 and so on. Skipping frames makes tracking harder. |
 | `--frames` | All | Optional limit for a short debug replay |
-| `--profile` | `splatslam` | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
+| `--profile` | `splatslam-rgbd` with ROS, `splatslam` otherwise | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
 | `--exposure` | On in `splatslam-rgbd` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `splatslam-window`. |
 | `--local-ba` | On in `splatslam-rgbd` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `splatslam-window`. |
 | `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. |
@@ -107,7 +170,7 @@ the last frame. Frame selection and computation are independent.
 All SplatSLAM profiles run without MonoGS. The launcher still accepts
 `monogs-native`, `monogs-window` and `monogs` as aliases for
 `splatslam-rgbd`, `splatslam-window` and `splatslam-keyframes`, respectively.
-The default remains `splatslam`.
+Without ROS the default remains `splatslam`.
 
 Use `./scripts/start-splatslam.sh --profile splatslam-rgbd` to run the
 [benchmark preset](../docs/monogs-native.md) with exposure adjustment,
@@ -139,8 +202,7 @@ keeps the lowest supported loss. See the [tracking benchmarks](../docs/raster-tr
 
 With `--fixed-camera` the predictor buffers up to five images before the
 first mapping update. It processes those images again with the shared
-camera and uses its rays for every subsequent depth prediction. No images
-are skipped. Both tracker and mapper receive the same intrinsics. This
+camera and uses its rays for every subsequent depth prediction. The predictor replays every buffered image. Both tracker and mapper receive the same intrinsics. This
 mode assumes a fixed lens. See the [MonoGS comparison](../docs/monogs-comparison.md)
 for the evaluation protocol and accuracy results.
 
@@ -159,7 +221,7 @@ depth. The launcher accepts `--mode rgbd` for compatibility.
 ./scripts/start-splatslam.sh --tracking-steps 24 --mapping-steps 8
 ```
 
-Each run creates `output/splatslam/fr3-online-*/`. Change its parent with
+Each run creates `output/splatslam/<sequence>-online-*/` (prefix `fr3` for FR3). Change its parent with
 `--output`. Missing input, truncated packets or insufficient map coverage
 stop the run. The tracker has no fallback to external poses.
 
@@ -178,10 +240,11 @@ non-keyframe, in which case only the active window receives map updates. Depth a
 Coverage reports the fraction scored. These measurements cannot establish
 absolute depth or pose accuracy. See the [online design and measurements](../docs/splatslam.md#incremental-rgb-d-mapping).
 
-To evaluate a completed map against measured surfaces, set `run` to the
-SplatSLAM or MonoGS replay directory. This [offline evaluation](../docs/geometry-fr3.md)
-requires the full Freiburg 3 office dataset including depth and poses.
-It mounts those files read-only in a separate scoring container.
+Use [export and offline scoring](../docs/splatslam-evaluation.md) to create
+a Gaussian PLY, TUM trajectories, plots and a quality report. Set `run` to the
+completed run folder. The standalone geometry action requires a supported
+TUM dataset with reference depth and poses. These inputs are mounted
+read-only in a separate scoring container.
 
 ```bash
 ./scripts/evaluate-splatslam.sh geometry "$run" > "$run/geometry.json"

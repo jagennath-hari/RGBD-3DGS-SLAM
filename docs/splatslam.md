@@ -9,7 +9,7 @@ be compared directly with this replay.
 
 ## Scope and checkout
 
-The parent repository pins [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
+The earlier replay reviewed below pinned [Jagennath Hari's fork](https://github.com/jagennath-hari/SplatSLAM)
 at [adeeb50](https://github.com/jagennath-hari/SplatSLAM/tree/adeeb5054e9693553f41d1d123869261326bbf42).
 It adds an online mapper and a metric plugin to [Alessandro Potenza's original SplatSLAM](https://github.com/alepot55/SplatSLAM)
 at `a2c79d0`. The [upstream README](https://github.com/alepot55/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#citation)
@@ -27,7 +27,8 @@ A recursive clone includes it automatically. The parent records a commit, so
 updating the fork's `main` alone leaves this checkout unchanged. Make future
 mapper changes on a branch in the fork, publish those commits there, then advance
 the parent pointer. Keep Docker, dataset adapters and evaluation in the parent.
-The current [launcher](../scripts/start.sh) still starts MonoGS.
+Use the [SplatSLAM launcher](../scripts/start-splatslam.sh) for replay or ROS.
+The [comparison launcher](../scripts/start.sh) starts MonoGS.
 
 ## Incremental RGB-D mapping
 
@@ -74,7 +75,8 @@ runs before each mapping update after initialization.
 There is no optical flow, PnP or supplied-pose fallback. Camera intrinsics and
 metric scale are predictions. Their errors can accumulate as drift. The current
 implementation does not perform loop closure, global pose refinement,
-relocalization or live ROS ingestion.
+or relocalization. [Live ROS 2 ingestion](../docker/README.md#ros-2-and-camera-input)
+is now available in the parent launcher.
 
 ### Map updates
 

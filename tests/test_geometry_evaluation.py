@@ -38,6 +38,15 @@ class GeometryEvaluationTest(unittest.TestCase):
         points = geometry["backproject"](z, (4, 8, 2, 0), pose)
         np.testing.assert_allclose(points, [[1, 3, 5], [-1, 0, 7]])
 
+    def test_reference_projection_and_unknown_calibration(self):
+        select = geometry["reference_camera"]
+        self.assertEqual(select("fr3-office"), ((535.4, 539.2, 320.1, 247.6), None))
+        with self.assertRaises(ValueError):
+            select("custom")
+        lookup = np.array([[[0.5, 1.5]]])
+        points = geometry["backproject"](np.array([[2.0]]), (1, 1, 0, 0), np.eye(4), lookup)
+        np.testing.assert_allclose(points, [[1, 3, 2]])
+
     def test_voxel_support_counts_distinct_frames(self):
         surface = geometry["Surface"]()
         point = [-0.019, 0.011, 1.023]

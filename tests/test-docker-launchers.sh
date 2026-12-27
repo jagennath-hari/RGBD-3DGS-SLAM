@@ -22,7 +22,9 @@ chmod +x "$work/docker"
 cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
-for args in '--depth-backend unknown' '--probe-depth --check' '--benchmark-depth --probe-depth' \
+for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
+    '--sequence fr2-xyz --rgb-topic /camera/rgb' '--rgb-topic /rgb --stride 2' '--ros --check' \
+    '--sequence-dir /missing' '--ros --benchmark-depth' '--depth-backend unknown'  '--probe-depth --check' '--benchmark-depth --probe-depth' \
     '--probe-depth --depth-backend fp32' --unknown '--mode baseline' '--mode rgb' '--mode depth-init' \
     '--frames 0' '--stride 0' '--start -1' '--steps 2 --frames 3' '--steps 0' '--steps 30' \
     '--mapping-steps 0' '--tracking-steps 0' '--frames 3 --steps 6 --mapping-steps 2' \
@@ -47,6 +49,13 @@ if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 grep -Fxq build "$DOCKER_LOG"
 if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
+if [[ -f "$root/PlotJuggler/versions.env" ]]; then
+    "$launcher" --viewer plotjuggler --build-only
+    grep -Fxq splatslam-viewer "$DOCKER_LOG"
+    [[ $(grep -Fxc build "$DOCKER_LOG") == 3 ]]
+    if grep -Eq '^(run|runtime|plotjuggler)$' "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+fi
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
 grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
@@ -64,6 +73,30 @@ if grep -Eq '^(--fixed-camera|FIXED_CAMERA=1)$' "$DOCKER_LOG"; then exit 1; fi
 for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
     grep -Fxq -- "${pair#* }" "$DOCKER_LOG"
+done
+: > "$DOCKER_LOG"
+# ROS input must not mount any dataset, even if --data is supplied.
+ROS_DOMAIN_ID=57 "$launcher" "${paths[@]}" --rgb-topic /camera/color --frames 12
+for arg in SPLATSLAM_SEQUENCE=live SPLATSLAM_RGB_TOPIC=/camera/color splatslam-rgbd ros_output.py; do
+    grep -Fxq -- "$arg" "$DOCKER_LOG"
+done
+[[ $(grep -Fxc run "$DOCKER_LOG") == 3 && $(grep -Fxc ROS_DOMAIN_ID=57 "$DOCKER_LOG") == 2 ]]
+if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
+grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
+grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
+grep -Fxq -- ros_output.py "$DOCKER_LOG"
+for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+    : > "$DOCKER_LOG"
+    seq="$work/my data/rgbd_dataset_${spec#* }"
+    mkdir -p "$seq/rgb" "$seq/depth"
+    echo index > "$seq/rgb.txt"
+    echo index > "$seq/groundtruth.txt"
+    "$launcher" "${paths[@]}" --sequence "${spec% *}" --profile splatslam-rgbd
+    grep -Fxq "SPLATSLAM_SEQUENCE=${spec% *}" "$DOCKER_LOG"
+    grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
+    if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
@@ -154,7 +187,8 @@ grep -Fxq trt-mixed-depth "$DOCKER_LOG"
 mkdir -p "$scene/depth"
 run="$work/out/saved"
 mkdir -p "$run"
-for f in metrics.json map.pt trajectory.jsonl; do echo test > "$run/$f"; done
+echo '{}' > "$run/metrics.json"
+for f in map.pt trajectory.jsonl; do echo test > "$run/$f"; done
 evaluate="$root/scripts/evaluate-splatslam.sh"
 if "$evaluate" geometry "$run" --data "$work/my data" --cache "$work/cache" 2>/dev/null; then exit 1; fi
 for f in depth groundtruth; do echo index > "$scene/$f.txt"; done

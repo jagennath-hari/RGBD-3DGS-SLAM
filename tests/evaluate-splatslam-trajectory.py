@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 
-def load_run(run, *, final=False):
+def load_run(run, *, final=False, min_frames=3):
     run = Path(run)
     metrics = json.loads((run / "metrics.json").read_text())
     if not isinstance(metrics, dict):
@@ -19,13 +19,15 @@ def load_run(run, *, final=False):
     start, stride = metrics.get("start", 0), metrics.get("stride", 1)
     if (
         type(frames) is not int
-        or frames < 3
+        or frames < min_frames
         or type(start) is not int
         or start < 0
         or type(stride) is not int
         or stride < 1
     ):
-        raise ValueError("invalid frames, start or stride in metrics.json (need at least 3 frames)")
+        raise ValueError(
+            f"invalid frames, start or stride in metrics.json (need at least {min_frames} frames)"
+        )
     times, poses = [], []
     rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
     if final:

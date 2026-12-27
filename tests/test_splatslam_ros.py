@@ -1,0 +1,135 @@
+"""CPU bridge checks. Run inside the ROS predictor image for the DDS round trip."""
+
+import io
+import os
+import signal
+import sys
+import time
+import unittest
+from array import array
+from importlib.util import find_spec
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker" / "splatslam"))
+from ros_camera import CAMERA_FRAME, Camera, decode_rgb
+from ros_output import MAX_POINTS, METRICS, Outputs, cloud_bytes, read_update, write_update
+from stream import HEIGHT, WIDTH
+
+
+class BridgeTests(unittest.TestCase):
+    def test_decode_padded_images(self):
+        rows = np.zeros((HEIGHT, WIDTH * 3 + 8), np.uint8)
+        rows[:, :3] = [10, 20, 30]
+        msg = SimpleNamespace(
+            height=HEIGHT, width=WIDTH, step=rows.shape[1], data=rows.tobytes(), encoding="bgr8"
+        )
+        image = decode_rgb(msg)
+        self.assertTrue(image.flags.c_contiguous and image.flags.writeable)
+        self.assertEqual(image[-1, 0].tolist(), [30, 20, 10])
+        msg.encoding = "rgb8"
+        self.assertEqual(decode_rgb(msg)[-1, 0].tolist(), [10, 20, 30])
+        for field, invalid in (("width", 1), ("step", 1), ("encoding", "16UC1"), ("data", b"")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                decode_rgb(SimpleNamespace(**(vars(msg) | {field: invalid})))
+
+    def test_color_packing_and_bounds(self):
+        cloud = cloud_bytes(np.array([[1, 2, 3]]), np.array([[3, 0, -3]]))
+        self.assertEqual(np.frombuffer(cloud, "<f4")[:3].tolist(), [1, 2, 3])
+        self.assertEqual(cloud[12:], bytes([0, 128, 255, 0]))
+        with self.assertRaises(ValueError):
+            cloud_bytes(np.empty((MAX_POINTS + 1, 3)), np.empty((MAX_POINTS + 1, 3)))
+
+    def test_pose_packet_and_early_eof(self):
+        stream = io.BytesIO()
+        pose = np.eye(4)
+        pose[:3, 3] = [1, 2, 3]
+        entry = dict(
+            index=1,
+            ms=[5, 10, 20, 30],
+            weighted_depth_loss=0.2,
+            gaussians=4,
+            removed=2,
+            timestamp=12.25,
+        )
+        write_update(stream, entry, pose, None, 2**20, time.perf_counter())
+        stream.write(b"DONE")
+        stream.seek(0)
+        stamp, matrix, values, cloud = read_update(stream)
+        self.assertEqual(stamp, entry["timestamp"])
+        np.testing.assert_array_equal(pose[:3], matrix)
+        self.assertEqual(dict(zip(METRICS, values))["pruned"], 2)
+        self.assertEqual(dict(zip(METRICS, values))["vram_mib"], 1)
+        self.assertEqual(cloud, b"")
+        self.assertIsNone(read_update(stream))
+        with self.assertRaises(EOFError):
+            read_update(io.BytesIO(stream.getvalue()[:20]))
+        with self.assertRaises(ValueError):
+            read_update(io.BytesIO(b"junk"))
+
+    @unittest.skipUnless(
+        find_spec("rclpy") and os.environ.get("ROS_LOCALHOST_ONLY") == "1",
+        "Run in the ROS 2 image with ROS_LOCALHOST_ONLY=1 for DDS",
+    )
+    def test_ros_round_trip(self):
+        import rclpy
+        from nav_msgs.msg import Odometry, Path
+        from sensor_msgs.msg import CameraInfo, Image, PointCloud2
+        from std_msgs.msg import Float64
+        from tf2_msgs.msg import TFMessage
+
+        with Camera("/camera/test") as camera:
+            bridge = Outputs(camera.node)
+            frames = camera.frames()
+            source = camera.node.create_publisher(Image, "/camera/test", 1)
+            incoming = Image(height=HEIGHT, width=WIDTH, step=WIDTH * 3, encoding="rgb8")
+            incoming.header.stamp.sec = 10
+            incoming.header.stamp.nanosec = 250000000
+            incoming.data = array("B", bytes(HEIGHT * WIDTH * 3))
+            observed = {}
+            topics = {
+                "odom": Odometry,
+                "path": Path,
+                "points": PointCloud2,
+                "rgb": Image,
+                "depth": Image,
+                "camera_info": CameraInfo,
+                "metrics/fps": Float64,
+                "tf": TFMessage,
+            }
+            for key, typ in topics.items():
+                topic = "/tf" if key == "tf" else "/splatslam/" + key
+                camera.node.create_subscription(
+                    typ, topic, lambda msg, name=key: observed.update({name: msg}), 1
+                )
+            timer = camera.node.create_timer(4, camera._stop)
+            source.publish(incoming)
+            stamp, rgb = next(frames)
+            timer.cancel()
+            self.assertEqual(stamp, 10.25)
+            camera.publish(stamp, rgb, np.ones((HEIGHT, WIDTH), np.float32), (500, 500, 320, 240))
+            pose = np.eye(4)[:3]
+            pose[:, 3] = [1, 2, 3]
+            bridge.publish(
+                stamp, pose, [1.0] * len(METRICS), cloud_bytes(np.ones((1, 3)), np.zeros((1, 3)))
+            )
+            deadline = time.monotonic() + 4
+            while len(observed) < len(topics) and time.monotonic() < deadline:
+                rclpy.spin_once(camera.node, timeout_sec=0.1)
+            self.assertEqual(set(observed), set(topics))
+            self.assertEqual(observed["odom"].child_frame_id, CAMERA_FRAME)
+            self.assertEqual(observed["depth"].encoding, "32FC1")
+            self.assertEqual(observed["camera_info"].k[0], 500)
+            self.assertEqual(observed["tf"].transforms[0].transform.translation.y, 2)
+            self.assertEqual(observed["points"].width, 1)
+            self.assertEqual(observed["path"].poses[0].pose.position.z, 3)
+            for key in ("odom", "path", "points", "rgb", "depth", "camera_info"):
+                self.assertEqual(observed[key].header.stamp, incoming.header.stamp)
+            signal.raise_signal(signal.SIGINT)
+            self.assertIsNone(next(frames, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

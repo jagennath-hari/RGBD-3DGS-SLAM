@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Exercise the complete recommended replay and leave an auditable result bundle.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/scripts/docker-common.sh"
+gpu=0
+sequence=fr3-office
+ros=()
+while (($#)); do
+    case "$1" in
+        --gpu) gpu=${2:?Missing GPU index}; shift 2 ;;
+        --sequence) sequence=${2:?Missing sequence}; shift 2 ;;
+        --ros) ros=(--ros); shift ;;
+        -h|--help)
+            echo 'Usage: scripts/validate-splatslam.sh [--sequence fr3-office|fr1-desk|fr2-xyz] [--gpu N] [--ros]'
+            exit 0 ;;
+        *) fail "Unknown validation option $1" ;;
+    esac
+done
+[[ $gpu =~ ^[0-9]+$ ]] || fail 'Use a numeric GPU index'
+folder=$(tum_folder "$sequence") || fail 'Unknown validation sequence'
+cd "$root"
+check_docker
+mkdir -p output/validation
+bundle=$(mktemp -d "output/validation/$sequence-XXXXXXXX")
+echo "Validation output $bundle"
+git describe --always --dirty --abbrev=40 > "$bundle/revision.txt"
+nvidia-smi -i "$gpu" --query-gpu=name,driver_version,memory.total --format=csv | tee "$bundle/gpu.csv"
+# Device-level sampling includes plan building, mapping and offline evaluation.
+nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,nounits -lms 500 > "$bundle/samples.csv" &
+sampler=$!
+trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" || true' EXIT
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
+"${launcher[@]}" --check 2>&1 | tee "$bundle/check.log"
+"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" 2>&1 | tee "$bundle/replay.log"
+runs=("$bundle"/*-online-*)
+[[ ${#runs[@]} == 1 && -s ${runs[0]}/metrics.json ]] || fail "Missing completed replay in $bundle"
+run=${runs[0]}
+python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" | tee "$bundle/audit.json"
+./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu"
+kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
+awk -F, 'NR > 1 && $2+0 > peak {peak=$2+0} END {if (!peak) exit 1; print peak}' "$bundle/samples.csv" > "$bundle/peak-device-mib.txt"
+echo "Completed $run/evaluation/report.json"
+echo "Peak sampled device memory $(cat "$bundle/peak-device-mib.txt") MiB"
