@@ -56,8 +56,7 @@ With both, the pipeline skips UniDepthV2 and TensorRT.
 
 ## Citation
 
-If you use this work in your research, please cite [SplatSLAM](https://github.com/alepot55/SplatSLAM).
-For runs that use UniDepthV2, please also cite the [UniDepth papers](https://github.com/lpiccinelli-eth/UniDepth#citation).
+### [SplatSLAM](https://github.com/alepot55/SplatSLAM)
 
 ```bibtex
 @software{potenza2024splatslam,
@@ -67,15 +66,11 @@ For runs that use UniDepthV2, please also cite the [UniDepth papers](https://git
   url    = {https://github.com/alepot55/SplatSLAM},
   note   = {Bachelor's thesis, Sapienza University of Rome}
 }
+```
 
-@inproceedings{piccinelli2024unidepth,
-  title     = {{UniDepth}: Universal Monocular Metric Depth Estimation},
-  author    = {Piccinelli, Luigi and Yang, Yung-Hsu and Sakaridis, Christos and
-               Segu, Mattia and Li, Siyuan and Van Gool, Luc and Yu, Fisher},
-  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
-  year      = {2024}
-}
+### [UniDepthV2](https://arxiv.org/abs/2502.20110)
 
+```bibtex
 @misc{piccinelli2025unidepthv2,
   title         = {{UniDepthV2}: Universal Monocular Metric Depth Estimation Made Simpler},
   author        = {Piccinelli, Luigi and Sakaridis, Christos and Yang, Yung-Hsu and
