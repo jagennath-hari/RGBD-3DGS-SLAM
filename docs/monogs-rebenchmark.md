@@ -78,7 +78,7 @@ telemetry with unverified timing boundaries.
 
 ## Testing the rasterizers on identical inputs
 
-[The diagnostic](../tests/compare-monogs-raster.py) passes each frozen
+[The diagnostic](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/tests/compare-monogs-raster.py) passes each frozen
 MonoGS map to both trackers at the same 27 poses with identical camera
 intrinsics. It samples every 128th image and six difficult frames. Raw
 RGB, accumulated axial depth and opacity are compared before optimization.
@@ -182,7 +182,7 @@ comparison isolates the scale formula.
 ## What the benchmark measures
 
 Both replays start at identity and process all 2,585 RGB images at 640 × 480.
-The [benchmark adapter](../tests/benchmark-monogs.py) changes the TUM index
+The [benchmark adapter](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/tests/benchmark-monogs.py) changes the TUM index
 and records poses. The normal loader associates RGB with sensor depth and
 reference timestamps, removes closely spaced frames and initializes from
 the first reference pose. The adapter bypasses these steps. Only RGB and its
@@ -191,7 +191,7 @@ directory. Reference poses enter only the offline evaluator.
 
 Both runs use [MonoGS a34c53b](https://github.com/jagennath-hari/MonoGS/tree/a34c53b46d3163d88012d666e831f23a624c5d24),
 UniDepthV2 ViT-L/14 from `ca501ce` with weights `52b349b5`, and the
-[office configuration](../config/tum.yaml). The
+[office configuration](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/config/tum.yaml). The
 [TUM loader](https://github.com/jagennath-hari/MonoGS/blob/a34c53b46d3163d88012d666e831f23a624c5d24/utils/dataset.py#L405-L481)
 averages the first five predicted camera matrices and conditions every
 depth prediction on that estimate. Both measured cameras have
@@ -310,35 +310,8 @@ experiments proposed after the reference replay.
 
 ## Reproduce
 
-Use the [Docker setup](../docker/README.md) with Freiburg 3 office in
-`data/`, cached UniDepthV2 weights in `.cache/docker`, and a completed
-SplatSLAM replay to populate its image and AlexNet cache. The offline
-host evaluator requires NumPy and SciPy. Each run writes a unique
-directory under `output/monogs/`. Set `run` to the printed directory for scoring.
-
-```bash
-./scripts/benchmark-monogs.sh 0 native
-./scripts/benchmark-monogs.sh 0 fixed
-./scripts/evaluate-monogs.sh "$run" 0
-```
-
-Supply the [archived keyframe manifest](monogs-profile.md#offline-evaluation)
-as the optional third argument to the evaluator to also score the 249
-historical views. Scoring uses the exact local MonoGS image recorded by
-the launcher. The `scores/` directory contains trajectory and timing
-metrics, native rendering results, common renderer results and the
-visibility diagnostic. Each row of `visibility.csv` compares RGB index
-1 onward against its preceding recorded keyframe.
-
-Run the CUDA comparison separately. Set `baseline` to the SplatSLAM
-joint-window directory. Omitting it skips the full SplatSLAM map check.
-
-```bash
-./scripts/compare-monogs-raster.sh "$run" 0 "$baseline"
-```
-
-The two runtimes exchange frozen arrays in a temporary directory.
-The command saves the measured gradients and aggregate errors under
-`scores/raster-*.json`. Both benchmark runs logged PyTorch CUDA IPC
-warnings during backend teardown. Both exited successfully. The maps,
-pose counts and image evaluations were verified after shutdown.
+The [archived reproduction guide](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/docs/monogs-rebenchmark.md#reproduce)
+includes the MonoGS launchers, Docker setup and frozen-map diagnostic at
+commit `6cab061`. Use that revision in a separate checkout for these historical
+experiments. See the [current comparison guide](tum-comparison.md#how-to-reproduce-the-runs)
+for scoring saved runs alongside SplatSLAM.

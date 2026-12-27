@@ -202,7 +202,7 @@ or laptop RTX 4070 performance.
 
 ## Isolating the derivative
 
-The [frozen-map test](../tests/compare-monogs-raster.py) reused the 27
+The [frozen-map test](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/tests/compare-monogs-raster.py) reused the 27
 reference MonoGS cameras and identical incoming RGB-D derivatives.
 A cosine of 1 means the two gradients point in the same direction.
 
@@ -249,7 +249,7 @@ python3 tests/evaluate-splatslam-trajectory.py "$run" "$data/groundtruth.txt"
 ./scripts/evaluate-splatslam.sh images "$run"
 ```
 
-For the frozen-map diagnostic, use `./scripts/compare-monogs-raster.sh`
+For the frozen-map diagnostic, use the [archived script](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/scripts/compare-monogs-raster.sh)
 with a [completed MonoGS reference directory](monogs-rebenchmark.md#reproduce).
 The `raster-clip.json` and `raster-stable.json` files isolate the two
 backward implementations at the same cutoff.

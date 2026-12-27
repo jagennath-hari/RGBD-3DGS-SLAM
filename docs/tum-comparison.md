@@ -78,26 +78,21 @@ These runs do not establish RTX 4070 laptop performance.
 
 ## How to reproduce the runs
 
-Start with the [validation setup](splatslam-validation.md). Only the
-separate comparison needs the MonoGS submodule. Keep one workload per GPU
-for timing and use a free ROS domain. For offline MonoGS scoring the
-host needs Python 3.10+, NumPy and SciPy.
+Start with the [validation setup](splatslam-validation.md). Repeat this command
+for `fr1-desk`, `fr2-xyz` and `fr3-office`. Keep one workload per GPU for timing
+and use a free ROS domain.
 
 ```bash
-git submodule update --init --recursive -- MonoGS
+ROS_DOMAIN_ID=81 ./scripts/validate-splatslam.sh --sequence fr3-office --gpu 0
 ```
 
-Repeat the following for `fr1-desk`, `fr2-xyz` and `fr3-office`. The
-validator downloads missing TUM data. The two launchers print unique
-output directories. Set `splat_run` to the directory containing
-`metrics.json` and `mono_run` to the directory containing `estimates.json`.
+The [archived comparison instructions](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/docs/tum-comparison.md#how-to-reproduce-the-runs)
+cover the separate MonoGS build and benchmark. Use that revision in a separate
+checkout to regenerate the reference runs. To compare existing runs here, set
+`splat_run` to the directory containing `metrics.json` and `mono_run` to the
+scored MonoGS directory containing `estimates.json`.
 
 ```bash
-seq=fr3-office
-gpu=0
-ROS_DOMAIN_ID=81 ./scripts/validate-splatslam.sh --sequence "$seq" --gpu "$gpu"
-./scripts/benchmark-monogs.sh "$gpu" native --sequence "$seq"
-./scripts/evaluate-monogs.sh "$mono_run" "$gpu"
 python3 tests/compare-splatslam-monogs.py --pair "$splat_run" "$mono_run"
 ```
 

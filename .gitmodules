@@ -5,8 +5,3 @@
 [submodule "UniDepth"]
 	path = UniDepth
 	url = https://github.com/jagennath-hari/UniDepth
-
-# Optional comparison backend
-[submodule "MonoGS"]
-	path = MonoGS
-	url = https://github.com/jagennath-hari/MonoGS

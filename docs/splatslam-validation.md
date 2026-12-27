@@ -13,17 +13,21 @@ reference poses and sensor depth.
 Use Linux x86_64, an NVIDIA GPU with its driver and `nvidia-smi`, Docker
 Engine with Buildx and NVIDIA Container Toolkit, Git, Python 3, setsid (util-linux), tar and curl
 or wget. Run as a regular user with Docker access. No desktop, ROS host
-installation, calibration file or MonoGS checkout is required.
+installation or calibration file is required.
 
 ```bash
-git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+git clone --branch feat/splatslam-metric-rgbd --recurse-submodules \
+  https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh
 ```
 
-The first invocation initializes SplatSLAM and UniDepth at their pinned
-commits, downloads build dependencies, UniDepthV2 weights and missing TUM
-data, compiles the CUDA extensions and builds a local TensorRT engine.
+A recursive clone checks out SplatSLAM and UniDepth at their pinned
+commits. If you skipped that option, `./run.sh` initializes missing
+submodules automatically.
+
+The first run downloads build dependencies, UniDepthV2 weights and missing
+TUM data, compiles the CUDA extensions and builds a local TensorRT engine.
 The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
 inference with a CUDA graph. No manual conversion or INT8 calibration is
 needed. The launcher uses GPU 0 by default and compiles for its CUDA

@@ -30,14 +30,14 @@ Run these from the repository root after the demo has initialized the submodules
 
 ## Dependencies
 
-The parent repository pins each submodule to a commit. The demo initializes
+The recursive clone in the [quick start](../README.md#run-the-demo) checks out
 [SplatSLAM](https://github.com/jagennath-hari/SplatSLAM/tree/feat/splatslam-metric-rgbd)
-and [UniDepth](https://github.com/jagennath-hari/UniDepth). To update an
-existing checkout after pulling changes to those pins, run
-`git submodule update --init -- SplatSLAM UniDepth`.
+and [UniDepth](https://github.com/jagennath-hari/UniDepth) at pinned commits.
+After pulling changes to those pins, run `git submodule update --init --recursive`.
 
-[MonoGS](../legacy/monogs/README.md) is optional and has its own CUDA
-submodules.
+The [original MonoGS implementation](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/feat/docker)
+lives on `feat/docker`. This branch keeps the [benchmark results](tum-comparison.md)
+and tools for comparing saved outputs.
 
 ## Design and experiments
 

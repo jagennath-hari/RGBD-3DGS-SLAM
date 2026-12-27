@@ -6,6 +6,8 @@ after **Live Gaussian map**. The server binds to 127.0.0.1 and starts at
 port 8080. Use a browser with WebGL 2 and hardware acceleration. Headless
 runs skip the browser and its Docker build.
 
+[![Live TUM FR1 Desk map with RGB, depth and camera paths](../assets/splatslam-fr1-gaussians.png)](../assets/splatslam-fr1-gaussians.png)
+
 - Drag to orbit, right-drag to pan and scroll to zoom. **Reset orbit**
   returns to the overview. **Follow camera** moves with the estimated pose.
   **Camera and path** toggles the frustum and the blue 3D trajectory.

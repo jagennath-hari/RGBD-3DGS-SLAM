@@ -7,12 +7,9 @@ sudo. No host CUDA toolkit, Python environment, Conda, or ROS installation is
 needed for mapping. Validation and offline evaluation use host Python 3.
 A compatible NVIDIA driver is required to run SLAM.
 
-There are two independent multi-stage builds. [SplatSLAM](#online-splatslam)
-uses CUDA 11.8 and Nerfstudio for incremental mapping. The MonoGS stack
-uses Ubuntu 22.04, CUDA 12.1.1, Python 3.10, ROS 2 Humble,
-PyTorch 2.4.1, torchvision 0.19.1 and xformers 0.0.28.post1. This meets UniDepth's
-PyTorch minimum and uses PyTorch's [CUDA 12.1 version pairing](https://pytorch.org/get-started/previous-versions/).
-It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
+The [camera image](Dockerfile) uses ROS 2 Humble on Ubuntu 22.04.
+UniDepthV2 runs with CUDA 12.1, PyTorch 2.4.1 and torchvision 0.19.1.
+The [mapper image](splatslam/Dockerfile) uses CUDA 11.8 and Nerfstudio.
 
 ## Online SplatSLAM
 
@@ -22,23 +19,23 @@ default local builder and opens the [Gaussian viewer](../docs/splatslam-viewer.m
 on a desktop. The viewer runs on loopback in a CPU-only container. Its
 separate build stage keeps Viser 1.1.1 independent of Nerfstudio's Viser
 pin. Node builds the WebGL client and stays out of the runtime image.
-The predictor uses the CUDA 12.1 base and ROS 2 layers. The mapper uses
-a separate CUDA 11.8 environment.
 
 For standalone developer checks and replay without the dashboard, only
 the SplatSLAM and UniDepth submodules are required.
 
 ```bash
-git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+git clone --branch feat/splatslam-metric-rgbd --recurse-submodules \
+  https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-git submodule update --init -- SplatSLAM UniDepth
 ./scripts/start-splatslam.sh --check --profile splatslam-rgbd
 ./scripts/start-splatslam.sh --profile splatslam-rgbd
 ```
 
-The launcher builds two images. The `unidepth` target in the
-[shared Dockerfile](Dockerfile) reuses the CUDA 12.1 base and skips the
-MonoGS extension builder. The [mapper image](splatslam/Dockerfile) contains
+If you cloned without `--recurse-submodules`, run
+`git submodule update --init -- SplatSLAM UniDepth` before using the
+standalone scripts. The demo launcher `./run.sh` handles this automatically.
+
+The launcher builds a UniDepthV2 image and a mapper image containing
 the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
 Both run on the same GPU with your UID/GID and dropped capabilities.
 A pipe carries timestamped RGB, predicted depth and estimated camera intrinsics.
@@ -304,170 +301,3 @@ experiment scripts. `MAX_JOBS` limits compiler parallelism. The default
 use `TORCH_CUDA_ARCH_LIST=8.9 ./scripts/start-splatslam.sh`. Operating system
 packages still come from the Ubuntu repositories. The [architecture review](../docs/splatslam.md)
 explains why the two Python environments are separate.
-
-## MonoGS build and run
-
-From the repository root:
-
-```bash
-git submodule update --init --recursive -- MonoGS UniDepth
-./scripts/start.sh --headless
-```
-
-The default config subscribes to the ROS camera topics in `config/ros.yaml`.
-Set `ROS_topics.camera_topic` to your RGB stream. Supply `camera_info_topic`
-and `depth_topic` independently or leave either as the string `'None'` to
-use UniDepthV2 for the missing input. The launcher uses host networking, so DDS
-shares the host network. Match `ROS_DOMAIN_ID` and `RMW_IMPLEMENTATION` to your
-ROS deployment. Host camera drivers may publish topics independently; direct
-USB/RealSense passthrough is not configured by this launcher.
-The container also uses `--pid host` and `--ipc host`, sharing the host process
-and IPC namespaces and host shared memory. There is no separate `--shm-size` setting.
-
-For the existing GUI, run from an X11 or XWayland desktop with `xauth` installed:
-
-```bash
-./scripts/start.sh --gui
-```
-
-The launcher copies the current X11 authentication cookie into a temporary file
-and removes it on exit. It does not change global X server permissions. Native
-Wayland and remote desktop forwarding are not configured.
-
-## TUM dataset
-
-For the TUM office sequence, select the supplied config. The launcher downloads
-and extracts `rgbd_dataset_freiburg3_long_office_household` into `data/` if it is
-missing, then reuses it on later launches:
-
-```bash
-./scripts/start.sh --gui --config config/tum.yaml
-```
-
-To run the Freiburg 3 office sequence with Open3D:
-
-```bash
-./scripts/start-tum-fr3-office.sh --output output/fr3-office
-```
-
-To run the Freiburg 1 desk sequence with Open3D:
-
-```bash
-./scripts/start-tum-fr1-desk.sh --output output/fr1-desk
-```
-
-This downloads `rgbd_dataset_freiburg1_desk` into `data/` on the first run
-and reuses it afterwards. It uses `config/tum-fr1-desk.yaml` and accepts the
-same options as `start.sh`, for example `--headless` or `--output output/fr1-desk`.
-
-To use another host directory:
-
-```bash
-./scripts/start.sh --headless --config config/tum.yaml \
-  --data /path/to/tum --output /path/to/results
-```
-
-Before opening the GUI, the TUM loader estimates fixed intrinsics from the
-first five frames. Set `Dataset.intrinsics_calibration_frames` in `config/tum.yaml`
-to change this positive count (use `1` for the shortest calibration). After this
-short calibration, depth is inferred only when MonoGS requests each frame, using
-the same fixed intrinsics as tracking. Separate progress bars show calibration
-and depth generation during SLAM; the full sequence is not preprocessed first.
-
-Generated metric depths are stored as float32 `.npy` files in `neural_depth/`.
-Repeated frame access during the same run reuses those files. A new run
-regenerates depth as needed so changes to the model or calibration do not reuse
-stale results. Existing files are not deleted at startup. UniDepth remains on
-the GPU while frames are being processed alongside MonoGS, so this mode uses
-more GPU memory during tracking than the previous full preprocessing pass.
-
-Automatic download applies to the bundled `config/tum.yaml` and
-`config/tum-fr1-desk.yaml` configs and is skipped for
-live ROS configs and `--shell`. The host needs `tar` and either `curl` or `wget`.
-Downloads are extracted in a temporary directory and moved into place after
-checking the required index files and image directories. An existing incomplete
-sequence is left untouched; move it aside and relaunch for a fresh download.
-
-Additional options:
-
-```bash
-./scripts/start.sh --shell                # Interactive Bash with ROS and Python
-./scripts/start.sh --headless --config config/tum.yaml -- --eval
-./scripts/start.sh --help
-```
-
-The MonoGS launcher uses GPU access and host networking, PID and IPC namespaces.
-Neither launcher needs privileged mode. Each launch builds one selected
-target and runs the resulting image ID. Intermediate stages stay in BuildKit's
-cache. A failed build stops the launch. Use `./scripts/start.sh --build-only`
-to build without
-starting a container.
-
-The script resolves repository paths from its own location. Paths supplied in
-arguments are relative to your current directory. No Compose file is required.
-Use Ctrl+C to stop the application; containers are removed when they exit.
-
-## Files and permissions
-
-- [docker/Dockerfile](Dockerfile) shares the ROS base between the sensor
-  bridge and inference images. Only the optional MonoGS runtime builds
-  its CUDA extension wheels.
-- `config/docker.env` holds image names, CUDA images, CUDA architecture targets,
-  compilation parallelism and the ROS domain.
-- `config/requirements-unidepth.txt` pins inference dependencies.
-  `config/requirements-docker.txt` includes those pins and adds MonoGS
-  packages such as Open3D. NumPy stays at 1.26.4 for the ROS `cv_bridge`
-  binary ABI and MonoGS loaders. Transitive and apt package versions may vary.
-
-The image creates `appuser` with the invoking user's UID/GID. Each launch
-passes the current IDs to the runtime build, so Docker rebuilds the user layer
-when they change.
-Installed code remains root-owned; mounted results and model caches are owned
-by your host user. Supplementary host groups are passed to the container.
-
-Default host mounts (created on demand):
-
-| Host | Container | Purpose |
-| --- | --- | --- |
-| `data/` or `--data` | `/data` | Datasets, including generated neural depth maps |
-| `output/` or `--output` | `/output` | Results when enabled in the SLAM config |
-| `.cache/docker/` or `--cache` | `/home/appuser/.cache` | Hugging Face, Torch, and other caches |
-| Selected config's parent directory | `/config` (read-only) | SLAM YAML and sibling files |
-
-Model weights download on first use; internet access is needed until all model
-caches are populated. MonoGS uses `torch.hub.load(..., source="local")` with the
-UniDepth submodule's `hubconf.py` and bundled V2 configuration. It does not fetch
-moving source code from GitHub at runtime. The upstream Hub entrypoint still
-downloads `pytorch_model.bin` from Hugging Face, using the persistent cache.
-The previous historical model revision pin is no longer used.
-
-Keep dataset mounts writable because the loader generates `neural_depth`
-alongside the input data. Results are saved only when enabled in the YAML.
-`--output` overrides `Results.save_dir` without enabling results.
-
-SLAM YAML paths, including `inherit_from`, resolve relative to
-`/opt/RGBD-3DGS-SLAM/MonoGS`. Use built-in paths such as
-`configs/live/ROS.yaml`, absolute `/config/...` for sibling config files, and
-`/data/...` for datasets. The two supplied configs illustrate these conventions.
-
-## MonoGS changes
-
-The MonoGS submodule's `feat/docker` branch adds mutually exclusive `--headless`
-and `--gui` flags, plus `--output`. Explicit display flags override live-mode and
-evaluation defaults. Without a display flag the application retains its
-existing behavior.
-
-The UniDepth submodule's `feat/docker` branch merges upstream `main` through
-`8d8cfe4` (all nine upstream commits missing from the original fork). Merge
-conflicts use upstream's requirements, demo, ignore rules and demo asset. The
-manual decoder backport is replaced by the full upstream update. MonoGS loads
-the current V2 model through Torch Hub and sets it to evaluation mode.
-
-Commit and push changes in each modified submodule first, then commit its
-updated reference in this repository. Use the `MonoGS/` and `UniDepth/` submodule
-checkouts inside this repository.
-
-A full SLAM run needs a working host GPU driver and camera topics or a prepared
-dataset. `MAX_JOBS=2` limits CUDA build memory use by default. Increase it if the
-build host has sufficient memory. GPU architectures can be changed through
-`TORCH_CUDA_ARCH_LIST`, but must be supported by CUDA 12.1 and PyTorch.

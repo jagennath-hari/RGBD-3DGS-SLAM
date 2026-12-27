@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by the MonoGS and SplatSLAM launchers.
+# Docker and TUM dataset helpers for the SplatSLAM launchers.
 fail() { echo "Error: $*" >&2; exit 1; }
 # Return the exact dataset directory name shared by replay, audit and offline evaluation.
 sequence_folder() {
@@ -11,25 +11,18 @@ sequence_folder() {
     esac
 }
 
-ensure_replay_rgb() {
-    local parent=$1 folder=$2 family
-    family=${folder#rgbd_dataset_}
-    ensure_tum_dataset "$parent" "$folder" "${family%%_*}" rgb
+tum_ready() {
+    [[ -s "$1/rgb.txt" && -d "$1/rgb" ]]
 }
 
-# Download the sequence selected by a bundled TUM config. Extract into a temporary
-# directory so interrupted downloads never appear to be a ready dataset.
-tum_ready() {
-    local dataset="$1"
-    [[ -s "$dataset/rgb.txt" && -d "$dataset/rgb" ]] || return 1
-    [[ ${2:-all} == rgb ]] || [[ -s "$dataset/depth.txt" && -s "$dataset/groundtruth.txt" && -d "$dataset/depth" ]]
-}
-ensure_tum_dataset() (
-    local data_dir="$1" sequence="$2"
-    local family="$3"
+# Extract to a temporary directory so interrupted downloads stay out of the dataset.
+ensure_replay_rgb() (
+    local data_dir=$1 sequence=$2 family
+    family=${sequence#rgbd_dataset_}
+    family=${family%%_*}
     local dataset="$data_dir/$sequence"
     local url="https://vision.in.tum.de/rgbd/dataset/$family/$sequence.tgz"
-    if tum_ready "$dataset" "${4:-all}"; then
+    if tum_ready "$dataset"; then
         echo "Using existing TUM dataset: $dataset"
         return
     fi
@@ -50,7 +43,7 @@ ensure_tum_dataset() (
         fail 'Install curl or wget on the host to download the TUM dataset'
     fi
     tar --extract --gzip --no-same-owner --file "$download_dir/dataset.tgz" --directory "$download_dir"
-    tum_ready "$download_dir/$sequence" "${4:-all}" || fail 'Downloaded TUM archive is missing required dataset files'
+    tum_ready "$download_dir/$sequence" || fail 'Downloaded TUM archive is missing required dataset files'
     mv -T -- "$download_dir/$sequence" "$dataset"
     echo "TUM dataset ready: $dataset"
 )

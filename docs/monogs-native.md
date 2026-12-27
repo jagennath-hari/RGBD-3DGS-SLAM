@@ -180,10 +180,10 @@ can differ. These choices preclude exact numerical equivalence.
 ## Reproduce
 
 The [Docker instructions](../docker/README.md#online-splatslam) describe the
-prerequisites. To run the primary comparison, use one command per system.
+prerequisites. The [archived benchmark](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/docs/monogs-native.md#reproduce)
+includes the separate MonoGS launcher. To run SplatSLAM on this branch, use
 
 ```bash
-./scripts/benchmark-monogs.sh 0 native
 ./scripts/start-splatslam.sh --gpu 0 --profile splatslam-rgbd
 ```
 

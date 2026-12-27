@@ -17,5 +17,4 @@ output
 assets
 .ruff_cache
 .pytest_cache
-legacy
 docs

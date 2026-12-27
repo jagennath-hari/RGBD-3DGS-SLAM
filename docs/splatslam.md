@@ -24,12 +24,11 @@ git submodule update --init -- SplatSLAM UniDepth
 git submodule status -- SplatSLAM UniDepth
 ```
 
-A recursive clone includes the optional MonoGS comparison backend too. The parent records a commit, so
+The parent records each submodule commit, so
 updating the fork's `main` alone leaves this checkout unchanged. Make future
 mapper changes on a branch in the fork, publish those commits there, then advance
 the parent pointer. Keep Docker, dataset adapters and evaluation in the parent.
 Use the [SplatSLAM launcher](../scripts/start-splatslam.sh) for replay or ROS.
-The [comparison launcher](../scripts/start.sh) starts MonoGS.
 
 ## Incremental RGB-D mapping
 
@@ -248,10 +247,10 @@ does not provide depth supervision.
 The fork's package metadata requires only unversioned `nerfstudio`. Use the
 [documented baseline](https://github.com/jagennath-hari/SplatSLAM/blob/a2c79d085011a1bf38ee8f369a2781879fc8c5f9/README.md#try-it) and
 [Nerfstudio 1.0.1 metadata](https://github.com/nerfstudio-project/nerfstudio/blob/v1.0.1/pyproject.toml#L16-L70)
-when building the reproduction image. The comparison below uses the parent
-[base image](../docker/Dockerfile) and [runtime pins](../config/requirements-docker.txt).
+when building the reproduction image. The historical comparison uses the archived
+[base image](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/docker/Dockerfile) and [runtime pins](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/config/requirements-docker.txt).
 
-| Dependency | Current MonoGS image | SplatSLAM baseline | Consequence |
+| Dependency | Historical MonoGS image | SplatSLAM baseline | Consequence |
 | --- | --- | --- | --- |
 | Python / NumPy | 3.10 / 1.26.4 | 3.10 / <2 | Common starting point |
 | CUDA / Torch / torchvision | 12.1.1 / 2.4.1 / 0.19.1 | 11.8 / 2.1.2+cu118 / 0.16.2+cu118 | Different documented stacks. Keep xformers and compiled extensions paired with their own Torch builds. |

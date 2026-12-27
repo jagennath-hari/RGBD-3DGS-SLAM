@@ -7,7 +7,9 @@ with online RGB-D tracking and mapping, ROS 2, and a live browser viewer.
 camera intrinsics from timestamped RGB. The demo uses no ground-truth
 depth or poses for tracking or mapping.
 
-[![Live FR1 Desk reconstruction with RGB, depth and camera paths](assets/splatslam-fr1-gaussians.png)](docs/splatslam-viewer.md)
+[![Time-lapse of the FR1 Desk Gaussian map, RGB, depth and camera paths](assets/splatslam-fr1.gif)](docs/splatslam-viewer.md)
+
+*TUM FR1 Desk time-lapse, frames 185–413.* [Full-resolution screenshot](assets/splatslam-fr1-gaussians.png)
 
 ## Run the demo
 
@@ -15,14 +17,17 @@ Use Linux x86-64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
 Container Toolkit. See [prerequisites](docs/splatslam-validation.md#run-on-a-fresh-machine).
 
 ```bash
-git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+git clone --branch feat/splatslam-metric-rgbd --recurse-submodules \
+  https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh
 ```
 
-The first run fetches the two required submodules, downloads the weights
-and TUM FR1 Desk dataset, builds the Docker images and prepares TensorRT
-for your GPU. Subsequent runs reuse the cache.
+The clone includes SplatSLAM and UniDepth. If you already cloned without
+`--recurse-submodules`, `./run.sh` fetches any missing submodules.
+
+The first run builds the Docker images, downloads the weights and TUM FR1
+Desk dataset, and prepares TensorRT for your GPU. Later runs reuse the cache.
 
 On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
 Drag to orbit or select **Follow camera**. Keep the tab open after the run

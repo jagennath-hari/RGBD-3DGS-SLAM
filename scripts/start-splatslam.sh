@@ -164,7 +164,7 @@ if [[ -n $depth_scale ]]; then
         || fail 'Use --depth-scale with --depth-topic and a positive decimal multiplier'
 fi
 if [[ $sequence == custom ]]; then
-    tum_ready "$sequence_dir" rgb || fail 'Custom sequence requires rgb/ and rgb.txt'
+    tum_ready "$sequence_dir" || fail 'Custom sequence requires rgb/ and rgb.txt'
 elif [[ $sequence == live ]]; then
     [[ $start == 0 && $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
     for topic in "$rgb_topic" "$info_topic" "$depth_topic"; do
