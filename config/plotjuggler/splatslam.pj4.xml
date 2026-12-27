@@ -5,14 +5,14 @@
       <Container>
         <DockSplitter count="2" orientation="|" sizes="0.65;0.35">
           <DockArea id="splatslam-map-area" name="Map and trajectory">
-            <scene3d camera_model="orbit" fixed_frame="map" fixed_frame_mode="explicit" follow_frame="" version="1" camera_state="{&quot;azimuth&quot;:-1.88,&quot;elevation&quot;:-0.94,&quot;focal&quot;:[0,0,1.1],&quot;radius&quot;:3.9}">
+            <scene3d camera_model="orbit" fixed_frame="splatslam_z_up" fixed_frame_mode="explicit" follow_frame="" version="1" camera_state="{&quot;azimuth&quot;:-1.26,&quot;elevation&quot;:0.38,&quot;focal&quot;:[-0.5,0.95,0.1],&quot;radius&quot;:5.1}">
               <layer dataset_id="1" dataset_path="pj-stream://splatslam" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Gaussian centers" object_type="kPointCloud" order="0" topic_name="/splatslam/points" visible="true">
-                <pointcloud auto_range="true" color_choice_explicit="true" color_type="rgb" colormap="turbo" invert_lut="false" outside_range_opacity="1" outside_range_visible="true" range_max="1" range_min="0" shape="sphere" size_meters="0.016" size_pixels="2" solid_color="#ffffff" />
+                <pointcloud auto_range="true" color_choice_explicit="true" color_type="rgb" colormap="turbo" invert_lut="false" outside_range_opacity="1" outside_range_visible="true" range_max="1" range_min="0" shape="point" size_pixels="3" solid_color="#ffffff" />
               </layer>
               <layer dataset_id="1" dataset_path="pj-stream://splatslam" dataset_source="[stream] ROS 2 Topic Subscriber" display_name="Camera trajectory" object_type="kPosesInFrame" order="1" topic_name="/splatslam/path" visible="true">
                 <poses_in_frame gizmo_size="0.03" gizmo_opacity="1" x_arrow_only="0" override_color="0" override_color_value="#00ffff" />
               </layer>
-              <scene_controls axes_visible="true" grid_divisions="10" grid_extent_m="10" grid_style="0" grid_visible="false" />
+              <scene_controls axes_visible="false" tf_parent_lines="false" grid_divisions="10" grid_extent_m="10" grid_style="0" grid_visible="false" />
             </scene3d>
           </DockArea>
           <DockSplitter count="2" orientation="-" sizes="0.5;0.5">
@@ -97,7 +97,7 @@
   <data_processors />
   <previouslyLoaded_StreamingSources>
     <streamInfo id="splatslam" source_name="ROS 2 Topic Subscriber">
-      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/splatslam/points","type":"sensor_msgs/msg/PointCloud2"},{"name":"/splatslam/path","type":"nav_msgs/msg/Path"},{"name":"/splatslam/rgb","type":"sensor_msgs/msg/Image"},{"name":"/splatslam/depth","type":"sensor_msgs/msg/Image"},{"name":"/splatslam/metrics/vram_mib","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/inference_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/mapping_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/depth_loss","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/gaussians","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/pruned","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/frame","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/keyframes","type":"std_msgs/msg/Float64"},{"name":"/splatslam/trajectory_xy","type":"geometry_msgs/msg/Point"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
+      <plugin ID="ROS 2 Topic Subscriber" manifest_id="ros2-topic-subscriber">{"selected_topics":[{"name":"/tf_static","type":"tf2_msgs/msg/TFMessage"},{"name":"/splatslam/points","type":"sensor_msgs/msg/PointCloud2"},{"name":"/splatslam/path","type":"nav_msgs/msg/Path"},{"name":"/splatslam/rgb","type":"sensor_msgs/msg/Image"},{"name":"/splatslam/depth","type":"sensor_msgs/msg/Image"},{"name":"/splatslam/metrics/vram_mib","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/fps","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/inference_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/tracking_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/mapping_ms","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/tracking_loss","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/depth_loss","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/gaussians","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/pruned","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/frame","type":"std_msgs/msg/Float64"},{"name":"/splatslam/metrics/keyframes","type":"std_msgs/msg/Float64"},{"name":"/splatslam/trajectory_xy","type":"geometry_msgs/msg/Point"}],"parser_config":{"use_embedded_timestamp":false,"max_array_size":500,"clamp_large_arrays":true,"discard_large_arrays":false}}</plugin>
       <dataset display_offset_ns="0" timeline_order="0" />
     </streamInfo>
   </previouslyLoaded_StreamingSources>

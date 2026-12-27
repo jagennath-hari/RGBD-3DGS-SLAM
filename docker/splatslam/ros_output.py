@@ -4,6 +4,7 @@ The mapper imports only the writer functions. ROS packages stay in the
 UniDepth image, which has an independent Python and CUDA environment.
 """
 
+import math
 import signal
 import socket
 import struct
@@ -31,6 +32,7 @@ METRICS = (
 HEADER = struct.Struct(f"<I{13 + len(METRICS)}d")
 POINT_BYTES = 16
 MAX_POINTS = 60_000
+VIEW_FRAME = "splatslam_z_up"
 
 
 def cloud_bytes(xyz, dc):
@@ -99,13 +101,20 @@ def read_update(pipe):
 
 class Outputs:
     def __init__(self, node):
-        from geometry_msgs.msg import Point
+        from geometry_msgs.msg import Point, Quaternion, TransformStamped
         from nav_msgs.msg import Odometry, Path
         from sensor_msgs.msg import PointCloud2, PointField
         from std_msgs.msg import Float64
-        from tf2_ros import TransformBroadcaster
+        from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
         self.tf = TransformBroadcaster(node)
+        # TF stores the child pose in its parent. The inverse rotation maps
+        # optical (right, down, forward) to display (right, forward, up).
+        view = TransformStamped(child_frame_id=VIEW_FRAME)
+        view.header.frame_id = "map"
+        view.transform.rotation = Quaternion(x=math.sqrt(0.5), w=math.sqrt(0.5))
+        self.static_tf = StaticTransformBroadcaster(node)
+        self.static_tf.sendTransform(view)
         self.odom = node.create_publisher(Odometry, "/splatslam/odom", 10)
         self.path = node.create_publisher(Path, "/splatslam/path", 1)
         self.points = node.create_publisher(PointCloud2, "/splatslam/points", 1)

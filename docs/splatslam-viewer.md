@@ -68,10 +68,26 @@ The performance tab uses the following colors where several curves share a plot.
 | Gaussians | Gold for map size, green for removals per frame |
 | Progress | Blue for frame index, orange for keyframe count |
 
-The dashboard starts with the source panel collapsed. Use the left-panel
-toggle near the top right to inspect subscriptions. The initial orbit
-centers the map 1.1 m along the first camera's optical axis. Adjust the
-orbit and zoom to fit larger scenes.
+## Navigating the map
+
+Leave **Orbit** selected in the 3D panel and keep the fixed frame set to
+`splatslam_z_up`. Drag with the left button to orbit, Shift + left drag to
+pan the center of rotation, and scroll over the area you want to inspect
+to zoom. Right drag zooms around the center of the view. Choose **Fly**
+in the camera menu to look around from a fixed eye position.
+
+The initial view looks down about 22° from a radius of 5.1 m. Its pivot
+is 0.5 m left, 0.95 m forward and 0.1 m above the initial camera, chosen
+to frame FR1 Desk and its trajectory. The viewer draws each Gaussian
+center as a three-pixel RGB point so zooming in keeps its screen size
+bounded. The full set of published centers is retained.
+
+PlotJuggler uses `/tf_static` to display both the path and the cloud as
+`(x, z, -y)` in the new frame. Up is relative to the first camera, so a
+tilted starting camera can still make the room look tilted. The original
+`map` coordinates, saved poses, exported Gaussians and scores are unchanged.
+For older recordings without this transform, select `map` as the fixed frame.
+Use the left-panel toggle near the top right to inspect subscriptions.
 
 The [layout](../config/plotjuggler/splatslam.pj4.xml) uses a 120-second
 rolling buffer and message arrival time. The predictor releases each image and

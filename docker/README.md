@@ -135,12 +135,15 @@ a local X11 or XWayland display and xauth.
 | `/splatslam/camera_info` | sensor_msgs/CameraInfo | Estimated intrinsics |
 | `/splatslam/odom` | nav_msgs/Odometry | Camera pose, no velocity estimate |
 | `/tf` | tf2_msgs/TFMessage | `map` to `splatslam_camera_optical` |
+| `/tf_static` | tf2_msgs/TFMessage | `map` to `splatslam_z_up` for the PlotJuggler orbit camera |
 | `/splatslam/path` | nav_msgs/Path | Up to 4,096 recent online poses |
 | `/splatslam/points` | sensor_msgs/PointCloud2 | Colored Gaussian centers, every fifth frame and on keyframes |
 | `/splatslam/trajectory_xy` | geometry_msgs/Point | Camera X and Z projected onto plot axes |
 | `/splatslam/metrics/*` | std_msgs/Float64 | Frame rate, stage timings, losses, counts and device memory |
 
 The map axes coincide with the first optical frame (right, down, forward).
+PlotJuggler displays the path and cloud with axes right, forward and up
+using the static transform. The original messages stay in `map`.
 The pose published for each frame includes any adjustment made to it in
 that step. Later revisions of older poses are recorded in the trajectory
 log. Use the final TUM export for the revised path. Synchronize images and

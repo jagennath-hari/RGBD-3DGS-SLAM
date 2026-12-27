@@ -17,7 +17,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker" / "splatslam"))
 from ros_camera import CAMERA_FRAME, Camera, decode_rgb
-from ros_output import MAX_POINTS, METRICS, Outputs, cloud_bytes, read_update, write_update
+from ros_output import (
+    MAX_POINTS,
+    METRICS,
+    VIEW_FRAME,
+    Outputs,
+    cloud_bytes,
+    read_update,
+    write_update,
+)
 from ros_sync import FrameSync, acknowledge
 from stream import HEIGHT, WIDTH
 
@@ -115,6 +123,8 @@ class BridgeTests(unittest.TestCase):
     def test_ros_round_trip(self):
         import rclpy
         from nav_msgs.msg import Odometry, Path
+        from rclpy.qos import DurabilityPolicy, QoSProfile
+        from scipy.spatial.transform import Rotation
         from sensor_msgs.msg import CameraInfo, Image, PointCloud2
         from std_msgs.msg import Float64
         from tf2_msgs.msg import TFMessage
@@ -143,6 +153,14 @@ class BridgeTests(unittest.TestCase):
                 camera.node.create_subscription(
                     typ, topic, lambda msg, name=key: observed.update({name: msg}), 1
                 )
+            # Subscribe after the one-time broadcast, as a late-opening dashboard would.
+            topics["tf_static"] = TFMessage
+            camera.node.create_subscription(
+                TFMessage,
+                "/tf_static",
+                lambda msg: observed.update(tf_static=msg),
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            )
             timer = camera.node.create_timer(4, camera._stop)
             source.publish(incoming)
             stamp, rgb = next(frames)
@@ -151,9 +169,8 @@ class BridgeTests(unittest.TestCase):
             camera.publish(stamp, rgb, np.ones((HEIGHT, WIDTH), np.float32), (500, 500, 320, 240))
             pose = np.eye(4)[:3]
             pose[:, 3] = [1, 2, 3]
-            bridge.publish(
-                stamp, pose, [1.0] * len(METRICS), cloud_bytes(np.ones((1, 3)), np.zeros((1, 3)))
-            )
+            cloud = cloud_bytes(np.array([[1, 2, 3]]), np.zeros((1, 3)))
+            bridge.publish(stamp, pose, [1.0] * len(METRICS), cloud)
             deadline = time.monotonic() + 4
             while len(observed) < len(topics) and time.monotonic() < deadline:
                 rclpy.spin_once(camera.node, timeout_sec=0.1)
@@ -162,6 +179,22 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(observed["depth"].encoding, "32FC1")
             self.assertEqual(observed["camera_info"].k[0], 500)
             self.assertEqual(observed["tf"].transforms[0].transform.translation.y, 2)
+            (view,) = observed["tf_static"].transforms
+            self.assertEqual((view.header.frame_id, view.child_frame_id), ("map", VIEW_FRAME))
+            offset = view.transform.translation
+            self.assertEqual((offset.x, offset.y, offset.z), (0, 0, 0))
+            q = view.transform.rotation
+            display_from_map = Rotation.from_quat([q.x, q.y, q.z, q.w]).inv()
+            np.testing.assert_allclose(
+                display_from_map.apply(np.eye(3)),
+                [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+                atol=1e-12,
+            )
+            for key in ("odom", "points", "path"):
+                self.assertEqual(observed[key].header.frame_id, "map")
+            self.assertEqual(bytes(observed["points"].data), cloud)
+            self.assertEqual(observed["path"].poses[0].pose, observed["odom"].pose.pose)
+            self.assertEqual(observed["odom"].pose.pose.orientation.w, 1)
             self.assertEqual(observed["points"].width, 1)
             self.assertEqual(observed["path"].poses[0].pose.position.z, 3)
             for key in ("odom", "path", "points", "rgb", "depth", "camera_info"):

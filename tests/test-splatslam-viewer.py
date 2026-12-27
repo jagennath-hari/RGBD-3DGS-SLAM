@@ -20,6 +20,15 @@ def check_layout():
     assert len(topics) == len(config["selected_topics"])
     # Read the metric contract without importing NumPy, ROS or CUDA on the host.
     module = ast.parse((MODULES / "ros_output.py").read_text())
+    view_frame = next(
+        ast.literal_eval(statement.value)
+        for statement in module.body
+        if isinstance(statement, ast.Assign) and statement.targets[0].id == "VIEW_FRAME"
+    )
+    scene = layout.find(".//scene3d")
+    assert scene.get("fixed_frame") == view_frame and scene.get("fixed_frame_mode") == "explicit"
+    assert scene.get("camera_model") == "orbit" and not scene.get("follow_frame")
+    assert scene.find(".//pointcloud").get("shape") == "point"
     metrics = next(
         ast.literal_eval(statement.value)
         for statement in module.body
@@ -33,7 +42,8 @@ def check_layout():
         "/splatslam/trajectory_xy": "geometry_msgs/msg/Point",
         **{f"/splatslam/metrics/{key}": "std_msgs/msg/Float64" for key in metrics},
     }
-    assert topics == expected
+    # TF is a dependency of the cloud and path, not a separate visible layer.
+    assert topics == {**expected, "/tf_static": "tf2_msgs/msg/TFMessage"}
     shown = set()
     for item in layout.findall(".//layer") + layout.findall(".//curve"):
         for key in ("topic_name", "topic", "x_topic", "y_topic"):
@@ -56,7 +66,12 @@ def check_subscribers():
         output = Outputs(camera.node)
         pubs = [camera.rgb, camera.depth, output.points, output.path, output.xy, *output.metrics]
         deadline = time.monotonic() + 20
-        while missing := [pub.topic_name for pub in pubs if not pub.get_subscription_count()]:
+        while True:
+            missing = [pub.topic_name for pub in pubs if not pub.get_subscription_count()]
+            if not camera.node.count_subscribers("/tf_static"):
+                missing.append("/tf_static")
+            if not missing:
+                break
             if time.monotonic() > deadline:
                 raise TimeoutError(f"Missing PlotJuggler subscriptions {missing}")
             time.sleep(0.1)
@@ -72,7 +87,7 @@ def check_subscribers():
             output.publish(stamp, pose, [float(i)] * len(output.metrics), cloud)
             time.sleep(0.15)
         assert all(pub.get_subscription_count() for pub in pubs)
-        print(f"Published test messages to all {len(pubs)} subscribed dashboard topics")
+        print(f"Confirmed /tf_static and published test messages to {len(pubs)} live topics")
 
 
 if __name__ == "__main__":
