@@ -3,8 +3,10 @@
 This check runs [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
 with [our incremental RGB-D changes](https://github.com/jagennath-hari/SplatSLAM/tree/feat/splatslam-metric-rgbd)
 and UniDepthV2. It uses color images and timestamps to estimate a metric
-trajectory and Gaussian map. The origin is the first camera. Reference
-poses and sensor depth are available only to the offline scoring container.
+trajectory and Gaussian map. The origin is the first camera. During replay,
+the ROS output publisher reads reference poses for the XY plot. The predictor
+and mapper have no access to the reference file. Offline scoring uses both
+reference poses and sensor depth.
 
 ## Run on a fresh machine
 

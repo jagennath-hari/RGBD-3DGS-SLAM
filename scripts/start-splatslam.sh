@@ -300,13 +300,18 @@ if ((ros)); then
         if [[ $viewer == plotjuggler ]]; then cleanup_viewer; fi
     }
     trap cleanup_ros EXIT
-    # Only ROS participants share DDS networking. No GPU or dataset is passed to the publisher.
+    # Only the downstream CPU publisher can read the optional plot reference.
+    reference=()
+    if [[ $sequence != live && -f $dataset/groundtruth.txt && -s $dataset/groundtruth.txt ]]; then
+        reference=(-v "$dataset/groundtruth.txt:/reference/groundtruth.txt:ro")
+    fi
     dds=(--network host --ipc host -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
          -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" -e SPLATSLAM_ROS=1 --entrypoint bash)
     predict+=("${dds[@]}" -v "$sync_dir:/run/splatslam" -e "SPLATSLAM_RGB_TOPIC=$rgb_topic" "$depth_image" ros_entry.sh predict.py)
     map_rgbd+=(-e SPLATSLAM_ROS=1 --log-driver=none)
     publish=(docker run --rm --init -i --user "$host_uid:$host_gid" --cap-drop=ALL
-             --security-opt=no-new-privileges "${dds[@]}" -v "$sync_dir:/run/splatslam:ro" "$depth_image" ros_entry.sh ros_output.py)
+             --security-opt=no-new-privileges "${dds[@]}" -v "$sync_dir:/run/splatslam:ro"
+             "${reference[@]}" "$depth_image" ros_entry.sh ros_output.py)
 else
     predict+=("$depth_image")
 fi

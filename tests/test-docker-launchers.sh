@@ -91,6 +91,7 @@ if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
+if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
 for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"

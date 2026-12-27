@@ -28,6 +28,8 @@ reuse cached work. Use `./run.sh --help` for other datasets and GPUs.
 
 On a local X11 or XWayland desktop with `xauth`, PlotJuggler opens before
 mapping and shows RGB, predicted depth, Gaussian centers and the camera path.
+Open **Estimated camera path** to compare the online XY estimate in blue
+with the ground truth in green when available.
 The launcher falls back to terminal progress when no display is available.
 The developer test suite is separate from the demo.
 
@@ -53,7 +55,8 @@ Set `run` to the directory containing `metrics.json` under
 See [ROS topics and input format](docker/README.md#ros-2-and-camera-input),
 [PlotJuggler](docs/splatslam-viewer.md) and
 [export and evaluation](docs/splatslam-evaluation.md).
-Only offline scoring uses reference poses and sensor depth.
+The ROS output publisher can read reference poses for the plot. Only offline
+scoring reads sensor depth.
 
 Dataset replay retains every frame. Live tracking samples the latest
 available camera image after each pose. See the [live latency and accuracy
@@ -71,7 +74,7 @@ predicts metric depth and camera intrinsics from each image. A
 motion by rendering RGB and depth from the existing Gaussian map, then the
 mapper inserts, optimizes and prunes Gaussians. Every optimization step uses
 RGB and predicted depth. No calibration file, sensor depth or ground-truth
-trajectory is mounted.
+trajectory is mounted in the predictor or mapper.
 
 Each replay writes `map.pt`, `trajectory.jsonl`, `metrics.json` and
 RGB/depth comparisons to a unique output directory. The ROS publisher

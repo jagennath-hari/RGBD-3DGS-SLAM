@@ -80,15 +80,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
+sync_dashboard() {
+    # A parent git pull can leave a previously initialized viewer on the old tag.
+    if [[ -e PlotJuggler/.git ]]; then
+        [[ $(git -C PlotJuggler rev-parse HEAD) != "$(git rev-parse :PlotJuggler)" ]] || return 0
+        if git -C PlotJuggler symbolic-ref -q HEAD || [[ -n $(git -C PlotJuggler status --porcelain) ]]; then
+            echo 'PlotJuggler is on a branch or has local changes. Leaving it untouched.'
+            return 1
+        fi
+    fi
+    git submodule update --init --depth 1 -- PlotJuggler
+}
+
 open_dashboard() {
     if [[ -z ${DISPLAY:-} || ! -d /tmp/.X11-unix ]] || ! command -v xauth >/dev/null; then
         echo 'Using terminal progress. PlotJuggler needs a local X11 or XWayland display and xauth.'
         return
     fi
     echo 'Preparing the PlotJuggler dashboard ...'
-    if [[ ! -f PlotJuggler/versions.env ]] &&
-        ! git submodule update --init --depth 1 -- PlotJuggler > "$bundle/viewer.log" 2>&1; then
-        echo "Could not fetch PlotJuggler. Continuing in the terminal. See $bundle/viewer.log"
+    if ! sync_dashboard > "$bundle/viewer.log" 2>&1; then
+        echo "Could not prepare PlotJuggler. Continuing in the terminal. See $bundle/viewer.log"
         return
     fi
     setsid ./scripts/start-splatslam-viewer.sh >> "$bundle/viewer.log" 2>&1 &

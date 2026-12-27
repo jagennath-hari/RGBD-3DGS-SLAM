@@ -12,6 +12,7 @@ import sys
 import time
 from array import array
 from collections import deque
+from pathlib import Path as FilePath
 
 import numpy as np
 
@@ -99,8 +100,47 @@ def read_update(pipe):
     return stamp, np.array(values[:12]).reshape(3, 4), values[12:], take(count * POINT_BYTES)
 
 
+class ReferencePath:
+    """Express TUM positions in the online map using one shared camera pose."""
+
+    def __init__(self, path):
+        from scipy.spatial.transform import Rotation, Slerp
+
+        data = np.loadtxt(path, ndmin=2)
+        if data.shape[1] != 8 or not np.isfinite(data).all():
+            raise ValueError("expected finite TUM poses with eight columns")
+        delta = np.diff(data[:, 0])
+        if (delta < 0).any():
+            raise ValueError("reference timestamps decrease")
+        # As in offline scoring, keep the last sample at repeated FR2 times.
+        data = data[np.r_[delta > 0, True]]
+        if len(data) < 2:
+            raise ValueError("need two distinct reference times")
+        self.times = data[:, 0]
+        self.positions = data[:, 1:4]
+        self.orientation = Slerp(self.times, Rotation.from_quat(data[:, 4:]))
+        self.rotation = None
+
+    def position(self, stamp, estimate):
+        if stamp < self.times[0] or stamp > self.times[-1]:
+            return None
+        hi = self.times.searchsorted(stamp)
+        point = self.positions[hi]
+        if stamp != self.times[hi]:
+            lo = hi - 1
+            span = self.times[hi] - self.times[lo]
+            if span > 0.1 + np.spacing(abs(stamp)):
+                return None
+            fraction = (stamp - self.times[lo]) / span
+            point = self.positions[lo] + fraction * (point - self.positions[lo])
+        if self.rotation is None:
+            self.rotation = estimate[:, :3] @ self.orientation(stamp).as_matrix().T
+            self.offset = estimate[:, 3] - self.rotation @ point
+        return self.rotation @ point + self.offset
+
+
 class Outputs:
-    def __init__(self, node):
+    def __init__(self, node, reference=None):
         from geometry_msgs.msg import Point, Quaternion, TransformStamped
         from nav_msgs.msg import Odometry, Path
         from sensor_msgs.msg import PointCloud2, PointField
@@ -119,6 +159,9 @@ class Outputs:
         self.path = node.create_publisher(Path, "/splatslam/path", 1)
         self.points = node.create_publisher(PointCloud2, "/splatslam/points", 1)
         self.xy = node.create_publisher(Point, "/splatslam/trajectory_xy", 10)
+        self.reference = reference
+        if reference is not None:
+            self.truth = node.create_publisher(Point, "/splatslam/trajectory_xy/ground_truth", 10)
         self.metrics = [
             node.create_publisher(Float64, f"/splatslam/metrics/{key}", 10) for key in METRICS
         ]
@@ -154,8 +197,13 @@ class Outputs:
         self.tf.sendTransform(transform)
         self.history.append(pose)
         self.path.publish(Path(header=header, poses=list(self.history)))
-        # The map uses the first optical frame. Ground-plane plotting uses X/Z.
-        self.xy.publish(Point(x=x, y=z, z=y))
+        # Both XY curves use map coordinates. Only the 3D panel uses the Z-up TF.
+        self.xy.publish(pose.pose.position)
+        if self.reference is not None:
+            point = self.reference.position(stamp, matrix)
+            if point is not None:
+                gx, gy, gz = point.tolist()
+                self.truth.publish(Point(x=gx, y=gy, z=gz))
         for publisher, value in zip(self.metrics, values, strict=True):
             publisher.publish(Float64(data=value))
         if cloud:
@@ -184,7 +232,14 @@ def main():
     rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("splatslam_output")
     try:
-        outputs = Outputs(node)
+        path = FilePath("/reference/groundtruth.txt")
+        reference = None
+        if path.is_file():
+            try:
+                reference = ReferencePath(path)
+            except (OSError, ValueError) as error:
+                node.get_logger().warning(f"Skipping ground truth plot: {error}")
+        outputs = Outputs(node, reference)
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
             while (packet := read_update(sys.stdin.buffer)) is not None:
                 outputs.publish(*packet)

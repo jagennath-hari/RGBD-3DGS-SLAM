@@ -54,10 +54,19 @@ the viewer and continue mapping, or keep it open when the replay ends.
   Gaussian count, removals per frame, frame index and keyframe count.
   These live losses are optimizer diagnostics. Use offline evaluation
   to measure trajectory error and reconstruction quality.
-* **Estimated camera path** plots X against Z in metres in the initial
-  camera frame. The `x` and `y` fields of `/splatslam/trajectory_xy`
-  carry those coordinates. The online path preserves each tracking
-  estimate. Saved runs include later camera revisions for offline scoring.
+* **Estimated camera path** plots map X against Y in metres. Blue shows
+  the online estimate from `/splatslam/trajectory_xy`. Green shows the
+  time-matched reference from `/splatslam/trajectory_xy/ground_truth`.
+  Live cameras and replays without `groundtruth.txt` show only blue.
+
+![Estimated and ground-truth XY trajectories from a saved FR1 Desk replay in PlotJuggler 4.2.3](../assets/splatslam-fr1-xy.png)
+
+The XY plot uses the original map axes (right and down in the first camera).
+The CPU output publisher interpolates the TUM reference at each RGB timestamp,
+skipping timestamps outside coverage or inside gaps longer than 100 ms.
+It aligns the first shared camera pose once, preserving metric scale and
+subsequent drift. This live overlay uses online estimates. Offline scores
+can include later camera revisions and use a separate trajectory alignment.
 
 The performance tab uses the following colors where several curves share a plot.
 

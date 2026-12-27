@@ -138,10 +138,14 @@ a local X11 or XWayland display and xauth.
 | `/tf_static` | tf2_msgs/TFMessage | `map` to `splatslam_z_up` for the PlotJuggler orbit camera |
 | `/splatslam/path` | nav_msgs/Path | Up to 4,096 recent online poses |
 | `/splatslam/points` | sensor_msgs/PointCloud2 | Colored Gaussian centers, every fifth frame and on keyframes |
-| `/splatslam/trajectory_xy` | geometry_msgs/Point | Camera X and Z projected onto plot axes |
+| `/splatslam/trajectory_xy` | geometry_msgs/Point | Estimated map position, plotted as X vs Y in metres |
+| `/splatslam/trajectory_xy/ground_truth` | geometry_msgs/Point | Time-matched reference position in the same frame, when available |
 | `/splatslam/metrics/*` | std_msgs/Float64 | Frame rate, stage timings, losses, counts and device memory |
 
 The map axes coincide with the first optical frame (right, down, forward).
+During ROS replay, only the CPU output publisher gets a read-only mount of
+`groundtruth.txt` if present. It aligns the reference to the first matched
+estimate for the XY overlay. Neither inference nor mapping receives these poses.
 PlotJuggler displays the path and cloud with axes right, forward and up
 using the static transform. The original messages stay in `map`.
 The pose published for each frame includes any adjustment made to it in
@@ -315,7 +319,7 @@ wins. With PlotJuggler selected, MonoGS always runs with `--headless`.
 
 The launcher selects the `plotjuggler` target built on top of the SLAM
 runtime. `PlotJuggler/` is an upstream submodule pinned to release
-4.2.1. The image installs that version's official Linux Debian package instead
+4.2.3. The image installs that version's official Linux Debian package instead
 of compiling Qt and the full application from source. The package includes an
 isolated Qt runtime. `config/plotjuggler/releases.env` pins SHA256 digests for
 the application, ROS CDR parser and ROS 2 Topic Subscriber plugins. The plugin

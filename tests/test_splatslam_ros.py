@@ -22,6 +22,7 @@ from ros_output import (
     METRICS,
     VIEW_FRAME,
     Outputs,
+    ReferencePath,
     cloud_bytes,
     read_update,
     write_update,
@@ -67,18 +68,48 @@ class FrameSyncTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_reference_uses_one_rigid_anchor_and_skips_gaps(self):
+        truth = ReferencePath(
+            io.StringIO(
+                "1.00 0 0 0 0 0 0 1\n1.00 4 5 0 0 0 1 1\n1.10 4 7 0 0 0 1 1\n1.50 4 9 0 0 0 1 1\n"
+            )
+        )
+        pose = np.eye(4)[:3]
+        pose[:, 3] = [1, 2, 3]
+        self.assertIsNone(truth.position(0.9, pose))
+        np.testing.assert_allclose(truth.position(1.05, pose), [1, 2, 3])
+        pose[:, 3] = 100
+        np.testing.assert_allclose(truth.position(1.1, pose), [2, 2, 3])
+        self.assertIsNone(truth.position(1.2, pose))
+        np.testing.assert_allclose(truth.position(1.5, pose), [4, 2, 3])
+        self.assertIsNone(truth.position(1.6, pose))
+
+    def test_reference_rejects_invalid_poses(self):
+        for text in ("1 2 3", "2 0 0 0 0 0 0 1\n1 0 0 0 0 0 0 1"):
+            with self.assertRaises(ValueError):
+                ReferencePath(io.StringIO(text))
+
     def test_decode_padded_images(self):
         rows = np.zeros((HEIGHT, WIDTH * 3 + 8), np.uint8)
         rows[:, :3] = [10, 20, 30]
         msg = SimpleNamespace(
-            height=HEIGHT, width=WIDTH, step=rows.shape[1], data=rows.tobytes(), encoding="bgr8"
+            height=HEIGHT,
+            width=WIDTH,
+            step=rows.shape[1],
+            data=rows.tobytes(),
+            encoding="bgr8",
         )
         image = decode_rgb(msg)
         self.assertTrue(image.flags.c_contiguous and image.flags.writeable)
         self.assertEqual(image[-1, 0].tolist(), [30, 20, 10])
         msg.encoding = "rgb8"
         self.assertEqual(decode_rgb(msg)[-1, 0].tolist(), [10, 20, 30])
-        for field, invalid in (("width", 1), ("step", 1), ("encoding", "16UC1"), ("data", b"")):
+        for field, invalid in (
+            ("width", 1),
+            ("step", 1),
+            ("encoding", "16UC1"),
+            ("data", b""),
+        ):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 decode_rgb(SimpleNamespace(**(vars(msg) | {field: invalid})))
 
@@ -122,6 +153,7 @@ class BridgeTests(unittest.TestCase):
     )
     def test_ros_round_trip(self):
         import rclpy
+        from geometry_msgs.msg import Point
         from nav_msgs.msg import Odometry, Path
         from rclpy.qos import DurabilityPolicy, QoSProfile
         from scipy.spatial.transform import Rotation
@@ -130,7 +162,8 @@ class BridgeTests(unittest.TestCase):
         from tf2_msgs.msg import TFMessage
 
         with Camera("/camera/test") as camera:
-            bridge = Outputs(camera.node)
+            truth = ReferencePath(io.StringIO("10.2 0 0 0 0 0 0 1\n10.3 1 1 0 0 0 0 1"))
+            bridge = Outputs(camera.node, truth)
             frames = camera.frames()
             source = camera.node.create_publisher(Image, "/camera/test", 1)
             incoming = Image(height=HEIGHT, width=WIDTH, step=WIDTH * 3, encoding="rgb8")
@@ -141,6 +174,8 @@ class BridgeTests(unittest.TestCase):
             topics = {
                 "odom": Odometry,
                 "path": Path,
+                "trajectory_xy": Point,
+                "trajectory_xy/ground_truth": Point,
                 "points": PointCloud2,
                 "rgb": Image,
                 "depth": Image,
@@ -176,6 +211,8 @@ class BridgeTests(unittest.TestCase):
                 rclpy.spin_once(camera.node, timeout_sec=0.1)
             self.assertEqual(set(observed), set(topics))
             self.assertEqual(observed["odom"].child_frame_id, CAMERA_FRAME)
+            for name in ("trajectory_xy", "trajectory_xy/ground_truth"):
+                self.assertEqual(observed[name], observed["odom"].pose.pose.position)
             self.assertEqual(observed["depth"].encoding, "32FC1")
             self.assertEqual(observed["camera_info"].k[0], 500)
             self.assertEqual(observed["tf"].transforms[0].transform.translation.y, 2)

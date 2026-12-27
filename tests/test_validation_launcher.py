@@ -66,6 +66,7 @@ while [[ $1 != --output ]]; do shift; done
 scene=rgbd_dataset_freiburg1_desk
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
+echo '1 0 0 0 0 0 0 1' > "$scene/groundtruth.txt"
 tar czf "$2" "$scene"
 """,
     )
@@ -117,8 +118,12 @@ case "$*" in
 JSON
         ;;
     */observer.py*) while [[ ! -f published ]]; do sleep .02; done; echo received ;;
-    *ros_output.py*) grep -qx saved; touch published ;;
+    *ros_output.py*)
+        [[ "$*" == *"/groundtruth.txt:/reference/groundtruth.txt:ro"* ]]
+        grep -qx saved
+        touch published ;;
     *experiment.py*)
+        [[ "$*" != *groundtruth* ]]
         [[ "$*" == *SPLATSLAM_VALIDATION=1* && "$*" == *device=0* ]]
         [[ "$*" == *SPLATSLAM_TOTAL_FRAMES=1* ]]
         if [[ -n "$DISPLAY" && -d /tmp/.X11-unix ]]; then [[ -f opened ]]; fi
@@ -139,6 +144,7 @@ JSON
         echo '{}' > "$run/trajectory.jsonl"
         echo saved ;;
     *)
+        [[ "$*" != *groundtruth* ]]
         [[ "$*" == *trt-tuned-graph* ]]
         trap 'echo interrupted; exit 0' INT
         echo frame
