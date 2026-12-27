@@ -21,7 +21,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && python3 -m venv --system-site-packages /opt/venv
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 
-# Share ROS with the dashboard without installing the inference stack there.
+# Calibrated RGB-D needs only the ROS bridge, without Torch or TensorRT.
+FROM ros-base AS sensor
+RUN --mount=type=cache,target=/root/.cache/pip pip install numpy==1.26.4 scipy==1.13.1
+ENV HOME=/tmp
+WORKDIR /opt/inference
+COPY docker/splatslam/ros_entry.sh docker/splatslam/ros_*.py docker/splatslam/predict.py docker/splatslam/stream.py ./
+USER 1000:1000
+
 FROM ros-base AS base
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install pip==24.0 setuptools==69.5.1 wheel==0.43.0 \
@@ -29,7 +36,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY config/requirements-unidepth.txt /tmp/
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r /tmp/requirements-unidepth.txt
 
-# RGB-only input for SplatSLAM. Skip the MonoGS CUDA extension builder.
+# UniDepthV2 input for SplatSLAM. Skip the MonoGS CUDA extension builder.
 FROM base AS unidepth-base
 COPY UniDepth /opt/UniDepth
 ENV PYTHONPATH=/opt/UniDepth HOME=/tmp XDG_CACHE_HOME=/cache HF_HOME=/cache/huggingface \
@@ -106,56 +113,3 @@ WORKDIR /opt/RGBD-3DGS-SLAM/MonoGS
 USER ${USER_UID}:${USER_GID}
 ENTRYPOINT ["/usr/local/bin/slam-entrypoint"]
 CMD ["--headless", "--config", "/opt/RGBD-3DGS-SLAM/config/ros.yaml", "--output", "/output"]
-
-FROM ubuntu:22.04 AS downloads
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip
-COPY PlotJuggler/versions.env /tmp/plotjuggler-versions.env
-COPY config/plotjuggler/releases.env /tmp/releases.env
-SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# Use the matching official binary distribution, with its isolated Qt runtime,
-# rather than rebuilding the entire Qt/Conan stack in the CUDA builder.
-RUN source /tmp/releases.env && source /tmp/plotjuggler-versions.env \
-    && test "$PLOTJUGGLER_VERSION" = "$PJ_APP_VERSION" \
-    && mkdir -p /downloads /plugins \
-    && curl -fL --retry 3 "https://github.com/PlotJuggler/PlotJuggler/releases/download/${PLOTJUGGLER_VERSION}/plotjuggler4_${PLOTJUGGLER_VERSION}-1_amd64.deb" -o /downloads/plotjuggler.deb \
-    && echo "$PLOTJUGGLER_SHA256  /downloads/plotjuggler.deb" | sha256sum -c - \
-    && curl -fL --retry 3 "https://github.com/PlotJuggler/pj-official-plugins/releases/download/parser_ros/v${ROS_PARSER_VERSION}/ros-parser-${ROS_PARSER_VERSION}-linux-x86_64.zip" -o /downloads/parser.zip \
-    && echo "$ROS_PARSER_SHA256  /downloads/parser.zip" | sha256sum -c - \
-    && curl -fL --retry 3 "https://github.com/PlotJuggler/pj-official-plugins/releases/download/data_stream_ros2/v${ROS_STREAM_VERSION}/ros2-topic-subscriber-${ROS_STREAM_VERSION}-linux-x86_64.zip" -o /downloads/streamer.zip \
-    && echo "$ROS_STREAM_SHA256  /downloads/streamer.zip" | sha256sum -c - \
-    && unzip -q /downloads/parser.zip -d /plugins \
-    && unzip -q /downloads/streamer.zip -d /plugins \
-    && test -f /plugins/ros2-topic-subscriber/dist/humble/libros2_stream_plugin-humble.pjros2
-
-# Standalone SplatSLAM viewer only needs ROS and the visualization plugins.
-FROM ros-base AS splatslam-viewer
-ARG DEBIAN_FRONTEND=noninteractive
-RUN --mount=type=bind,from=downloads,source=/downloads,target=/downloads \
-    --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    --mount=type=bind,source=docker/install-viewer.sh,target=/tmp/install-viewer.sh \
-    bash /tmp/install-viewer.sh
-# The application seeds bundled extensions into the user's writable persistent
-# store before discovery. PJ3/Qt5 ROS plugins are not compatible with PJ4.
-COPY --from=downloads /plugins /opt/plotjuggler4/lib/plotjuggler/plugins
-COPY config/plotjuggler/splatslam.pj4.xml /opt/splatslam/layout.xml
-COPY docker/splatslam/viewer.sh /opt/splatslam/viewer.sh
-ENTRYPOINT ["bash", "/opt/splatslam/viewer.sh"]
-USER 1000:1000
-
-FROM runtime AS plotjuggler
-ARG DEBIAN_FRONTEND=noninteractive
-ARG USER_UID=1000
-ARG USER_GID=1000
-USER root
-RUN --mount=type=bind,from=downloads,source=/downloads,target=/downloads \
-    --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    --mount=type=bind,source=docker/install-viewer.sh,target=/tmp/install-viewer.sh \
-    bash /tmp/install-viewer.sh
-# The application seeds bundled extensions into the user's writable persistent
-# store before discovery. PJ3/Qt5 ROS plugins are not compatible with PJ4.
-COPY --from=downloads /plugins /opt/plotjuggler4/lib/plotjuggler/plugins
-USER ${USER_UID}:${USER_GID}

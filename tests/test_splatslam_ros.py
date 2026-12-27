@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker" / "splatslam"))
-from ros_camera import CAMERA_FRAME, Camera, decode_rgb
+from ros_camera import CAMERA_FRAME, Camera, decode_depth, decode_rgb
 from ros_output import (
     MAX_POINTS,
     METRICS,
@@ -113,6 +113,64 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 decode_rgb(SimpleNamespace(**(vars(msg) | {field: invalid})))
 
+    def test_registered_depth(self):
+        rows = np.full((HEIGHT, WIDTH + 3), 1500, dtype=">u2")
+        rows[:, 0] = 0
+        message = SimpleNamespace(
+            height=HEIGHT,
+            width=WIDTH,
+            encoding="16UC1",
+            is_bigendian=True,
+            step=rows.strides[0],
+            data=rows.tobytes(),
+        )
+        depth = decode_depth(message)
+        self.assertEqual(depth.dtype, np.float32)
+        self.assertEqual(depth.shape, (HEIGHT, WIDTH))
+        np.testing.assert_allclose(depth[-1, :2], [0, 1.5])
+        np.testing.assert_allclose(decode_depth(message, 0.002)[-1, :2], [0, 3])
+        values = np.ones((HEIGHT, WIDTH), "<f4")
+        values[:, :4] = [np.nan, -1, np.inf, 2.25]
+        message.data = values.tobytes()
+        message.encoding, message.is_bigendian, message.step = "32FC1", False, WIDTH * 4
+        np.testing.assert_allclose(decode_depth(message)[0, :4], [0, 0, 0, 2.25])
+        for field, invalid in (("width", 1), ("step", 1), ("encoding", "rgb8"), ("data", b"")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                decode_depth(SimpleNamespace(**(vars(message) | {field: invalid})))
+
+    def test_live_pairing_requires_calibration_and_fresh_depth(self):
+        def image(ms):
+            stamp = SimpleNamespace(sec=10, nanosec=ms * 1_000_000)
+            return SimpleNamespace(header=SimpleNamespace(stamp=stamp))
+
+        camera = Camera("/rgb", "/info", "/depth")
+        camera._receive(image(2))
+        camera._receive_depth(image(3))
+        self.assertIsNone(camera._pair())
+        info = SimpleNamespace(
+            height=HEIGHT, width=WIDTH, k=[520, 0, 320, 0, 521, 240, 0, 0, 1], p=[0] * 12
+        )
+        camera._calibrate(info)
+        self.assertEqual(camera.intrinsics, (520, 521, 320, 240))
+        self.assertIsNotNone(camera._pair())
+        camera._receive(image(40))
+        self.assertIsNone(camera._pair())
+        camera._receive_depth(image(20))
+        self.assertIsNone(camera._pair())
+        camera._receive_depth(image(70))
+        self.assertIsNone(camera._pair())
+        camera._receive(image(71))
+        self.assertIsNotNone(camera._pair())
+        info.p = [510, 0, 319, 0, 0, 511, 239, 0, 0, 0, 1, 0]
+        with self.assertRaisesRegex(ValueError, "fixed"):
+            camera._calibrate(info)
+        other = Camera("/rgb", "/info")
+        other._calibrate(info)
+        self.assertEqual(other.intrinsics, (510, 511, 319, 239))
+        info.p[0] = float("nan")
+        with self.assertRaises(ValueError):
+            other._calibrate(info)
+
     def test_color_packing_and_bounds(self):
         cloud = cloud_bytes(np.array([[1, 2, 3]]), np.array([[3, 0, -3]]))
         self.assertEqual(np.frombuffer(cloud, "<f4")[:3].tolist(), [1, 2, 3])
@@ -198,7 +256,8 @@ class BridgeTests(unittest.TestCase):
             )
             timer = camera.node.create_timer(4, camera._stop)
             source.publish(incoming)
-            stamp, rgb = next(frames)
+            stamp, rgb, depth = next(frames)
+            self.assertIsNone(depth)
             timer.cancel()
             self.assertEqual(stamp, 10.25)
             camera.publish(stamp, rgb, np.ones((HEIGHT, WIDTH), np.float32), (500, 500, 320, 240))

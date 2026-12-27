@@ -1,11 +1,11 @@
-"""Optional ROS 2 RGB input and UniDepthV2 publications in the predictor image."""
+"""ROS 2 camera inputs and stamp-matched publications for the mapper."""
 
 import signal
 from array import array
 
 import numpy as np
 
-from stream import HEIGHT, WIDTH
+from stream import HEIGHT, WIDTH, validate_intrinsics
 
 CAMERA_FRAME = "splatslam_camera_optical"
 
@@ -32,14 +32,51 @@ def decode_rgb(message):
     return rgb.copy()
 
 
-class Camera:
-    """Use only the RGB subscription. CameraInfo and depth are predictions."""
+def decode_depth(message, scale=None):
+    """Convert a registered ROS depth image to metres, keeping missing pixels at zero."""
+    if (message.height, message.width) != (HEIGHT, WIDTH):
+        raise ValueError("Depth must be aligned to the 640x480 RGB image")
+    formats = {"16UC1": ("u2", 0.001), "32FC1": ("f4", 1.0)}
+    if message.encoding not in formats:
+        raise ValueError("Depth must be 16UC1 or 32FC1")
+    kind, default_scale = formats[message.encoding]
+    dtype = np.dtype((">" if message.is_bigendian else "<") + kind)
+    if message.step < WIDTH * dtype.itemsize or len(message.data) != HEIGHT * message.step:
+        raise ValueError("Invalid depth image stride or size")
+    depth = np.ndarray(
+        (HEIGHT, WIDTH), dtype=dtype, buffer=message.data, strides=(message.step, dtype.itemsize)
+    ).astype(np.float32)
+    depth *= default_scale if scale is None else scale
+    depth[~np.isfinite(depth) | (depth <= 0)] = 0
+    return depth
 
-    def __init__(self, topic=None):
+
+def stamp_ns(message):
+    stamp = message.header.stamp
+    return stamp.sec * 1_000_000_000 + stamp.nanosec
+
+
+class Camera:
+    """Sample the latest RGB and optional aligned depth when the mapper is ready."""
+
+    def __init__(self, topic=None, info_topic=None, depth_topic=None, depth_scale=None):
         self.topic = topic
+        self.info_topic = info_topic
+        self.depth_topic = depth_topic
+        self.depth_scale = float(depth_scale) if depth_scale not in (None, "") else None
+        if self.depth_scale is not None and (
+            not np.isfinite(self.depth_scale) or self.depth_scale <= 0
+        ):
+            raise ValueError("Depth scale must be positive and finite")
+        self.intrinsics = None
+        sources = [name for name in (topic, info_topic, depth_topic) if name]
+        if len(set(sources)) != len(sources) or any(
+            name.lstrip("/").startswith("splatslam/") for name in sources
+        ):
+            raise ValueError("Camera inputs must be distinct and outside /splatslam/")
         self.live = bool(topic)
         self.stop = False
-        self.pending = None
+        self.pending = self.pending_depth = None
         self.handlers = {}
 
     def __enter__(self):
@@ -54,15 +91,17 @@ class Camera:
         self.depth = self.node.create_publisher(Image, "/splatslam/depth", 1)
         self.info = self.node.create_publisher(CameraInfo, "/splatslam/camera_info", 1)
         if self.live:
-            if self.node.resolve_topic_name(self.topic) in (
-                self.rgb.topic_name,
-                self.depth.topic_name,
-            ):
-                raise ValueError("The live RGB source must differ from the prediction outputs")
-            # A slow mapper naturally backpressures the pipe. Take the most recent
-            # camera message on the next spin instead of building a latency queue.
             qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
             self.node.create_subscription(Image, self.topic, self._receive, qos)
+            if self.info_topic:
+                self.node.create_subscription(CameraInfo, self.info_topic, self._calibrate, qos)
+                print(f"Waiting for calibration on {self.info_topic}", flush=True)
+            if self.depth_topic:
+                self.node.create_subscription(Image, self.depth_topic, self._receive_depth, qos)
+                print(
+                    f"Waiting for aligned depth on {self.depth_topic} (within 15 ms of RGB)",
+                    flush=True,
+                )
             for sig in (signal.SIGINT, signal.SIGTERM):
                 self.handlers[sig] = signal.signal(sig, self._stop)
             print(f"Listening for 640x480 RGB on {self.topic}", flush=True)
@@ -82,20 +121,58 @@ class Camera:
     def _receive(self, message):
         self.pending = message
 
+    def _receive_depth(self, message):
+        self.pending_depth = message
+
+    def _calibrate(self, message):
+        if (message.height, message.width) != (HEIGHT, WIDTH):
+            raise ValueError("CameraInfo must describe the 640x480 RGB image")
+        # P describes rectified RGB. Drivers without P can provide a pinhole K.
+        if message.p[0] and message.p[5]:
+            k = (message.p[0], message.p[5], message.p[2], message.p[6])
+        else:
+            k = (message.k[0], message.k[4], message.k[2], message.k[5])
+        validate_intrinsics(k)
+        if self.intrinsics is not None and not np.allclose(self.intrinsics, k):
+            raise ValueError("Live mapping requires fixed camera intrinsics")
+        self.intrinsics = k
+
+    def _pair(self):
+        if self.pending is None or (self.info_topic and self.intrinsics is None):
+            return None
+        if self.depth_topic:
+            if self.pending_depth is None:
+                return None
+            delta = stamp_ns(self.pending) - stamp_ns(self.pending_depth)
+            if abs(delta) > 15_000_000:
+                if delta < 0:
+                    self.pending = None
+                else:
+                    self.pending_depth = None
+                return None
+        pair = self.pending, self.pending_depth
+        self.pending = self.pending_depth = None
+        return pair
+
     def frames(self):
         import rclpy
 
         previous = float("-inf")
         while rclpy.ok() and not self.stop:
             rclpy.spin_once(self.node, timeout_sec=0.2)
-            if self.pending is None:
+            pair = self._pair()
+            if pair is None:
                 continue
-            message, self.pending = self.pending, None
-            stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+            message, depth = pair
+            stamp = stamp_ns(message) / 1_000_000_000
             if stamp <= previous:
                 raise ValueError("Live RGB timestamps must increase")
             previous = stamp
-            yield stamp, decode_rgb(message)
+            yield (
+                stamp,
+                decode_rgb(message),
+                decode_depth(depth, self.depth_scale) if depth is not None else None,
+            )
 
     def publish(self, stamp, rgb, depth, intrinsics):
         from sensor_msgs.msg import CameraInfo, Image

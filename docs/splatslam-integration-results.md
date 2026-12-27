@@ -62,9 +62,8 @@ over another tracker.
 ## Integration coverage
 
 * A fresh HTTPS checkout built the predictor and mapper with only the
-  SplatSLAM and UniDepth submodules. Adding PlotJuggler enabled the optional
-  viewer target. BuildKit reused cached layers. Neither build required
-  a MonoGS checkout. CUDA object inspection found SM 8.9 code in gsplat
+  SplatSLAM and UniDepth submodules. BuildKit reused cached layers.
+  The build ran without MonoGS. CUDA object inspection found SM 8.9 code in gsplat
   and the SplatSLAM RGB-D extension.
 * A ROS 2 loopback used a repeated 640 × 480 BGR image with advancing
   timestamps. A separate subscriber received RGB, metric depth, predicted
@@ -72,7 +71,7 @@ over another tracker.
   A Ctrl-C test saved 171 poses and a final map. These tests cover
   transport and shutdown. They do not measure motion accuracy on a
   physical camera.
-* The [dashboard](splatslam-viewer.md) displayed the map, images,
+* The earlier ROS dashboard displayed the map, images,
   trajectory and stage timings during FR2 replay. The display used Xvfb
   and software OpenGL. The depth predictor and mapper ran on the GPU.
 * A custom index with 32 images and no reference data passed the replay

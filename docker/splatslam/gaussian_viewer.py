@@ -1,6 +1,7 @@
 """Local Viser dashboard. Only the browser rasterizes the interactive view."""
 
 import math
+import os
 import time
 from pathlib import Path
 
@@ -79,7 +80,8 @@ class Dashboard:
         gui.add_markdown("**RGB** · Input / Map render")
         blank = np.zeros((240, 640, 3), dtype=np.uint8)
         self.rgb = gui.add_image(blank)
-        gui.add_markdown("**Depth** · UniDepthV2 / Map render")
+        depth_source = "Sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else "UniDepthV2"
+        gui.add_markdown(f"**Depth** · {depth_source} / Map render")
         self.depth = gui.add_image(blank)
         gui.add_markdown("0 m · Yellow &nbsp; → &nbsp; 5 m · Purple")
         gui.add_markdown("**XY** · Blue estimate" + (" / Green reference" if reference else ""))
@@ -164,8 +166,10 @@ class Dashboard:
         self.chart.image = xy_plot(self.paths)
         self.rgb.image = np.hstack((data["rgb"], data["rendered"]))
         self.depth.image = depth_colors(np.hstack((data["depth"], data["rendered_depth"])))
+        total = int(data["total"])
+        progress = f" / {total}" if total else ""
         self.status.content = (
-            f"**Frame {int(data['frame'])} / {int(data['total'])}** · {float(data['fps']):.2f} FPS"
+            f"**Frame {int(data['frame'])}{progress}** · {float(data['fps']):.2f} FPS"
             f"\n\n{len(splats['centers']):,} Gaussians"
         )
         self.losses.content = (
@@ -193,7 +197,7 @@ def main():
         except FileNotFoundError:
             pass  # Before the first map, or during launcher cleanup.
         time.sleep(0.05)
-    dashboard.status.content += "\n\n**Replay stopped** · Explore the saved view"
+    dashboard.status.content += "\n\n**Mapping stopped** · Explore the saved view"
     # Keep the last snapshot in the browser after the launcher exits. Allow a reload.
     until = time.monotonic() + 5
     while time.monotonic() < until:

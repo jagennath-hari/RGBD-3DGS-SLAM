@@ -1,12 +1,12 @@
-[submodule "MonoGS"]
-	path = MonoGS
-	url = https://github.com/jagennath-hari/MonoGS
-[submodule "UniDepth"]
-	path = UniDepth
-	url = https://github.com/jagennath-hari/UniDepth
-[submodule "PlotJuggler"]
-	path = PlotJuggler
-	url = https://github.com/PlotJuggler/PlotJuggler.git
+# Initialized automatically by ./run.sh
 [submodule "SplatSLAM"]
 	path = SplatSLAM
 	url = https://github.com/jagennath-hari/SplatSLAM.git
+[submodule "UniDepth"]
+	path = UniDepth
+	url = https://github.com/jagennath-hari/UniDepth
+
+# Optional comparison backend
+[submodule "MonoGS"]
+	path = MonoGS
+	url = https://github.com/jagennath-hari/MonoGS

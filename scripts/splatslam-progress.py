@@ -97,6 +97,10 @@ def main():
             elif line.startswith(
                 (
                     "During mapping,",
+                    "Waiting for calibration on ",
+                    "Waiting for aligned depth on ",
+                    "Listening for 640x480 RGB on ",
+                    "Frame ",
                     "Replay interrupted",
                     "Evaluation interrupted",
                     "Viewer updates disabled",

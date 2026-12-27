@@ -47,6 +47,11 @@ exec /usr/bin/mktemp "$@"
         root / "git",
         """
 if [[ $1 == submodule ]]; then
+    if [[ "$*" == 'submodule update --init -- SplatSLAM' ]]; then
+        mkdir -p SplatSLAM/gaussian_splatting_slam
+        touch SplatSLAM/gaussian_splatting_slam/online.py
+        exit 0
+    fi
     [[ "$*" == 'submodule update --init -- SplatSLAM UniDepth' ]]
     mkdir -p SplatSLAM/gaussian_splatting_slam UniDepth
     touch SplatSLAM/gaussian_splatting_slam/online.py UniDepth/hubconf.py
@@ -227,6 +232,56 @@ class ValidationLauncher(unittest.TestCase):
             self.assertIn("Loading UniDepthV2 weights", plain)
             self.assertNotIn("Downloading UniDepthV2", plain)
             self.assertNotIn("\x1b", plain)
+
+    def test_calibrated_camera_starts_without_unidepth_or_dataset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout(root)
+            stub(
+                root / "docker",
+                """
+case "$1" in
+    info|buildx) exit 0 ;;
+    build) echo "$*" >> builds; echo sha256:test > "$3"; exit 0 ;;
+    run) ;;
+    *) exit 1 ;;
+esac
+[[ "$*" != *groundtruth* && "$*" != *:/data* && "$*" != *--check* ]]
+case "$*" in
+    *predict.py*)
+        [[ "$*" == *SPLATSLAM_INFO_TOPIC=/info* && "$*" == *SPLATSLAM_DEPTH_TOPIC=/depth* ]]
+        [[ "$*" != *--gpus* ]]
+        echo frame ;;
+    *experiment.py*)
+        [[ "$*" == *SPLATSLAM_SEQUENCE=live* ]]
+        grep -qx frame
+        echo saved ;;
+    *ros_output.py*) grep -qx saved ;;
+    *) exit 1 ;;
+esac
+""",
+            )
+            log = subprocess.check_output(
+                [
+                    "./run.sh",
+                    "--rgb-topic",
+                    "/rgb",
+                    "--camera-info-topic",
+                    "/info",
+                    "--depth-topic",
+                    "/depth",
+                ],
+                cwd=root,
+                env=dict(
+                    os.environ, DISPLAY="", WAYLAND_DISPLAY="", PATH=f"{root}:{os.environ['PATH']}"
+                ),
+                text=True,
+                timeout=8,
+            )
+            self.assertIn("--target sensor", (root / "builds").read_text())
+            self.assertIn("Saved live map", log)
+            self.assertFalse((root / "UniDepth").exists())
+            self.assertFalse((root / "data").exists())
 
     def test_report_and_viewer_lifetime(self):
         master, terminal = pty.openpty()

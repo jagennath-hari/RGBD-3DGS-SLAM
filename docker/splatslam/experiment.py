@@ -1,4 +1,4 @@
-"""Consume live UniDepthV2 predictions and verify the reloaded map on the final frame."""
+"""Consume RGB-D observations and verify the reloaded map on the final frame."""
 
 import argparse
 import json
@@ -73,9 +73,10 @@ def evaluate_depth(outputs, batch, run):
     Image.fromarray((pair[..., 0].clamp(0, 5) * 51).byte().cpu().numpy()).save(
         run / "last-frame-depth.png"
     )
+    source = "sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else "unidepth"
     return {
-        "unidepth_agreement_rmse_m": residual.square().mean().sqrt().item(),
-        "unidepth_agreement_mae_m": residual.abs().mean().item(),
+        f"{source}_agreement_rmse_m": residual.square().mean().sqrt().item(),
+        f"{source}_agreement_mae_m": residual.abs().mean().item(),
         "depth_coverage": (valid.sum() / observed.sum()).item(),
         "depth_pixels": valid.sum().item(),
     }
@@ -189,10 +190,11 @@ def train(args, run, report, output):
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
         stride=args.stride,
-        depth_source="UniDepthV2 vitl14",
+        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or "UniDepthV2 vitl14",
         depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
-        weights=WEIGHTS,
-        intrinsics_source=(
+        weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
+        intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
+        or (
             "UniDepthV2 fixed from first up to 5 frames"
             if os.environ.get("FIXED_CAMERA") == "1"
             else "UniDepthV2 per-frame"
@@ -203,6 +205,9 @@ def train(args, run, report, output):
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
     )
+    if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
+        report["depth_backend"] = "sensor"
+        report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
     total_frames = 0
     if os.environ.get("SPLATSLAM_VALIDATION") == "1":
         total_frames = int(os.environ.get("SPLATSLAM_TOTAL_FRAMES", "0"))
@@ -389,9 +394,7 @@ def main(output=None):
         or args.keyframe_steps < args.mapping_steps
         or os.environ.get("FIXED_CAMERA") != "1"
     ):
-        parser.error(
-            "Keyframe mapping requires fixed predicted intrinsics and a valid keyframe budget"
-        )
+        parser.error("Keyframe mapping requires fixed intrinsics and a valid keyframe budget")
     if args.steps is not None and (not args.frames or args.steps < args.frames):
         parser.error("Each mapping frame requires at least one update")
     Path.home().mkdir(exist_ok=True)
@@ -430,7 +433,7 @@ def main(output=None):
         "nvcc": Path("/opt/venv/nvcc-version").read_text().splitlines()[-1],
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
         "splatslam": os.environ["SPLATSLAM_REVISION"],
-        "unidepth": os.environ["UNIDEPTH_REVISION"],
+        "unidepth": os.environ.get("UNIDEPTH_REVISION") or None,
     }
     sequence = os.environ.get("SPLATSLAM_SEQUENCE", "fr3-office")
     if not sequence or Path(sequence).name != sequence or sequence in (".", ".."):

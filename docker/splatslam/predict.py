@@ -1,4 +1,4 @@
-"""Run one UniDepthV2 prediction per arriving RGB frame. Stdout carries only packets."""
+"""Fill missing depth or calibration with UniDepthV2. Stdout carries only packets."""
 
 import argparse
 import os
@@ -100,8 +100,14 @@ def main(pipe):
         predict(pipe, args, lambda: interrupted)
 
 
-def predict(pipe, args, interrupted):
-    import numpy as np
+def predictions(stream, args, camera):
+    """Yield depth, intrinsics and inference statistics for each input sample."""
+    if camera and camera.live and camera.info_topic and camera.depth_topic:
+        # Calibrated RGB-D uses the CPU-only ROS image, which has no Torch.
+        for stamp, rgb, depth in stream:
+            yield stamp, rgb, depth, camera.intrinsics, 0, 0, 0.0
+        return
+
     import torch
 
     if args.backend.startswith("trt-"):
@@ -112,47 +118,91 @@ def predict(pipe, args, interrupted):
     model.cuda()
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
+    with torch.inference_mode():
+        fixed_k = None
+        if camera and camera.live and camera.info_topic:
+            # frames() waits for valid calibration before returning the first image.
+            first = next(stream, None)
+            if first is None:
+                return
+            stream = chain((first,), stream)
+            fx, fy, cx, cy = camera.intrinsics
+            fixed_k = torch.tensor(
+                [[[fx, 0, cx], [0, fy, cy], [0, 0, 1]]], dtype=torch.float32, device="cuda"
+            )
+        elif args.fixed_camera:
+            initial = list(islice(stream, min(5, args.frames or 5)))
+            if not initial:
+                return
+            cameras = [
+                model.infer(torch.from_numpy(rgb).permute(2, 0, 1))["intrinsics"].clone()
+                for _, rgb, _ in initial
+            ]
+            fixed_k = torch.stack(cameras).mean(dim=0)
+            stream = chain(initial, stream)
+            print(f"Fixed camera estimated from {len(initial)} RGB images", flush=True)
+        if camera and camera.live and camera.depth_topic and fixed_k is not None:
+            # Only calibration required inference. Free the model for mapping.
+            del model
+            torch.cuda.empty_cache()
+            use_graph = False
+        if use_graph:
+            from cuda_graph import SlamGraph
+
+            infer = SlamGraph(model, fixed_k)
+            torch.cuda.empty_cache()
+        for stamp, rgb, depth in stream:
+            start = time.perf_counter()
+            k = fixed_k
+            if depth is None or k is None:
+                image = torch.from_numpy(rgb).permute(2, 0, 1)
+                result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
+                if depth is None:
+                    depth = result["depth"][0, 0].float().cpu().numpy()
+                if k is None:
+                    k = result["intrinsics"]
+                del result
+            k = k[0].float().cpu().numpy()
+            intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
+            elapsed = (time.perf_counter() - start) * 1000
+            free, total = torch.cuda.mem_get_info()
+            yield (
+                stamp,
+                rgb,
+                depth,
+                intrinsics,
+                torch.cuda.max_memory_allocated(),
+                total - free,
+                elapsed,
+            )
+
+
+def predict(pipe, args, interrupted):
+    import numpy as np
+
     count = 0
     ros = delivery = nullcontext()
     if os.environ.get("SPLATSLAM_ROS") == "1" and not args.check:
         from ros_camera import Camera
         from ros_sync import FrameSync
 
-        ros = Camera(os.environ.get("SPLATSLAM_RGB_TOPIC"))
+        ros = Camera(
+            os.environ.get("SPLATSLAM_RGB_TOPIC"),
+            os.environ.get("SPLATSLAM_INFO_TOPIC"),
+            os.environ.get("SPLATSLAM_DEPTH_TOPIC"),
+            os.environ.get("SPLATSLAM_DEPTH_SCALE"),
+        )
         delivery = FrameSync()
-    with torch.inference_mode(), ros as camera, delivery as sync:
-        stream = camera.frames() if camera and camera.live else iter(images(args))
-        fixed_k = None
-        if args.fixed_camera:
-            # Buffer only the initial observations. Reprocess them with
-            # the shared rays so every RGB frame still reaches the mapper.
-            initial = list(islice(stream, min(5, args.frames or 5)))
-            if not initial:
-                raise ValueError("No images for camera estimation")
-            cameras = [
-                model.infer(torch.from_numpy(rgb).permute(2, 0, 1))["intrinsics"].clone()
-                for _, rgb in initial
-            ]
-            fixed_k = torch.stack(cameras).mean(dim=0)
-            stream = chain(initial, stream)
-            print(f"Fixed camera estimated from {len(initial)} RGB images", flush=True)
-        if use_graph:
-            from cuda_graph import SlamGraph
-
-            infer = SlamGraph(model, fixed_k)
-            torch.cuda.empty_cache()
-        for stamp, rgb in stream:
-            start = time.perf_counter()
-            image = torch.from_numpy(rgb).permute(2, 0, 1)
-            result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
-            depth = result["depth"][0, 0].float().cpu().numpy()
-            k = (result["intrinsics"] if fixed_k is None else fixed_k)[0].float().cpu().numpy()
-            intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
+    with ros as camera, delivery as sync:
+        if camera and camera.live:
+            stream = camera.frames()
+        else:
+            stream = ((stamp, rgb, None) for stamp, rgb in images(args))
+        for stamp, rgb, depth, intrinsics, peak, used, elapsed in predictions(stream, args, camera):
             validate_intrinsics(intrinsics)
-            elapsed = (time.perf_counter() - start) * 1000
             valid = np.isfinite(depth) & (depth > 0)
             if not valid.any() or (args.check and not valid.all()):
-                raise RuntimeError("Invalid UniDepthV2 prediction")
+                raise RuntimeError("Invalid depth image")
             if args.check:
                 print(
                     f"UniDepthV2 inference passed, depth {depth.shape}, estimated camera {intrinsics}"
@@ -162,29 +212,18 @@ def predict(pipe, args, interrupted):
                 # Replay can overlap one inference with tracking. Release the
                 # previous image and depth alongside the corresponding pose.
                 sync.drain(camera)
-            free, total = torch.cuda.mem_get_info()
-            write_frame(
-                pipe,
-                stamp,
-                rgb,
-                depth,
-                torch.cuda.max_memory_allocated(),
-                total - free,
-                intrinsics,
-                elapsed,
-            )
+            write_frame(pipe, stamp, rgb, depth, peak, used, intrinsics, elapsed)
             if camera:
                 sync.submitted(count, stamp, rgb, depth, intrinsics)
                 if camera.live:
                     # Sample the latest live image only once the tracker is ready.
                     sync.drain(camera)
-            del result
             count += 1
             if count == args.frames or interrupted():
                 break
         if camera:
             sync.drain(camera)
-    stopped = interrupted()
+    stopped = interrupted() or bool(camera and camera.live and camera.stop)
     if not valid_count(count, args.frames, stopped):
         raise ValueError(f"Insufficient RGB frames, got {count}")
     finish(pipe, interrupted=stopped)

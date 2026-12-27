@@ -1,7 +1,7 @@
 """Forward SplatSLAM estimates to a CPU-only ROS 2 node over a bounded pipe.
 
 The mapper imports only the writer functions. ROS packages stay in the
-UniDepth image, which has an independent Python and CUDA environment.
+camera input image, separate from the CUDA mapper.
 """
 
 import math

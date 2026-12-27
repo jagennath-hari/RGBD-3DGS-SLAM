@@ -1,4 +1,4 @@
-"""Fixed-size RGB and UniDepthV2 packets for the two Docker environments."""
+"""Fixed-size RGB and metric depth packets for the two Docker environments."""
 
 import struct
 
@@ -16,7 +16,7 @@ def validate_intrinsics(intrinsics):
         or min(fx, fy) <= 0
         or not (0 < cx < WIDTH and 0 < cy < HEIGHT)
     ):
-        raise ValueError("Invalid UniDepthV2 camera estimate")
+        raise ValueError("Invalid camera intrinsics")
 
 
 class ReplayInterrupted(InterruptedError):
@@ -48,23 +48,23 @@ def read_frame(pipe):
     def take(size):
         data = pipe.read(size)
         if len(data) != size:
-            raise EOFError("UniDepthV2 stream stopped early. Check the inference container log.")
+            raise EOFError("RGB-D stream stopped early. Check the input container log.")
         return data
 
     magic, stamp, peak, used, fx, fy, cx, cy, elapsed = HEADER.unpack(take(HEADER.size))
     if magic in (b"DONE", b"INTR"):
         if any((stamp, peak, used, fx, fy, cx, cy, elapsed)):
-            raise ValueError("Invalid UniDepthV2 terminator")
+            raise ValueError("Invalid RGB-D terminator")
         if magic == b"INTR":
             raise ReplayInterrupted("Replay interrupted by user")
         return None
     intrinsics = (fx, fy, cx, cy)
     validate_intrinsics(intrinsics)
     if magic != b"UDV3" or not np.isfinite(stamp):
-        raise ValueError("Invalid UniDepthV2 packet")
+        raise ValueError("Invalid RGB-D packet")
     rgb = np.frombuffer(take(HEIGHT * WIDTH * 3), np.uint8).reshape(HEIGHT, WIDTH, 3).copy()
     depth = np.frombuffer(take(HEIGHT * WIDTH * 4), np.float32).reshape(HEIGHT, WIDTH).copy()
     depth[~np.isfinite(depth) | (depth <= 0)] = 0
     if not depth.any():
-        raise ValueError(f"No valid UniDepthV2 depth at {stamp}")
+        raise ValueError(f"No valid depth at {stamp}")
     return stamp, rgb, depth, peak, used, intrinsics, elapsed

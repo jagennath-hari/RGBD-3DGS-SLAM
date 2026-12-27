@@ -9,7 +9,7 @@ usage() {
 Usage: scripts/start.sh [options] [-- extra SLAM arguments]
   --headless           Run without a viewer (default)
   --gui                Show the existing Open3D viewer using X11/XWayland
-  --viewer NAME        none, open3d, or plotjuggler (default: none)
+  --viewer NAME        none or open3d (default: none)
   --config FILE        Host SLAM YAML (default: config/ros.yaml; bundled TUM configs auto-download)
   --data DIR           Host dataset directory (default: data/)
   --output DIR         Host results directory (default: output/)
@@ -39,9 +39,9 @@ while (($#)); do
         --headless) mode=--headless; viewer=none; shift ;;
         --gui) mode=--gui; viewer=open3d; shift ;;
         --viewer)
-            (($# >= 2)) || fail '--viewer requires none, open3d, or plotjuggler'
+            (($# >= 2)) || fail '--viewer requires none or open3d'
             case "$2" in
-                none|plotjuggler) viewer="$2"; mode=--headless ;;
+                none) viewer="$2"; mode=--headless ;;
                 open3d) viewer=open3d; mode=--gui ;;
                 *) fail "Unknown viewer: $2" ;;
             esac
@@ -65,13 +65,9 @@ done
 [[ -f "$config_path" ]] || fail "Config not found: $config_path"
 check_docker
 target=runtime
-if [[ $viewer == plotjuggler ]]; then
-    target=plotjuggler
-    [[ -f "$ROOT_DIR/PlotJuggler/versions.env" ]] || fail 'Missing PlotJuggler submodule. Run: git submodule update --init --recursive'
-fi
 for path in MonoGS/slam.py MonoGS/submodules/simple-knn/setup.py \
     MonoGS/submodules/diff-gaussian-rasterization/third_party/glm/glm/glm.hpp UniDepth/pyproject.toml; do
-    [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive'
+    [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive -- MonoGS UniDepth'
 done
 run_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \
     --target "$target" --build-arg CUDA_RUNTIME_IMAGE \
@@ -131,9 +127,6 @@ else
 fi
 if $shell; then
     "${run[@]}" "$run_image" bash "${extra[@]}"
-elif [[ $viewer == plotjuggler ]]; then
-    "${run[@]}" "$run_image" plotjuggler --headless --config "/config/$(basename -- "$config_path")" \
-        --output /output "${extra[@]}"
 else
     "${run[@]}" "$run_image" "$mode" --config "/config/$(basename -- "$config_path")" \
         --output /output "${extra[@]}"

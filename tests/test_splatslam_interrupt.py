@@ -68,6 +68,38 @@ class InterruptTests(unittest.TestCase):
                     read_frame(pipe)
                 self.assertEqual(pipe.read(), b"")
 
+    def test_calibrated_depth_skips_inference_and_preserves_inputs(self):
+        image = np.full((HEIGHT, WIDTH, 3), 42, np.uint8)
+        depth = np.full((HEIGHT, WIDTH), 1.25, np.float32)
+        camera_module, sync_module = MagicMock(), MagicMock()
+        camera = camera_module.Camera.return_value.__enter__.return_value
+        camera.frames.return_value = iter([(12.5, image, depth)])
+        camera.intrinsics = (520, 521, 320, 240)
+        camera.stop = True
+        pipe = io.BytesIO()
+        with (
+            patch.dict(sys.modules, torch=None, ros_camera=camera_module, ros_sync=sync_module),
+            patch.dict(
+                os.environ,
+                SPLATSLAM_ROS="1",
+                SPLATSLAM_RGB_TOPIC="/rgb",
+                SPLATSLAM_INFO_TOPIC="/info",
+                SPLATSLAM_DEPTH_TOPIC="/depth",
+            ),
+            patch.object(sys, "argv", ["predict.py", "--frames", "10"]),
+            patch.object(predict, "load_model") as load,
+        ):
+            predict.main(pipe)
+        load.assert_not_called()
+        pipe.seek(0)
+        stamp, rgb, measured, peak, used, intrinsics, elapsed = read_frame(pipe)
+        self.assertEqual((stamp, peak, used, elapsed), (12.5, 0, 0, 0))
+        self.assertEqual(intrinsics, camera.intrinsics)
+        np.testing.assert_array_equal(rgb, image)
+        np.testing.assert_array_equal(measured, depth)
+        with self.assertRaises(ReplayInterrupted):
+            read_frame(pipe)
+
     def test_check_and_live_use_existing_signal_handlers(self):
         for args, topic in ((["--check"], ""), ([], "/camera/image")):
             with (

@@ -8,7 +8,7 @@ Results:
   use_gui: False
   use_wandb: False
 
-# ROS telemetry consumed by the PlotJuggler dashboard.
+# ROS 2 telemetry.
 Telemetry:
   enabled: True
   image_every_n_frames: 1

@@ -47,7 +47,9 @@ Usage: scripts/start-splatslam.sh [options]
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
   --rgb-topic TOPIC  Live 640x480 RGB ROS 2 input instead of replay (implies --ros)
-  --viewer NAME  none (default) or plotjuggler (implies --ros)
+  --camera-info-topic TOPIC  Optional live sensor_msgs/CameraInfo
+  --depth-topic TOPIC  Optional live aligned 16UC1 (mm) or 32FC1 (m) depth
+  --depth-scale N  Override metres per raw depth unit
   --headless     Run without a display (default)
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
@@ -65,7 +67,9 @@ sequence=
 sequence_dir=
 rgb_topic=
 ros=0
-viewer=none
+info_topic=
+depth_topic=
+depth_scale=
 prior=()
 rotation=()
 seed_spacing=8
@@ -88,10 +92,15 @@ while (($#)); do
         -h|--help) usage; exit 0 ;;
         --fresh-build) build_flags=(--pull --no-cache); shift ;;
         --ros) ros=1; shift ;;
-        --headless) viewer=none; shift ;;
-        --viewer)
-            [[ ${2:-} == none || ${2:-} == plotjuggler ]] || fail 'Select none or plotjuggler'
-            viewer=$2; shift 2 ;;
+        --headless) shift ;;
+        --camera-info-topic|--depth-topic|--depth-scale)
+            [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
+            case "$1" in
+                --camera-info-topic) info_topic=$2 ;;
+                --depth-topic) depth_topic=$2 ;;
+                --depth-scale) depth_scale=$2 ;;
+            esac
+            shift 2 ;;
         --sequence|--sequence-dir|--rgb-topic)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             [[ -z $sequence ]] || fail 'Select exactly one sequence or live RGB topic'
@@ -142,18 +151,30 @@ while (($#)); do
         *) fail "Unknown option: $1 (see --help)" ;;
     esac
 done
-[[ $mode == rgbd ]] || fail 'Only UniDepthV2 RGB-D supervision is supported'
+[[ $mode == rgbd ]] || fail 'Only RGB-D supervision is supported'
 [[ ( -z $frames || $frames =~ ^[1-9][0-9]*$ ) && $stride =~ ^[1-9][0-9]*$ ]] || fail 'Frames and stride must be positive integers'
 [[ $start =~ ^(0|[1-9][0-9]*)$ ]] || fail 'Start must be a nonnegative integer'
 [[ $seed_spacing =~ ^[1-9][0-9]*$ ]] || fail 'Seed spacing must be a positive integer'
 sequence=${sequence:-fr3-office}
+if [[ -n $info_topic || -n $depth_topic || -n $depth_scale ]]; then
+    [[ $sequence == live ]] || fail 'Camera inputs require --rgb-topic'
+fi
+if [[ -n $depth_scale ]]; then
+    [[ -n $depth_topic && $depth_scale =~ ^[0-9]*[.]?[0-9]+$ && $depth_scale =~ [1-9] ]] \
+        || fail 'Use --depth-scale with --depth-topic and a positive decimal multiplier'
+fi
 if [[ $sequence == custom ]]; then
     tum_ready "$sequence_dir" rgb || fail 'Custom sequence requires rgb/ and rgb.txt'
 elif [[ $sequence == live ]]; then
     [[ $start == 0 && $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
-    [[ $rgb_topic == /* && $rgb_topic != /splatslam/* ]] || fail 'Use an absolute input topic outside /splatslam/'
+    for topic in "$rgb_topic" "$info_topic" "$depth_topic"; do
+        [[ -z $topic ]] && continue
+        [[ $topic =~ ^(/[a-zA-Z_][a-zA-Z_0-9]*)+$ && $topic != /splatslam/* ]] \
+            || fail 'Use absolute input topics outside /splatslam/'
+    done
+    [[ $rgb_topic != "$info_topic" && $rgb_topic != "$depth_topic" && ( -z $info_topic || $info_topic != "$depth_topic" ) ]] \
+        || fail 'Use distinct RGB, CameraInfo and depth topics'
 fi
-if [[ $viewer == plotjuggler ]]; then ros=1; fi
 if ((ros)); then
     [[ $action == train || $action == --build-only ]] || fail 'ROS requires replay or live mapping'
     [[ $ROS_DOMAIN_ID =~ ^(0|[1-9][0-9]?)$ || $ROS_DOMAIN_ID =~ ^(1[0-9]{2}|2[0-2][0-9]|23[0-2])$ ]] || fail 'ROS_DOMAIN_ID must be 0 to 232'
@@ -201,7 +222,7 @@ if [[ -n $steps ]]; then
     budget=(--steps "$steps")
 fi
 [[ $gpu =~ ^[0-9]+$ ]] || fail '--gpu must be a device index'
-[[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" && -f "$ROOT_DIR/UniDepth/hubconf.py" ]] \
+[[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" ]] \
     || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
 target=unidepth
 comparison=()
@@ -221,8 +242,15 @@ case "$backend" in
     trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
     *) fail 'Unknown depth backend (see --help)' ;;
 esac
+depth_revision=
+if [[ -n $info_topic && -n $depth_topic ]]; then
+    target=sensor
+    backend=sensor
+else
+    [[ -f "$ROOT_DIR/UniDepth/hubconf.py" ]] || fail 'Run git submodule update --init -- UniDepth'
+    depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
+fi
 check_docker
-depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
 if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} && $action == train ]]; then
     # Replay the exact images checked in this run, even if another build moves the tags.
     read -r depth_image image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
@@ -236,19 +264,21 @@ else
             --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
     fi
 fi
-if [[ $viewer == plotjuggler ]]; then
-    source "$ROOT_DIR/scripts/splatslam-viewer-common.sh"
-    build_only=false
-    if [[ $action == --build-only ]]; then build_only=true; fi
-    prepare_viewer "$build_only" "$ROOT_DIR/.cache/splatslam-viewer"
-fi
 [[ $action != --build-only ]] || exit 0
 
-mkdir -p -- "$cache_dir" "$depth_cache"
-run=(docker run --rm --init --gpus "device=$gpu" --user "$host_uid:$host_gid"
-     --cap-drop=ALL --security-opt=no-new-privileges)
-predict=("${run[@]}" -e "UNIDEPTH_REVISION=$depth_revision" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
-map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+mkdir -p -- "$cache_dir"
+run=(docker run --rm --init --user "$host_uid:$host_gid" --cap-drop=ALL --security-opt=no-new-privileges)
+predict=("${run[@]}" --log-driver=none)
+if [[ $target != sensor ]]; then
+    mkdir -p -- "$depth_cache"
+    predict+=(--gpus "device=$gpu" -e "UNIDEPTH_REVISION=$depth_revision" -v "$(realpath -- "$depth_cache"):/cache")
+fi
+map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+if [[ $sequence == live ]]; then
+    inputs=(-e "SPLATSLAM_INFO_TOPIC=$info_topic" -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_SCALE=$depth_scale")
+    predict+=("${inputs[@]}")
+    map_rgbd+=("${inputs[@]}")
+fi
 if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
     if [[ $action == --check ]]; then
         printf '%s %s\n' "$depth_image" "$image" > "$SPLATSLAM_VALIDATION_DIR/images.txt"
@@ -256,6 +286,9 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
     # Capture both runtime streams in the validation log, after native Docker progress.
     exec 2>&1
     map_rgbd+=(-e SPLATSLAM_VALIDATION=1)
+elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
+    exec 2>&1
+    if [[ $target != sensor ]]; then echo "Preparing UniDepthV2 weights ..."; fi
 fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
@@ -301,7 +334,6 @@ if ((ros)); then
     cleanup_ros() {
         rm -f -- "$sync_dir/delivered.sock"
         rmdir -- "$sync_dir"
-        if [[ $viewer == plotjuggler ]]; then cleanup_viewer; fi
     }
     trap cleanup_ros EXIT
     # Only the downstream CPU publisher can read the optional plot reference.
@@ -321,21 +353,12 @@ else
 fi
 predict+=(--backend "$backend" "${camera[@]}" "${selection[@]}")
 map_rgbd+=("$image" python -u experiment.py "${profile_args[@]}" --tracking-steps "$tracking_steps" "${budget[@]}" "${selection[@]}")
-if [[ $viewer == plotjuggler ]]; then
-    launch_viewer
-fi
 # Only the predictor stops acquisition. Preserve its pipe through map export.
 trap ':' INT
-if [[ $sequence != live ]]; then
-    echo 'During mapping, press Ctrl+C once to finish the current frame and save progress.' >&2
-fi
+echo 'During mapping, press Ctrl+C once to finish the current frame and save progress.' >&2
 if ((ros)); then
     "${predict[@]}" | (trap '' INT; exec "${map_rgbd[@]}") | (trap '' INT; exec "${publish[@]}")
 else
     "${predict[@]}" | (trap '' INT; exec "${map_rgbd[@]}")
 fi
 trap - INT
-if [[ $viewer == plotjuggler ]]; then
-    echo 'SLAM finished. Close the viewer to exit.'
-    wait_for_viewer
-fi

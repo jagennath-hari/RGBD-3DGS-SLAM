@@ -10,7 +10,7 @@ ROS_topics:
   depth_topic: 'None'
   depth_scale: 1
 
-# ROS telemetry consumed by the PlotJuggler dashboard.
+# ROS 2 telemetry.
 Telemetry:
   enabled: True
   image_every_n_frames: 1

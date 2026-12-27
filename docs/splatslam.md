@@ -1,7 +1,8 @@
 # SplatSLAM architecture and dependency review
 
-The [online launcher](../scripts/start-splatslam.sh) consumes RGB frames and
+During dataset replay, the [online launcher](../scripts/start-splatslam.sh) consumes RGB frames and
 timestamps, estimates poses and uses UniDepthV2 supervision on every update.
+For [live ROS 2 input](../docker/README.md#ros-2-and-camera-input), the camera can supply intrinsics, registered depth or both.
 See the [Docker instructions](../docker/README.md#online-splatslam) to reproduce
 the experiment. The [previous offline experiments](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/e0e380575f70adfe6dcfb03836277aeef4baf07c/docs/splatslam.md#stage-5-metric-depth)
 used supplied poses and sensor depth. Their results are historical and cannot
@@ -23,7 +24,7 @@ git submodule update --init -- SplatSLAM UniDepth
 git submodule status -- SplatSLAM UniDepth
 ```
 
-A recursive clone includes it automatically. The parent records a commit, so
+A recursive clone includes the optional MonoGS comparison backend too. The parent records a commit, so
 updating the fork's `main` alone leaves this checkout unchanged. Make future
 mapper changes on a branch in the fork, publish those commits there, then advance
 the parent pointer. Keep Docker, dataset adapters and evaluation in the parent.
@@ -32,10 +33,11 @@ The [comparison launcher](../scripts/start.sh) starts MonoGS.
 
 ## Incremental RGB-D mapping
 
-The following describes the default `splatslam` profile. The
+The following describes the earlier standalone `splatslam` profile. The
 [MonoGS-style profiles](monogs-profile.md) change the pose solver, loss
 functions, camera policy and mapping schedule. All use the same Gaussian
-renderer for tracking, insert and prune points, and freeze accepted poses.
+renderer for tracking and insert and prune points. The [demo profile](monogs-native.md)
+refines recent poses and exposure during mapping.
 
 ### Prediction and camera tracking
 

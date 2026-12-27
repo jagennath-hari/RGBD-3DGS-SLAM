@@ -23,6 +23,9 @@ cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
+    '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
+    '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--rgb-topic /rgb --depth-scale 1' \
+    '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
     '--sequence fr2-xyz --rgb-topic /camera/rgb' '--rgb-topic /rgb --stride 2' '--ros --check' '--ros --motion-prior smooth' \
     '--sequence-dir /missing' '--ros --benchmark-depth' '--depth-backend unknown'  '--probe-depth --check' '--benchmark-depth --probe-depth' \
     '--probe-depth --depth-backend fp32' --unknown '--mode baseline' '--mode rgb' '--mode depth-init' \
@@ -45,19 +48,11 @@ done
 if FAIL_BUILD=1 "$launcher" --check; then exit 1; fi
 if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-"$launcher" --build-only
-grep -Fxq build "$DOCKER_LOG"
-if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
+env -u CUDA_RUNTIME_IMAGE "$launcher" --build-only
+grep -Fxq 'CUDA_RUNTIME_IMAGE=nvidia/cuda:12.1.1-base-ubuntu22.04' "$DOCKER_LOG"
+[[ $(grep -Fxc build "$DOCKER_LOG") == 2 ]]
+if grep -Eq '^(run|runtime)$' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-if [[ -f "$root/PlotJuggler/versions.env" ]]; then
-    env -u CUDA_RUNTIME_IMAGE "$launcher" --viewer plotjuggler --build-only
-    grep -Fxq splatslam-viewer "$DOCKER_LOG"
-    # The viewer and predictor share the small CUDA base. The mapper pins CUDA 11.8.
-    [[ $(grep -Fxc 'CUDA_RUNTIME_IMAGE=nvidia/cuda:12.1.1-base-ubuntu22.04' "$DOCKER_LOG") == 2 ]]
-    [[ $(grep -Fxc build "$DOCKER_LOG") == 3 ]]
-    if grep -Eq '^(run|runtime|plotjuggler)$' "$DOCKER_LOG"; then exit 1; fi
-    : > "$DOCKER_LOG"
-fi
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
 grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
@@ -88,6 +83,19 @@ sync_mount=$(grep -E ':/run/splatslam$' "$DOCKER_LOG")
 grep -Fxq -- "$sync_mount:ro" "$DOCKER_LOG"
 [[ ! -e ${sync_mount%:/run/splatslam} ]]
 if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+for topic in --depth-topic --camera-info-topic; do
+    "$launcher" "${paths[@]}" --rgb-topic /rgb "$topic" /sensor
+    grep -Fxq unidepth-trt "$DOCKER_LOG"
+    grep -Eq '^SPLATSLAM_(DEPTH|INFO)_TOPIC=/sensor$' "$DOCKER_LOG"
+    : > "$DOCKER_LOG"
+done
+"$launcher" "${paths[@]}" --rgb-topic /rgb --camera-info-topic /info --depth-topic /depth --depth-scale 0.001
+for arg in sensor SPLATSLAM_INFO_TOPIC=/info SPLATSLAM_DEPTH_TOPIC=/depth SPLATSLAM_DEPTH_SCALE=0.001; do
+    grep -Fxq -- "$arg" "$DOCKER_LOG"
+done
+[[ $(grep -Fxc -- --gpus "$DOCKER_LOG") == 1 ]]
+if grep -Eq ':/data|groundtruth|unidepth|trt-tuned' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
@@ -230,8 +238,8 @@ if grep -Fxq -- --privileged "$DOCKER_LOG"; then exit 1; fi
 [[ $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
 grep -Fxq runtime "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-"$root/scripts/start.sh" --viewer plotjuggler --build-only
-grep -Fxq plotjuggler "$DOCKER_LOG"
+"$root/scripts/start.sh" --gui --build-only
+grep -Fxq runtime "$DOCKER_LOG"
 [[ $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
 if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 echo "Launcher checks passed"
