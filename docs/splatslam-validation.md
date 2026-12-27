@@ -49,8 +49,10 @@ Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
 rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
 publishing and observation. The mapping input stays RGB-only.
-See [cross-dataset results](cross-dataset-results.md) for the TartanAir
-preparation steps and the separate MonoGS comparison.
+See [TUM results](tum-comparison.md) for the separate MonoGS comparison. The optional
+`--motion-prior raster` tests pose hypotheses with downsampled RGB-D
+renders when successive timestamps are at least 1/15 second apart.
+The standard benchmark leaves the motion prior off.
 
 ## Inspect the results
 
@@ -71,7 +73,7 @@ Dataset replay retains every frame and runs at processing speed. In
 `ros_delivery`, `delivery_skew_ms` measures the absolute difference between
 receipt of a pose and its matching RGB or depth. This measures dashboard
 synchronization. For camera-to-odometry latency, use the live stress test
-described in the [comparison](cross-dataset-results.md).
+described in the [comparison](tum-comparison.md).
 
 On Freiburg 3 office, expect **2,585 frames and 2,584 tracked poses after
 initialization**. The [integration tests](splatslam-integration-results.md) measured

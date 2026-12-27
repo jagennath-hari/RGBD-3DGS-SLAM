@@ -14,9 +14,6 @@ trajectory = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-tra
 # Offline RGB-D reference cameras. Depth images are registered to the RGB sensor.
 # Parameters follow configs/rgbd/tum/{fr1_desk,fr2_xyz,fr3_office}.yaml in the reference.
 CAMERAS = {
-    # TartanAir V2 left front with the central 480 rows retained.
-    "ta-house-p003": ((320.0, 320.0, 320.0, 240.0), None),
-    "ta-house-p006": ((320.0, 320.0, 320.0, 240.0), None),
     "fr1-desk": (
         (517.306408, 516.469215, 318.643040, 255.313989),
         (0.262383, -0.953104, -0.005358, 0.002628, 1.163314),

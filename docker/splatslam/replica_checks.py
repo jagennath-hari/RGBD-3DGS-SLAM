@@ -16,7 +16,7 @@ from gaussian_splatting_slam.raster_tracking import (
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from scipy.spatial.transform import Rotation
 
-from scene import MapTracker, make_view, predict_motion
+from scene import MapTracker, make_view, predict_motion, raster_seed
 
 
 class ReplicaChecks(unittest.TestCase):
@@ -239,6 +239,47 @@ class ReplicaChecks(unittest.TestCase):
         for name, param in model.named_parameters():
             self.assertIsNone(param.grad)
             torch.testing.assert_close(param, before[name], rtol=0, atol=0)
+
+    def test_wide_interval_seed(self):
+        mapper = OnlineMapper(keyframe_mode=True)
+        first = make_view(self.pose, self.intrinsics, self.batch)
+        mapper.extend(first, self.batch)
+        with torch.no_grad():
+            mapper.model.opacities.fill_(5)
+        target = self.pose.clone()
+        target[0, 3] = 0.48
+        scene = FrozenMap(
+            mapper.model, target, self.intrinsics, self.height, self.width, downsample=4
+        )
+        color, z, _ = scene.render(self.pose.new_zeros(6))
+        batch = dict(
+            image=(color.clamp(0, 1) * 255)
+            .round()
+            .byte()
+            .repeat_interleave(4, 0)
+            .repeat_interleave(4, 1),
+            depth_image=z[..., None].repeat_interleave(4, 0).repeat_interleave(4, 1),
+        )
+        initial = raster_seed(mapper.model, self.pose, None, 0.1, self.intrinsics, batch, 0.2)
+        torch.testing.assert_close(initial, target, atol=0.01, rtol=0)
+        self.assertTrue(mapper._select_keyframe(first, self.batch))
+        second = make_view(target, self.intrinsics, self.batch)
+        self.assertFalse(mapper._select_keyframe(second, self.batch))
+        self.assertFalse(mapper._select_keyframe(first, dict(self.batch, early_keyframe=True)))
+        self.assertTrue(mapper._select_keyframe(second, dict(self.batch, early_keyframe=True)))
+
+    def test_raster_prior_uses_observed_interval(self):
+        tracker = MapTracker(5, keyframe_mode=True, rgbd_preset=True, motion_prior="raster")
+        with (
+            patch("scene.raster_seed", return_value=self.pose) as seed,
+            patch("scene.track_keyframe_rgbd", return_value=(self.pose, {})),
+        ):
+            for stamp, expected in ((0, False), (0.1, True), (0.2, True), (0.23, False)):
+                tracker.update(None, stamp, self.intrinsics, self.batch)
+                self.assertEqual(self.batch["early_keyframe"], expected)
+            self.assertEqual(seed.call_count, 2)
+            self.assertIsNone(seed.call_args_list[0].args[2])
+            self.assertAlmostEqual(seed.call_args_list[1].args[2][1], 0.1)
 
     def test_keyframe_profile(self):
         mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=3)

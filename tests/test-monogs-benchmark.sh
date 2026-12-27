@@ -22,10 +22,9 @@ done
 chmod +x scripts/start.sh bin/*
 export PATH="$PWD/bin:$PATH" LOG="$PWD/log"
 if ./scripts/benchmark-monogs.sh --sequence invalid 2>/dev/null; then exit 1; fi
-for entry in 'fr3-office freiburg3_long_office_household' 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'ta-house-p003 tartanair_house_p003' 'ta-house-p006 tartanair_house_p006'; do
+for entry in 'fr3-office freiburg3_long_office_household' 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz'; do
     sequence=${entry% *}
     folder=rgbd_dataset_${entry#* }
-    if [[ $sequence == ta-* ]]; then folder=${entry#* }; fi
     mkdir -p "data/$folder/rgb"
     echo mock > "data/$folder/rgb.txt"
     args=(--sequence "$sequence")

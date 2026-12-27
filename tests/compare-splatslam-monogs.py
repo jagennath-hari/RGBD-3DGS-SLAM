@@ -8,8 +8,6 @@ from statistics import fmean
 
 # Full RGB rows, aligned poses, mutual RGB/depth matches at 10 ms and rounded GT duplicates.
 COVERAGE = {
-    "ta-house-p003": (152, 152, 152, 0),
-    "ta-house-p006": (91, 91, 91, 0),
     "fr1-desk": (613, 613, 206, 0),
     "fr2-xyz": (3669, 3669, 2201, 8),
     "fr3-office": (2585, 2582, 2485, 0),
@@ -114,7 +112,11 @@ def load_pair(report, scores):
         s["run"], seq, s["trajectory"], s["images"], sg, s["fps"], s["sampled_device_peak_mib"]
     )
     b = values(i["run"], seq, t, i, g, t["frontend_fps"], t["peak_device_mib"])
-    source = f"{seq} | `{s['run']}` | `{i['run']}` | {s['gpu']} | {s.get('ros2', False)}"
+    settings = s
+    if (report.parent.parent / "metrics.json").is_file():
+        settings = read(report.parent.parent / "metrics.json")
+    mode = settings.get("motion_mode", "unknown") or "off"
+    source = f"{seq} | `{s['run']}` | `{i['run']}` | {s['gpu']} | {s.get('ros2', False)} | {mode}"
     return seq, (a, b, source)
 
 
@@ -148,8 +150,8 @@ def markdown(paths):
         "FPS compares the SplatSLAM mapping loop with the MonoGS frontend. Timing and",
         "sampled device memory depend on the full pipelines and concurrent workloads.",
         "",
-        "| Sequence | SplatSLAM | MonoGS | GPU | SplatSLAM ROS 2 |",
-        "| --- | --- | --- | --- | --- |",
+        "| Sequence | SplatSLAM | MonoGS | GPU | SplatSLAM ROS 2 | Motion prior |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     return "\n".join(rows + [f"| {source} |" for _, _, source in runs.values()])
 

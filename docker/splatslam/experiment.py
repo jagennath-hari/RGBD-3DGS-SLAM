@@ -297,7 +297,7 @@ def main(output=None):
     parser.add_argument("--scheduled-pruning", action="store_true")
     parser.add_argument("--stable-projection", action="store_true")
     parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
-    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized"])
+    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized", "raster"])
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)

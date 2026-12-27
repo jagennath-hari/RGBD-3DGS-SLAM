@@ -91,10 +91,9 @@ if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
-for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household' 'ta-house-p003 tartanair_house_p003' 'ta-house-p006 tartanair_house_p006'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
-    if [[ $spec == ta-* ]]; then seq="$work/my data/${spec#* }"; fi
     mkdir -p "$seq/rgb" "$seq/depth"
     echo index > "$seq/rgb.txt"
     echo index > "$seq/groundtruth.txt"
@@ -103,6 +102,9 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freibu
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior raster
+grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq raster
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd

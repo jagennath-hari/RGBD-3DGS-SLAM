@@ -7,14 +7,18 @@ source "$root/config/docker.env"
 gpu=0
 sequence=fr3-office
 ros=(--ros)
+prior=()
 while (($#)); do
     case "$1" in
         --gpu) gpu=${2:?Missing GPU index}; shift 2 ;;
         --sequence) sequence=${2:?Missing sequence}; shift 2 ;;
+        --motion-prior)
+            [[ ${2:-} == raster ]] || fail 'Validation supports --motion-prior raster'
+            prior=(--motion-prior raster); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
-            echo 'Usage: scripts/validate-splatslam.sh [--sequence fr3-office|fr1-desk|fr2-xyz|ta-house-p003|ta-house-p006] [--gpu N] [--ros|--no-ros]'
+            echo 'Usage: scripts/validate-splatslam.sh [--sequence fr3-office|fr1-desk|fr2-xyz] [--gpu N] [--ros|--no-ros] [--motion-prior raster]'
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
     esac
@@ -57,7 +61,7 @@ if ((${#ros[@]})); then
     observer=$!
     audit=(--ros-receipts "$bundle/ros-receipts.csv")
 fi
-"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" 2>&1 | tee "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" 2>&1 | tee "$bundle/replay.log"
 if [[ -n $observer ]]; then
     wait "$observer"
     observer=

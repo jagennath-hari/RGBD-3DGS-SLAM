@@ -26,7 +26,8 @@ Usage: scripts/start-splatslam.sh [options]
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  last, smooth or regularized for keyframe/window profiles or live RGB-D
+  --motion-prior NAME  raster for wide RGB-D frame intervals. Keyframe/window profiles
+                       and live RGB-D also support last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -40,7 +41,7 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk, fr2-xyz, ta-house-p003 or ta-house-p006
+  --sequence NAME   fr3-office (default), fr1-desk or fr2-xyz
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
@@ -115,7 +116,7 @@ while (($#)); do
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
-                        last|smooth|regularized) prior=(--motion-prior "$2") ;;
+                        last|smooth|regularized|raster) prior=(--motion-prior "$2") ;;
                         *) fail 'Unknown motion prior (see --help)' ;;
                     esac ;;
                 --profile) profile="$2" ;;
@@ -163,7 +164,7 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} == raster ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'

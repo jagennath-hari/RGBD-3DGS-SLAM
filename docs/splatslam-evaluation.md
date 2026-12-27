@@ -37,8 +37,7 @@ applied to scoring and plots.
 The `all` action includes export. It requires a **full replay** matching
 the original `rgb.txt` in order, the corresponding `rgb/` images, access
 to a GPU and the mapper cache. The scorer reads sequence names from run metadata
-for TUM (`fr3-office`, `fr1-desk`, `fr2-xyz`) and prepared TartanAir V2
-(`ta-house-p003`, `ta-house-p006`). Archived runs
+for TUM (`fr3-office`, `fr1-desk`, `fr2-xyz`). Archived runs
 from before sequence selection default to `fr3-office`. Set `--data DIR`
 for a different parent containing the sequence folders. For a custom RGB
 sequence, point to its exact directory.

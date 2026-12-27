@@ -23,10 +23,11 @@ git submodule update --init -- SplatSLAM UniDepth
 The first run builds the images, downloads missing weights and data, and builds
 a TensorRT plan on your GPU. The command processes every RGB timestamp.
 **For an independent benchmark**, run `./scripts/validate-splatslam.sh` instead
-of the last command. It checks CUDA, records ROS 2 deliveries in a separate subscriber, samples
-GPU memory, audits the trajectory and produces an offline quality report. See the
+of the last command. It checks CUDA, records ROS 2 deliveries in a separate
+subscriber, samples GPU memory, audits the trajectory and produces an offline
+quality report. See the
 [testing guide](docs/splatslam-validation.md) and
-[cross-dataset comparison with MonoGS](docs/cross-dataset-results.md).
+[TUM comparison with MonoGS](docs/tum-comparison.md).
 
 | Task | Command |
 | --- | --- |
@@ -43,6 +44,12 @@ See [ROS topics and input format](docker/README.md#ros-2-and-camera-input),
 [PlotJuggler](docs/splatslam-viewer.md) and
 [export and evaluation](docs/splatslam-evaluation.md).
 Only offline scoring uses reference poses and sensor depth.
+
+Dataset replay retains every frame. Live tracking samples the latest
+available camera image after each pose. See the [live latency and accuracy
+measurements](docs/tum-comparison.md#live-speed-and-accuracy) before
+choosing a pose update budget. These configurations do not achieve 30 Hz
+tracking on the tested RTX A6000.
 
 ## Online SplatSLAM in Docker
 

@@ -1,6 +1,6 @@
 # SplatSLAM integration checks
 
-See the [ROS 2 and cross-dataset comparison](cross-dataset-results.md) for the current benchmark.
+See the [ROS 2 and TUM comparison](tum-comparison.md) for the current benchmark.
 
 These earlier runs exercise the [RGB-D profile](monogs-native.md) on complete
 sequences. Tracking and mapping received RGB and timestamps only.

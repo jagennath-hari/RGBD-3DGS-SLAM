@@ -7,7 +7,7 @@ import torch.nn.functional as F
 from nerfstudio.cameras.cameras import Cameras
 from scipy.spatial.transform import Rotation
 
-from gaussian_splatting_slam.raster_tracking import track, track_keyframe_rgbd
+from gaussian_splatting_slam.raster_tracking import FrozenMap, track, track_keyframe_rgbd
 
 
 def make_view(pose, intrinsics, batch):
@@ -41,6 +41,63 @@ def predict_motion(history, stamp):
     return initial
 
 
+@torch.no_grad()
+def raster_seed(model, pose, previous, interval, intrinsics, batch, near_plane):
+    """Search coarse RGB-D renders for a starting pose after a long frame interval."""
+    image = batch["image"]
+    scene = FrozenMap(
+        model,
+        pose,
+        intrinsics,
+        *image.shape[:2],
+        downsample=4,
+        near_plane=near_plane,
+        stable_projection=True,
+    )
+    rgb = F.avg_pool2d(image.float().permute(2, 0, 1), 4).permute(1, 2, 0) / 255
+    depth = batch["depth_image"][2::4, 2::4, 0]
+    valid = (depth > 0) & torch.isfinite(depth)
+    # Scale the search by the predicted axial depth in metres. Bound the
+    # influence of distant backgrounds and fall back safely on empty crops.
+    samples = depth[valid]
+    if not samples.numel():
+        return pose
+    depth_scale = samples.median().clamp(0.6, 3.0)
+    basis = pose[:3, :3]
+    delta = pose.new_zeros(6)
+    if previous is not None:
+        last_pose, dt = previous
+        scale = 0.9 * min(interval / dt, 2.0)
+        delta[3:] = (last_pose[:3, 3] - pose[:3, 3]) * scale
+        rotation = last_pose[:3, :3] @ basis.T
+        delta[:3] = 0.5 * scale * (rotation - rotation.T)[[2, 0, 1], [1, 2, 0]]
+
+    def best(candidates):
+        losses = []
+        for candidate in candidates.unbind():
+            color, z, alpha = scene.render(candidate)
+            mask = (alpha > 0.6) & valid
+            overlap = mask.float().mean()
+            photo = (color - rgb).abs().mean(dim=-1).clamp(max=0.4)
+            geom = ((z - depth).abs() / depth.clamp_min(0.2)).clamp(max=0.5)
+            match = torch.where(mask, photo + 0.35 * geom, 0.0).mean()
+            # Penalize lost overlap without rewarding a shift into empty space.
+            score = match / overlap.clamp_min(0.15) + 0.08 * (1 - overlap)
+            losses.append(torch.where(overlap >= 0.15, score, torch.inf))
+        return candidates[torch.stack(losses).argmin()]
+
+    # Try both constant velocity and the stationary pose. Explore translations
+    # in optical coordinates, then refine jointly with small orientation changes.
+    delta = best(torch.stack([pose.new_zeros(6), delta]))
+    axes = torch.cat((basis.T, -basis.T), dim=0)
+    zero = torch.zeros_like(axes)
+    for factor in (0.24, 0.12, 0.06, 0.03):
+        translations = torch.cat([zero, axes * depth_scale * factor], dim=1)
+        rotations = torch.cat([axes * (factor * 0.35), zero], dim=1)
+        delta = best(torch.cat([delta[None], delta + translations, delta + rotations]))
+    return scene.camera_pose(delta)
+
+
 class MapTracker:
     def __init__(
         self,
@@ -60,7 +117,7 @@ class MapTracker:
         self.keyframe_mode = keyframe_mode
         self.near_plane = near_plane
         self.stable_projection = stable_projection
-        if motion_prior not in (None, "last", "smooth", "regularized"):
+        if motion_prior not in (None, "last", "smooth", "regularized", "raster"):
             raise ValueError("Unknown motion prior")
         if motion_prior and not keyframe_mode:
             raise ValueError("The original tracker has a built-in motion prior")
@@ -70,11 +127,14 @@ class MapTracker:
         self.iterations = iterations
         self.pose = None
         self.previous = None
+        self.previous_interval = None
         self.stamp = float("-inf")
 
     def update(self, model, stamp, intrinsics, batch):
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
+        if self.motion_prior == "raster":
+            batch["early_keyframe"] = self.pose is not None and stamp - self.stamp >= 1 / 15
         if self.pose is None:
             pose = torch.eye(4, device=batch["image"].device)
             stats = {"exposure": [0.0, 0.0]} if self.exposure else {}
@@ -82,6 +142,16 @@ class MapTracker:
             initial = self.pose
             if self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
                 initial = predict_motion(self.history, stamp)
+            elif self.motion_prior == "raster" and batch["early_keyframe"]:
+                initial = raster_seed(
+                    model,
+                    self.pose,
+                    (self.previous, self.previous_interval) if self.previous is not None else None,
+                    stamp - self.stamp,
+                    intrinsics,
+                    batch,
+                    self.near_plane,
+                )
             elif self.motion_prior == "last" and self.previous is not None:
                 # Dampen the motion guess and re-orthogonalize to avoid accumulated
                 # scale/shear over long replays. Only raster residuals refine this guess.
@@ -112,5 +182,7 @@ class MapTracker:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
+        if self.pose is not None:
+            self.previous_interval = stamp - self.stamp
         self.previous, self.pose, self.stamp = self.pose, pose, stamp
         return make_view(pose, intrinsics, batch), stats

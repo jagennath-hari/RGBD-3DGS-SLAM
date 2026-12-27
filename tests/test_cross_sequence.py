@@ -90,12 +90,11 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("| 0.4230 / 0.4230 | 0 / 0 |", result)
         self.assertIn("| 4.00 / 1.50 | 2 / 0 |", result)
 
-    def test_two_dataset_families(self):
+    def test_all_tum_sequences(self):
         pairs = [self.pair(seq, 0.1) for seq in api["COVERAGE"]]
         result = markdown(pairs)
-        self.assertIn("ta-house-p003", result)
-        self.assertIn("ta-house-p006", result)
-        self.assertIn("| 10.00 / 20.00 | 5 / 0 |", result)
+        self.assertIn("| fr1-desk | fr2-xyz | fr3-office |", result)
+        self.assertIn("| 10.00 / 20.00 | 3 / 0 |", result)
 
     def test_reject_mismatched_inputs(self):
         a, b = self.pair("fr1-desk", 0.2)

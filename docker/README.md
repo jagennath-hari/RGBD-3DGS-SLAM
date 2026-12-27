@@ -72,16 +72,13 @@ operation group tests and full replay results.
 ### Datasets
 
 Select a sequence with `--sequence`. The launcher downloads missing TUM
-archives under `data/`. Change that parent with `--data DIR`. For TartanAir V2
-use the [preparation instructions](../docs/cross-dataset-results.md).
+archives under `data/`. Change that parent with `--data DIR`.
 
 | Name | Folder | RGB frames |
 | --- | --- | ---: |
 | `fr3-office` (default) | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
-| `ta-house-p003` | `tartanair_house_p003` | 152 |
-| `ta-house-p006` | `tartanair_house_p006` | 91 |
 
 For a custom sequence use `--sequence-dir DIR` with 640 × 480 images in
 `DIR/rgb/` and a `DIR/rgb.txt` containing increasing timestamps in seconds
@@ -162,7 +159,7 @@ the last frame. Frame selection and computation are independent.
 | `--profile` | `splatslam-rgbd` with ROS, `splatslam` otherwise | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
 | `--exposure` | On in `splatslam-rgbd` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `splatslam-window`. |
 | `--local-ba` | On in `splatslam-rgbd` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `splatslam-window`. |
-| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. For `splatslam-rgbd` this option is available on live streams only. |
+| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. With `splatslam-rgbd`, those three choices are live-only. Both replay and live tracking support `raster`, which searches coarse Gaussian renders for gaps of at least 1/15 s and allows earlier keyframe checks. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
 | `--near-plane` | 0.01 | Tracking cutoff in metres. Use 0.2 to match MonoGS. |

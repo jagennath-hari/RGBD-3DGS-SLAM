@@ -334,7 +334,7 @@ def main():
         help="Recompute a previous stress directory without launching Docker",
     )
     parser.add_argument("--tracking-steps", type=int, help="Override the live tracking budget")
-    parser.add_argument("--motion-prior", choices=("last", "smooth", "regularized"))
+    parser.add_argument("--motion-prior", choices=("last", "smooth", "regularized", "raster"))
     parser.add_argument(
         "--score-motion",
         action="store_true",

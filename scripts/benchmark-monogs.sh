@@ -4,7 +4,7 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 source config/docker.env
 source scripts/docker-common.sh
 usage() {
-    echo "Usage: $0 [GPU_INDEX] [native|fixed] [--sequence fr3-office|fr1-desk|fr2-xyz|ta-house-p003|ta-house-p006]"
+    echo "Usage: $0 [GPU_INDEX] [native|fixed] [--sequence fr3-office|fr1-desk|fr2-xyz]"
 }
 
 sequence=fr3-office

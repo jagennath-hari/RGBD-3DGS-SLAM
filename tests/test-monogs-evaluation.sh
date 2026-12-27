@@ -14,10 +14,9 @@ run="$work/native-replay"
 mkdir -p "$work/cache" "$run/point_cloud/final"
 echo ply > "$run/point_cloud/final/point_cloud.ply"
 echo '[1,2,3]' > "$run/timestamps.json"
-for pair in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'legacy freiburg3_long_office_household' 'ta-house-p003 tartanair_house_p003' 'ta-house-p006 tartanair_house_p006'; do
+for pair in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'legacy freiburg3_long_office_household'; do
     sequence=${pair% *}
     dataset="$work/data/rgbd_dataset_${pair#* }"
-    if [[ $sequence == ta-* ]]; then dataset="$work/data/${pair#* }"; fi
     mkdir -p "$dataset/rgb" "$dataset/depth"
     for file in rgb depth groundtruth; do echo data > "$dataset/$file.txt"; done
     if [[ $sequence == legacy ]]; then

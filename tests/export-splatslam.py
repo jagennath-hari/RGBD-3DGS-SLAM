@@ -143,6 +143,8 @@ def evaluate(run, dest, data, report, paths, stride):
             "sampled_device_peak_mib",
             "median_ms",
             "depth_backend",
+            "motion_mode",
+            "tracking_steps",
             "splatslam",
             "unidepth",
         )
