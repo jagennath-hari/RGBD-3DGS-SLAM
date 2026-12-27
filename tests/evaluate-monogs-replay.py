@@ -83,6 +83,7 @@ def evaluate(run, dataset, manifest=None):
         )
     }
     report.update(
+        sequence=info.get("sequence", "fr3-office"),
         keyframes=len(info["keyframes"]),
         revised_keyframes=changed,
         frontend_fps=n / info["frontend_seconds"],

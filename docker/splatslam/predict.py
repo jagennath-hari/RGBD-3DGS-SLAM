@@ -97,12 +97,14 @@ def main(pipe):
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     count = 0
-    ros = nullcontext()
+    ros = delivery = nullcontext()
     if os.environ.get("SPLATSLAM_ROS") == "1" and not args.check:
         from ros_camera import Camera
+        from ros_sync import FrameSync
 
         ros = Camera(os.environ.get("SPLATSLAM_RGB_TOPIC"))
-    with torch.inference_mode(), ros as camera:
+        delivery = FrameSync()
+    with torch.inference_mode(), ros as camera, delivery as sync:
         stream = camera.frames() if camera and camera.live else iter(images(args))
         fixed_k = None
         if args.fixed_camera:
@@ -141,7 +143,9 @@ def main(pipe):
                 )
                 return
             if camera:
-                camera.publish(stamp, rgb, depth, intrinsics)
+                # Replay can overlap one inference with tracking. Release the
+                # previous image and depth alongside the corresponding pose.
+                sync.drain(camera)
             free, total = torch.cuda.mem_get_info()
             write_frame(
                 pipe,
@@ -153,10 +157,17 @@ def main(pipe):
                 intrinsics,
                 elapsed,
             )
+            if camera:
+                sync.submitted(count, stamp, rgb, depth, intrinsics)
+                if camera.live:
+                    # Sample the latest live image only once the tracker is ready.
+                    sync.drain(camera)
             del result
             count += 1
             if count == args.frames:
                 break
+        if camera:
+            sync.drain(camera)
     if not count or (args.frames and count != args.frames):
         raise ValueError(f"Insufficient RGB frames, got {count}")
     finish(pipe)

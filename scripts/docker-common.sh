@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 # Shared by the MonoGS and SplatSLAM launchers.
 fail() { echo "Error: $*" >&2; exit 1; }
-# Return the exact TUM directory name shared by replay, audit and offline evaluation.
-tum_folder() {
+# Return the exact dataset directory name shared by replay, audit and offline evaluation.
+sequence_folder() {
     case "$1" in
         fr3-office) echo rgbd_dataset_freiburg3_long_office_household ;;
         fr1-desk) echo rgbd_dataset_freiburg1_desk ;;
         fr2-xyz) echo rgbd_dataset_freiburg2_xyz ;;
+        ta-house-p003) echo tartanair_house_p003 ;;
+        ta-house-p006) echo tartanair_house_p006 ;;
         *) return 1 ;;
     esac
+}
+
+ensure_replay_rgb() {
+    local parent=$1 folder=$2 family
+    if [[ $folder == tartanair_* ]]; then
+        tum_ready "$parent/$folder" rgb || fail "Prepare $folder with scripts/prepare-tartanair.py first"
+    else
+        family=${folder#rgbd_dataset_}
+        ensure_tum_dataset "$parent" "$folder" "${family%%_*}" rgb
+    fi
 }
 
 # Download the sequence selected by a bundled TUM config. Extract into a temporary

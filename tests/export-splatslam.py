@@ -148,7 +148,10 @@ def evaluate(run, dest, data, report, paths, stride):
         )
     }
     result["ros2"] = report.get("ros2", False)
-    result["profile"] = module("verify-splatslam-replay")["replay_profile"](report)
+    verifier = module("verify-splatslam-replay")
+    result["profile"] = verifier["replay_profile"](report)
+    if report["frames"] > 1:
+        result.update(verifier["replay_timing"](paths["online"][1], report["mapping_seconds"]))
     result["run"] = run.name
     result["sequence"] = report.get("sequence", "fr3-office")
     result["fps"] = report["frames"] / report["mapping_seconds"]

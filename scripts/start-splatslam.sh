@@ -26,7 +26,7 @@ Usage: scripts/start-splatslam.sh [options]
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  Keyframe profiles only. Use last, smooth or regularized
+  --motion-prior NAME  last, smooth or regularized for keyframe/window profiles or live RGB-D
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -40,9 +40,9 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk or fr2-xyz
+  --sequence NAME   fr3-office (default), fr1-desk, fr2-xyz, ta-house-p003 or ta-house-p006
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
-  --data DIR     Parent of TUM sequences (default data/, downloads missing sequences)
+  --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
   --rgb-topic TOPIC  Live 640x480 RGB ROS 2 input instead of replay (implies --ros)
   --viewer NAME  none (default) or plotjuggler (implies --ros)
@@ -93,7 +93,7 @@ while (($#)); do
             [[ -z $sequence ]] || fail 'Select exactly one sequence or live RGB topic'
             case "$1" in
                 --sequence)
-                    tum_folder "$2" >/dev/null || fail 'Unknown sequence (see --help)'
+                    sequence_folder "$2" >/dev/null || fail 'Unknown sequence (see --help)'
                     sequence=$2 ;;
                 --sequence-dir) sequence=custom; sequence_dir=$2 ;;
                 --rgb-topic) sequence=live; rgb_topic=$2; ros=1 ;;
@@ -163,7 +163,7 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ${#prior[@]} == 0 && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
@@ -250,10 +250,8 @@ mkdir -p -- "$output_dir"
 if [[ $sequence != live ]]; then
     if [[ $sequence != custom ]]; then
         mkdir -p -- "$data_dir"
-        folder=$(tum_folder "$sequence")
-        family=${folder#rgbd_dataset_}
-        family=${family%%_*}
-        ensure_tum_dataset "$data_dir" "$folder" "$family" rgb
+        folder=$(sequence_folder "$sequence")
+        ensure_replay_rgb "$data_dir" "$folder"
         sequence_dir="$data_dir/$folder"
     fi
     dataset=$(realpath -- "$sequence_dir")
@@ -270,13 +268,21 @@ fi
 # Only the predictor sees RGB. The mapper reads a binary pipe and has no dataset mount.
 map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
 if ((ros)); then
+    # A private socket carries frame acknowledgements, never pose data.
+    sync_dir=$(mktemp -d)
+    cleanup_ros() {
+        rm -f -- "$sync_dir/delivered.sock"
+        rmdir -- "$sync_dir"
+        if [[ $viewer == plotjuggler ]]; then cleanup_viewer; fi
+    }
+    trap cleanup_ros EXIT
     # Only ROS participants share DDS networking. No GPU or dataset is passed to the publisher.
     dds=(--network host --ipc host -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"
          -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" -e SPLATSLAM_ROS=1 --entrypoint bash)
-    predict+=("${dds[@]}" -e "SPLATSLAM_RGB_TOPIC=$rgb_topic" "$depth_image" ros_entry.sh predict.py)
+    predict+=("${dds[@]}" -v "$sync_dir:/run/splatslam" -e "SPLATSLAM_RGB_TOPIC=$rgb_topic" "$depth_image" ros_entry.sh predict.py)
     map_rgbd+=(-e SPLATSLAM_ROS=1 --log-driver=none)
     publish=(docker run --rm --init -i --user "$host_uid:$host_gid" --cap-drop=ALL
-             --security-opt=no-new-privileges "${dds[@]}" "$depth_image" ros_entry.sh ros_output.py)
+             --security-opt=no-new-privileges "${dds[@]}" -v "$sync_dir:/run/splatslam:ro" "$depth_image" ros_entry.sh ros_output.py)
 else
     predict+=("$depth_image")
 fi

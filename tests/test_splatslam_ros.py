@@ -3,7 +3,9 @@
 import io
 import os
 import signal
+import socket
 import sys
+import tempfile
 import time
 import unittest
 from array import array
@@ -16,7 +18,44 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docker" / "splatslam"))
 from ros_camera import CAMERA_FRAME, Camera, decode_rgb
 from ros_output import MAX_POINTS, METRICS, Outputs, cloud_bytes, read_update, write_update
+from ros_sync import FrameSync, acknowledge
 from stream import HEIGHT, WIDTH
+
+
+class FrameSyncTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.address = str(Path(directory.name) / "frame.sock")
+        self.sender = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(self.sender.close)
+        self.images = []
+        self.camera = SimpleNamespace(publish=lambda *frame: self.images.append(frame))
+
+    def test_release_only_one_matching_frame(self):
+        with FrameSync(self.address, timeout=1) as sync:
+            for index in (0, 1):
+                frame = (10.25 + index, "rgb", "depth", "intrinsics")
+                sync.submitted(index, *frame)
+                with self.assertRaisesRegex(RuntimeError, "still pending"):
+                    sync.submitted(index + 1, *frame)
+                self.assertEqual(len(self.images), index)
+                acknowledge(self.sender, index, frame[0], self.address)
+                sync.drain(self.camera)
+                sync.drain(self.camera)
+                self.assertEqual(len(self.images), index + 1)
+                self.assertEqual(self.images[-1], frame)
+
+    def test_missing_and_mismatched_acknowledgements(self):
+        with FrameSync(self.address, timeout=0.05) as sync:
+            sync.submitted(4, 3.5, None, None, None)
+            for index, stamp in ((3, 3.5), (4, 3.6)):
+                acknowledge(self.sender, index, stamp, self.address)
+                with self.assertRaisesRegex(RuntimeError, "Unexpected acknowledgement"):
+                    sync.drain(self.camera)
+            with self.assertRaisesRegex(RuntimeError, "Timed out waiting for ROS frame 4"):
+                sync.drain(self.camera)
+            self.assertEqual(self.images, [])
 
 
 class BridgeTests(unittest.TestCase):

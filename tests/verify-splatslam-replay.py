@@ -1,6 +1,7 @@
 """Audit a full-sequence SplatSLAM run against the RGB index only."""
 
 import argparse
+import csv
 import json
 import math
 from pathlib import Path
@@ -138,7 +139,66 @@ def final_rows(rows, report):
     )
 
 
-def verify(run, index):
+def replay_timing(stamps, seconds):
+    duration = float(stamps[-1] - stamps[0])
+    require(duration > 0 and seconds > 0, "Invalid timing interval")
+    return {
+        "source_duration_s": duration,
+        "source_hz": (len(stamps) - 1) / duration,
+        "real_time_factor": duration / seconds,
+    }
+
+
+def audit_receipts(path, rows):
+    """Match the observer's monotonic receipt times by exact published stamp."""
+    stamps = [round(row["timestamp"] * 1e9) for row in rows]
+    all_stamps = set(stamps)
+    require(len(all_stamps) == len(rows), "Duplicate source timestamps")
+    expected = dict.fromkeys(("odom", "path", "/tf", "rgb", "depth", "camera_info"), all_stamps)
+    expected["metrics/frame"] = set(range(len(rows)))
+    expected["points"] = {
+        stamp for i, stamp in enumerate(stamps) if i % 5 == 0 or rows[i].get("keyframe")
+    }
+    received = {name: {} for name in expected}
+    with path.open() as stream:
+        for row in csv.DictReader(stream):
+            name = row["topic"]
+            key = int(row["stamp_ns_or_index"])
+            when = float(row["received_s"])
+            require(name in expected and key in expected[name], f"Foreign {name} sample {key}")
+            require(
+                math.isfinite(when) and key not in received[name], f"Invalid {name} sample {key}"
+            )
+            received[name][key] = when
+    require(all(received.values()), "Missing ROS topic")
+    odom = received["odom"]
+    times = list(odom.values())
+    require(len(times) >= 2 and times[-1] > times[0], "Insufficient odometry timing data")
+
+    def summary(values):
+        require(values, "No paired ROS messages")
+        return {
+            "p50": median(values),
+            "p95": quantiles(values, n=100, method="inclusive")[94]
+            if len(values) > 1
+            else values[0],
+            "max": max(values),
+        }
+
+    return {
+        "received": {name: len(items) for name, items in received.items()},
+        "missing": {name: len(keys - received[name].keys()) for name, keys in expected.items()},
+        "odom_hz": (len(times) - 1) / (times[-1] - times[0]),
+        "odom_gap_ms": summary([(b - a) * 1000 for a, b in zip(times, times[1:])]),
+        "delivery_skew_ms": {
+            name: summary([abs(items[k] - odom[k]) * 1000 for k in odom.keys() & items.keys()])
+            for name, items in received.items()
+            if name in ("rgb", "depth")
+        },
+    }
+
+
+def verify(run, index, receipts=None):
     stamps = [
         float(line.split()[0])
         for line in index.read_text().splitlines()
@@ -149,6 +209,8 @@ def verify(run, index):
     require(report["mapping_steps"] > 0 and report["tracking_steps"] > 0, "Invalid update budget")
     rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
     require(len(rows) == len(stamps) == report["frames"] > 1, "Incomplete RGB sequence")
+    if receipts:
+        require(report.get("ros2"), "Expected ROS telemetry enabled")
     count = added = removed = unsupported = 0
     losses = []
     tracking_ms = []
@@ -346,6 +408,9 @@ def verify(run, index):
                     if len(tracking_ms) > 1
                     else tracking_ms[0]
                 ),
+                ros2=report.get("ros2", False),
+                ros_delivery=audit_receipts(receipts, rows) if receipts else None,
+                **replay_timing(stamps, report["mapping_seconds"]),
                 loop_seconds=report["mapping_seconds"],
                 loop_fps=len(rows) / report["mapping_seconds"],
                 sampled_device_peak_mib=report["sampled_device_peak_mib"],
@@ -359,5 +424,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("rgb_index", type=Path)
+    parser.add_argument("--ros-receipts", type=Path)
     args = parser.parse_args()
-    verify(args.run, args.rgb_index)
+    verify(args.run, args.rgb_index, args.ros_receipts)

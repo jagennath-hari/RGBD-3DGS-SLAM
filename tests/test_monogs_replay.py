@@ -53,6 +53,7 @@ class ReplayTest(unittest.TestCase):
     def test_online_and_final_are_distinct(self):
         self.data["online"][2][0][3] += 0.5
         report = self.score()
+        self.assertEqual(report["sequence"], "fr3-office")
         self.assertEqual(report["revised_keyframes"], 1)
         self.assertEqual(report["median_tracking_ms"], 250)
         self.assertEqual(report["peak_device_mib"], 314)
@@ -72,6 +73,19 @@ class ReplayTest(unittest.TestCase):
         (self.run / "timestamps.json").write_text("[0,0.03,0.06,0.1,0.12]")
         with self.assertRaisesRegex(ValueError, "RGB timestamp"):
             self.score()
+
+    def test_fr2_duplicate_time_keeps_last_pose(self):
+        self.data["sequence"] = "fr2-xyz"
+        gt = self.run / "groundtruth.txt"
+        rows = gt.read_text().splitlines()
+        rows.insert(2, "0.06 2000 1000 3000 0 0 1 0")
+        gt.write_text("\n".join(rows) + "\n")
+        result = self.score()
+        self.assertEqual(result["sequence"], "fr2-xyz")
+        for key in ("online", "final"):
+            self.assertEqual(result[key]["duplicate_reference_rows"], 1)
+            self.assertAlmostEqual(result[key]["ate_m"]["rmse"], 0)
+            self.assertAlmostEqual(result[key]["are_deg"]["rmse"], 0)
 
     def test_pose_integrity(self):
         self.data["online"][0][0][3] = 1

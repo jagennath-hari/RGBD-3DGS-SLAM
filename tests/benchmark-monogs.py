@@ -20,13 +20,17 @@ from utils.dataset import TUMParser
 
 ROOT = Path("/output")
 FIXED = os.environ.get("FIXED_POSES") == "1"
+SEQUENCE = os.environ["BENCHMARK_SEQUENCE"]
 
 
 def rgb_index(parser, datapath, frame_rate=-1):
     # Skip the TUM depth/pose association and its 32 Hz subsampling.
     base = Path(datapath)
     rows = parser.parse_list(base / "rgb.txt")
-    assert not (base / "groundtruth.txt").exists() and not (base / "depth.txt").exists()
+    if any(
+        (base / item).exists() for item in ("groundtruth.txt", "pose.txt", "depth.txt", "depth")
+    ):
+        raise RuntimeError("Reference depth and poses must remain outside the online benchmark")
     assert np.all(np.diff(rows[:, 0].astype(float)) > 0)
     assert all(Path(name).parent == Path("rgb") for name in rows[:, 1])
     parser.color_paths = [str(base / name) for name in rows[:, 1]]
@@ -72,7 +76,30 @@ def main():
     # Suppress meaningless online comparisons against identity placeholders.
     frontend.eval_ate = lambda *args, **kwargs: None
     slam.FrontEnd = Recorder
-    config = load_config("/config/tum.yaml")
+    # Inherit only the standard RGB-D optimizer, with no sequence-specific
+    # calibration. The TUM loader replaces the temporary identity K before
+    # the first frame reaches SLAM. Depth predictions already use metres.
+    config = load_config("configs/rgbd/tum/base_config.yaml")
+    config["Dataset"].update(
+        dataset_path=str(Path("/data") / os.environ["TUM_SCENE"]),
+        intrinsics_calibration_frames=5,
+        Calibration=dict(
+            width=640,
+            height=480,
+            fx=1.0,
+            fy=1.0,
+            cx=0.0,
+            cy=0.0,
+            distorted=False,
+            k1=0.0,
+            k2=0.0,
+            k3=0.0,
+            p1=0.0,
+            p2=0.0,
+            depth_scale=1.0,
+        ),
+    )
+    config["Telemetry"] = yaml.safe_load(Path("/config/tum.yaml").read_text())["Telemetry"]
     config["Results"].update(
         save_dir=str(ROOT),
         save_trj=False,
@@ -101,10 +128,15 @@ def main():
     elapsed = time.perf_counter() - start
     runner = system.frontend
     n = len(runner.cameras)
-    assert len(runner.online) == n == len(system.dataset)
+    assert len(runner.online) == n == len(system.dataset) == len(system.dataset._depth_ready)
+    assert not system.dataset.disorted and not np.allclose(system.dataset.K, np.eye(3))
     final = [pose(runner.cameras[i]) for i in range(n)]
     report = dict(
         frames=n,
+        sequence=SEQUENCE,
+        intrinsics_source="UniDepthV2 fixed from first five RGB frames",
+        depth_source="UniDepthV2",
+        telemetry=config["Telemetry"]["enabled"],
         intrinsics=runner.intrinsics,
         keyframes=runner.kf_indices,
         fixed_poses=FIXED,

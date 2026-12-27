@@ -12,11 +12,11 @@ Usage: scripts/evaluate-splatslam.sh export|all|images|geometry|raster RUN [opti
   all                 Export, plot, and evaluate RGB plus available offline references
   --output DIR        Destination for export or all (default RUN/evaluation)
   --sequence-dir DIR  Exact dataset folder (required for custom RGB, except export)
-  --data DIR          Parent of TUM dataset folders
+  --data DIR          Parent of named dataset folders
   --gpu N             GPU index for rendering (default 0)
   --stride N          Score every Nth view (default 1)
   --cache DIR         Mapper cache for learned image metrics
-Images also accepts MonoGS replays or --keyframes MANIFEST [--monogs-ply FILE].
+Images and geometry also accept MonoGS replays. Images allows --keyframes MANIFEST [--monogs-ply FILE].
 HELP
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
@@ -59,11 +59,12 @@ done
 [[ $gpu =~ ^[0-9]+$ && $stride =~ ^[1-9][0-9]*$ ]] || fail "Invalid GPU index or stride"
 if [[ ( $action == images || $action == geometry ) && -s "$run/estimates.json" ]]; then
     [[ -s "$run/timestamps.json" && -s "$run/point_cloud/final/point_cloud.ply" ]] || fail "Incomplete MonoGS replay"
-    sequence=fr3-office
+    metadata="$run/estimates.json"
 else
     [[ -s "$run/metrics.json" && -s "$run/map.pt" && -s "$run/trajectory.jsonl" ]] || fail "Expected a completed run"
-    sequence=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sequence","fr3-office"))' "$run/metrics.json")
+    metadata="$run/metrics.json"
 fi
+sequence=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sequence","fr3-office"))' "$metadata")
 check_docker
 image="$IMAGE_PREFIX/splatslam:$IMAGE_TAG"
 docker image inspect "$image" >/dev/null || fail "Run scripts/start-splatslam.sh --check to build the mapper image"
@@ -75,7 +76,7 @@ if [[ $action != raster ]]; then
 fi
 if [[ $action != raster && $action != export ]]; then
     if [[ -z $dataset ]]; then
-        folder=$(tum_folder "$sequence") || fail 'Provide --sequence-dir DIR for RGB evaluation or use export without a dataset'
+        folder=$(sequence_folder "$sequence") || fail 'Provide --sequence-dir DIR for RGB evaluation or use export without a dataset'
         dataset="$data_dir/$folder"
     fi
     dataset=$(realpath -- "$dataset")
@@ -88,10 +89,10 @@ if [[ $action != raster && $action != export ]]; then
     if [[ $action == all || $action == geometry ]]; then
         if [[ -s "$dataset/groundtruth.txt" ]]; then
             mounts+=(-v "$dataset/groundtruth.txt:/data/groundtruth.txt:ro")
-            if [[ -d "$dataset/depth" && -s "$dataset/depth.txt" ]] && tum_folder "$sequence" >/dev/null; then
+            if [[ -d "$dataset/depth" && -s "$dataset/depth.txt" ]] && sequence_folder "$sequence" >/dev/null; then
                 mounts+=(-v "$dataset/depth:/data/depth:ro" -v "$dataset/depth.txt:/data/depth.txt:ro")
             elif [[ $action == geometry ]]; then
-                fail "Geometry requires reference depth and a supported TUM camera"
+                fail "Geometry requires reference depth and a supported reference camera"
             fi
         elif [[ $action == geometry ]]; then
             fail "Geometry requires groundtruth.txt"

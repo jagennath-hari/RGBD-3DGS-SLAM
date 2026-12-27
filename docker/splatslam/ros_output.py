@@ -5,6 +5,7 @@ UniDepth image, which has an independent Python and CUDA environment.
 """
 
 import signal
+import socket
 import struct
 import sys
 import time
@@ -167,6 +168,7 @@ def main():
     import rclpy
 
     from rclpy.signals import SignalHandlerOptions
+    from ros_sync import acknowledge
 
     # The predictor handles Ctrl-C and terminates the stream after the last frame.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -174,8 +176,11 @@ def main():
     node = rclpy.create_node("splatslam_output")
     try:
         outputs = Outputs(node)
-        while (packet := read_update(sys.stdin.buffer)) is not None:
-            outputs.publish(*packet)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+            while (packet := read_update(sys.stdin.buffer)) is not None:
+                outputs.publish(*packet)
+                stamp, _, metrics, _ = packet
+                acknowledge(sender, metrics[0], stamp)
     finally:
         node.destroy_node()
         rclpy.try_shutdown()

@@ -1,4 +1,4 @@
-"""Offline depth and surface scores for completed TUM RGB-D maps."""
+"""Offline depth and surface scores for completed RGB-D maps."""
 
 import argparse
 import json
@@ -11,9 +11,12 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 trajectory = runpy.run_path(str(Path(__file__).with_name("evaluate-splatslam-trajectory.py")))
-# Offline TUM RGB-D reference cameras. Depth images are registered to the RGB sensor.
+# Offline RGB-D reference cameras. Depth images are registered to the RGB sensor.
 # Parameters follow configs/rgbd/tum/{fr1_desk,fr2_xyz,fr3_office}.yaml in the reference.
 CAMERAS = {
+    # TartanAir V2 left front with the central 480 rows retained.
+    "ta-house-p003": ((320.0, 320.0, 320.0, 240.0), None),
+    "ta-house-p006": ((320.0, 320.0, 320.0, 240.0), None),
     "fr1-desk": (
         (517.306408, 516.469215, 318.643040, 255.313989),
         (0.262383, -0.953104, -0.005358, 0.002628, 1.163314),
@@ -32,7 +35,7 @@ MIN_VIEWS = 3
 
 
 def reference_camera(sequence):
-    """Map raw TUM pixels to their corresponding undistorted pinhole coordinates."""
+    """Map raw pixels to their corresponding undistorted pinhole coordinates."""
     if sequence not in CAMERAS:
         raise ValueError("No registered reference camera for this sequence")
     intrinsics, distortion = CAMERAS[sequence]
@@ -164,7 +167,8 @@ def evaluate(run, dataset, stride):
     stamps = stamps.astype(float)
     rgb, dep = match_depth(times, stamps)
     gt = dataset / "groundtruth.txt"
-    keep, reference, *_ = trajectory["match_reference"](gt, times, 0.1)
+    metadata = {}
+    keep, reference, *_ = trajectory["match_reference"](gt, times, 0.1, metadata=metadata)
     transform = trajectory["rigid_transform"](poses[keep], reference)
     valid, cameras, *_ = trajectory["match_reference"](gt, stamps[dep], 0.1)
     matched = int(valid.sum())
@@ -218,6 +222,7 @@ def evaluate(run, dataset, stride):
         if i % 250 == 0:
             print(f"{run.name} scored {i}/{len(dep)} pairs", file=sys.stderr)
     return dict(
+        **metadata,
         run=run.name,
         sequence=sequence,
         rgb_frames=len(times),
