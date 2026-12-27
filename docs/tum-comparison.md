@@ -88,15 +88,8 @@ ROS_DOMAIN_ID=81 ./scripts/validate-splatslam.sh --sequence fr3-office --gpu 0
 
 The [archived comparison instructions](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/6cab061b6c8039a031b49362e76ce84346353473/docs/tum-comparison.md#how-to-reproduce-the-runs)
 cover the separate MonoGS build and benchmark. Use that revision in a separate
-checkout to regenerate the reference runs. To compare existing runs here, set
-`splat_run` to the directory containing `metrics.json` and `mono_run` to the
-scored MonoGS directory containing `estimates.json`.
-
-```bash
-python3 tests/compare-splatslam-monogs.py --pair "$splat_run" "$mono_run"
-```
-
-Repeat `--pair` on the last command to aggregate multiple sequences. The
+checkout to regenerate the reference runs. The [archived comparison tool](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests/compare-splatslam-monogs.py)
+accepts one or more pairs of saved runs. The
 comparison rejects partial frame counts, incompatible evaluation settings,
 different GPU models and the fixed-pose control. With complete run folders
 it checks timestamp equality. With standalone reports it can only check
@@ -128,18 +121,14 @@ the aggregate coverage recorded by the scorers.
 
 ## Live camera test
 
-```bash
-python3 tests/stress-splatslam-ros.py --gpu 0
-python3 tests/stress-splatslam-ros.py --summarize "$stress_run" --score-motion
-```
-
-Set `stress_run` to the folder printed by the first command. After 30
+The [archived ROS 2 stress test](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests/stress-splatslam-ros.py)
+measured live delivery. After 30
 warmup poses on a repeating static view, a separate process publishes
 750 consecutive FR3 frames at their original spacing, about 29.67 Hz.
 It matches odometry by sensor stamp and times the interval from RGB
 publication to odometry callback on the same host clock. Delayed poses
 after the last input count toward latency. This excludes camera hardware
-latency. Only the second command reads the original reference trajectory.
+latency. Only the offline analysis reads the original reference trajectory.
 
 | Live FR3 measurement | Original transport | Synchronized transport |
 | --- | ---: | ---: |

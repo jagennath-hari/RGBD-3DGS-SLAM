@@ -17,7 +17,7 @@ optimization budgets and pose refinement.
 
 The historical MonoGS run `2026-12-02-23-07-33` processed 2,515 frames
 and saved 249 keyframe poses. SplatSLAM used all 2,585 RGB images. The
-[comparison script](../tests/compare-monogs-keyframes.py) reconstructs
+[comparison script](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests/compare-monogs-keyframes.py) reconstructs
 the MonoGS timestamp selection from the dataset indices and checks every
 saved reference pose against that association. It looks up the same RGB
 timestamps in each SplatSLAM run. No sensor depth images are read.
@@ -28,7 +28,7 @@ The first keyframe predates the reference trajectory. The other 248
 keyframes and 247 consecutive keyframe pairs enter every comparison.
 One rigid SE(3) alignment per run preserves scale. We project slightly
 nonorthogonal rotations to their nearest proper rotations for scoring.
-The [offline evaluator](../tests/evaluate-splatslam-trajectory.py)
+The [offline evaluator](../evaluation/trajectory.py)
 interpolates the reference to RGB timestamps and reports RMSE. Relative
 errors span adjacent keyframes, whose time intervals vary.
 
@@ -49,7 +49,7 @@ use a different set of timestamps and a different alignment.
 
 ### Final map reconstruction
 
-All 249 images enter the reconstruction comparison. The [image evaluator](../tests/evaluate-splatslam-images.py)
+All 249 images enter the reconstruction comparison. The [image evaluator](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests/evaluate-splatslam-images.py)
 loads the MonoGS degree-zero PLY or the SplatSLAM snapshot and uses
 Splatfacto at 640 × 480 with each system's own estimated poses and
 intrinsics. Scores are arithmetic means across images. They measure
@@ -86,9 +86,9 @@ percentile is 18.12 pixels. Changes in focal length can look like motion
 along the optical axis. At 200 pixels from the image centre, a 5.34 pixel
 focal change around 536 pixels shifts a projection roughly two pixels.
 
-The [fixed-camera option](../docker/splatslam/predict.py) buffers up to
+The [fixed-camera option](../src/camera/predict.py) buffers up to
 five RGB observations, estimates a shared matrix, and reprocesses the
-buffer with the same camera used for later frames. The [CUDA graph](../docker/splatslam/cuda_graph.py)
+buffer with the same camera used for later frames. The [CUDA graph](../src/camera/cuda_graph.py)
 uses its pinhole rays inside the depth decoder. Tracking and mapping use
 the identical matrix. This adds startup latency and assumes a fixed lens.
 It requires no supplied calibration.
@@ -113,7 +113,7 @@ smaller set and therefore a different SE(3) alignment.
 One-frame translation RMSE fell **30% and 40%**. Long-range accuracy
 was inconsistent, including a large rotation regression on GPU 0. The
 fixed-camera mode remains opt-in. To compare matched runs at the same
-SplatSLAM revision use `tests/compare-splatslam-replays.py` with
+SplatSLAM revision use the [archived replay comparison](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests/compare-splatslam-replays.py) with
 `--allow-camera-change`. Improved short-term motion alone is insufficient
 evidence of a stable map.
 
@@ -134,7 +134,7 @@ steps, the [threaded backend](https://github.com/jagennath-hari/MonoGS/blob/a34c
 uses 10 steps on each new RGB-D keyframe and performs extra updates
 while waiting for input. SplatSLAM
 starts at identity and uses no reference poses during replay. Its
-[motion predictor](../docker/splatslam/scene.py#L36-L54) extrapolates
+[motion predictor](../src/mapper/scene.py#L36-L54) extrapolates
 80% of the previous motion. The [tracker](https://github.com/jagennath-hari/SplatSLAM/blob/c5e6973056b053d4574da8c4bb6ba3a094584ed3/gaussian_splatting_slam/raster_tracking.py)
 uses 12 Adam updates with one decaying rate for translation and rotation.
 The archived MonoGS telemetry spans 2,846 seconds. The two CUDA runs
@@ -178,20 +178,8 @@ rate without allowing more steps can leave too little motion per frame.
 
 ## Reproduction
 
-The host scripts require NumPy and SciPy. Set `MONO` to a completed
-MonoGS TUM run with `plot/trj_final.json` and a degree-zero
-`point_cloud/final/point_cloud.ply`. Set `PYTORCH` to a full per-frame
-UniDepthV2 PyTorch replay, and `RUN` to the candidate SplatSLAM directory.
-The keyframe comparison can accept multiple SplatSLAM runs at once.
-
-```bash
-sequence=data/rgbd_dataset_freiburg3_long_office_household
-keys=output/splatslam/monogs-kfs.json
-python3 tests/compare-monogs-keyframes.py "$MONO" "$sequence" "$RUN" --export "$keys"
-./scripts/evaluate-splatslam.sh images "$RUN" --keyframes "$keys"
-./scripts/evaluate-splatslam.sh images "$PYTORCH" --keyframes "$keys" \
-    --monogs-ply "$MONO/point_cloud/final/point_cloud.ply"
-```
+Use the [archived keyframe comparison and PLY scoring commands](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/docs/monogs-comparison.md#reproduction)
+from that revision in a separate checkout.
 
 Use the same RGB sequence in all runs. The CPU comparison reads the
 reference trajectory and depth timestamps only for offline evaluation.

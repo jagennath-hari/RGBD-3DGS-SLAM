@@ -139,7 +139,7 @@ git submodule update --init -- SplatSLAM UniDepth
   with grid spacing. The run reached the 60,000-point budget.
 * **Smoothed motion** estimates average translation and rotation from the
   endpoints of the last five accepted pose changes, using fewer during
-  startup. The [predictor](../docker/splatslam/scene.py) accounts for
+  startup. The [predictor](../src/mapper/scene.py) accounts for
   timestamps, caps extrapolation at two average frame intervals and
   retains 80% of the predicted motion.
 * **Regularized motion** uses the same prediction and adds

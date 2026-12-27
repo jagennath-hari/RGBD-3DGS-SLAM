@@ -148,9 +148,9 @@ a cold-start VRAM requirement. A laptop RTX 4070 needs its own test.
   with just RGB images can still map. A live recording can be exported
   with [the CPU export command](splatslam-evaluation.md).
 - **No ROS messages.** Match the ROS domain, check the topic name and image
-  format, and use the [ROS instructions](../docker/README.md#ros-2-and-camera-input).
+  format, and use the [ROS instructions](inputs.md#ros-2-and-camera-input).
   To exercise the ROS path without a camera, run
-  `./tests/test-splatslam-ros.sh /path/to/640x480.png` on a free GPU 0.
+  `./tests/integration/camera.sh /path/to/640x480.png` on a free GPU 0.
   It publishes a repeated image on test domain 87 with fresh timestamps.
   Set `SPLATSLAM_TEST_DOMAIN` to an unused domain if needed. This is a
   transport check. A moving physical camera requires separate validation.

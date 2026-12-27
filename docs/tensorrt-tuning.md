@@ -1,7 +1,7 @@
 # TensorRT tuning for UniDepthV2
 
-The [predictor image](../docker/Dockerfile) pins TensorRT **10.13.3.9** for CUDA 12.
-The [encoder](../docker/splatslam/trt_encoder.py) uses the Python API. Its engine
+The [predictor image](../docker/camera/Dockerfile) pins TensorRT **10.13.3.9** for CUDA 12.
+The [encoder](../src/camera/trt_encoder.py) uses the Python API. Its engine
 covers the 24 transformer blocks. PyTorch handles patch embedding, camera
 estimation and the depth decoder. An engine-only timing omits that work and
 the cost of sharing the GPU with tracking and mapping.
@@ -25,7 +25,7 @@ products, MLP projections and GELU. Softmax, normalization, residual addition
 and camera estimation keep FP32 tensor boundaries. The depth head uses
 PyTorch autocast. The FP32 camera still comes from the current RGB frame.
 
-The [CUDA graph](../docker/splatslam/cuda_graph.py) specializes the pinned
+The [CUDA graph](../src/camera/cuda_graph.py) specializes the pinned
 UniDepthV2 ViT-L/14 decoder for one 640×480 frame. It keeps the position
 encoding and image-size factors on the GPU and copies new RGB bytes into a
 fixed buffer each time. It computes only axial depth and the camera matrix.
@@ -109,7 +109,7 @@ tracked trajectory before judging whether a kernel improves SLAM.
 
 ## Standalone predictor results
 
-The [benchmark](../docker/splatslam/benchmark.py) checks decoded RGB hashes and
+The [benchmark](../tools/benchmark.py) checks decoded RGB hashes and
 timestamps against the FP32 run. These tests used two RTX A6000 cards and the
 Freiburg 3 office sequence, starting at RGB row zero. Each backend ran in its
 own process without the mapper. Compare timings and memory within one card.
@@ -134,7 +134,7 @@ attention plugin would have to outperform an already fused implementation.
 
 Runs A and B used the same inputs and the same tuned plan. Run A tested
 CUDA graph capture with the full decoder. Run B tested the final
-[SLAM graph](../docker/splatslam/cuda_graph.py), which skips unused
+[SLAM graph](../src/camera/cuda_graph.py), which skips unused
 confidence, point-cloud and intermediate depth outputs. Only the final
 graph is exposed as `trt-tuned-graph`.
 
@@ -192,11 +192,11 @@ Audit the output first. Then compare to a replay made with
 `--depth-backend pytorch`, keeping the same tracker, model revisions and budgets.
 
 ```bash
-python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
+python3 evaluation/audit.py output/splatslam/fr3-online-RUN_ID \
     data/rgbd_dataset_freiburg3_long_office_household/rgb.txt
-python3 tests/compare-splatslam-replays.py output/splatslam/fr3-online-REFERENCE_ID \
-    output/splatslam/fr3-online-RUN_ID --lag 30
 ```
+
+See the [archived replay comparison command](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/docs/tensorrt-tuning.md).
 
 The reference is the [original audited PyTorch replay](splatslam.md#freiburg-3-office-results).
 Both tuned runs used their own device-specific plans and ran concurrently

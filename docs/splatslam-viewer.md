@@ -29,7 +29,7 @@ keep the tab open to inspect the final map. The server exits five seconds
 after the last client disconnects. If startup fails, check `viewer.log` in
 the validation directory. The replay can continue without visualization.
 
-For a [live camera](../docker/README.md#ros-2-and-camera-input), the viewer
+For a [live camera](inputs.md#ros-2-and-camera-input), the viewer
 shows the input depth used by the mapper, whether measured or predicted.
 The XY plot shows the estimate alone because live runs have no reference.
 

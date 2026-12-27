@@ -255,11 +255,11 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} && $action == train ]]; then
     # Replay the exact images checked in this run, even if another build moves the tags.
     read -r depth_image image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
 else
-    depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/Dockerfile" \
+    depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/camera/Dockerfile" \
         --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$SPLATSLAM_BASE_IMAGE" "$ROOT_DIR")
     if ((${#comparison[@]} == 0)); then
         revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
-        image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
+        image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/mapper/Dockerfile" \
             --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
             --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
     fi
@@ -297,7 +297,8 @@ if [[ $action == --check ]]; then
     # The demo prepares TensorRT before the mapper occupies GPU memory. Keep
     # the full CUDA test suite for explicit validation and developer checks.
     if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then exit 0; fi
-    exec "${map_rgbd[@]}" "$image" python experiment.py --check "${profile_args[@]}" "${budget[@]}"
+    exec "${map_rgbd[@]}" --mount "type=bind,src=$ROOT_DIR/tests/gpu,dst=/checks,readonly" \
+        "$image" python experiment.py --check "${profile_args[@]}" "${budget[@]}"
 fi
 
 mkdir -p -- "$output_dir"
@@ -319,7 +320,8 @@ selection=(--start "$start" --stride "$stride")
 [[ -z $frames ]] || selection+=(--frames "$frames")
 out=$(realpath -- "$output_dir")
 if ((${#comparison[@]})); then
-    exec "${predict[@]}" -v "$out:/output" --entrypoint python "$depth_image" \
+    exec "${predict[@]}" -v "$out:/output" -v "$ROOT_DIR/tools/benchmark.py:/opt/inference/benchmark.py:ro" \
+        --entrypoint python "$depth_image" \
         -u benchmark.py "${comparison[@]}" "${selection[@]}"
 fi
 

@@ -1,0 +1,7 @@
+**
+!docker/mapper/*
+!src/mapper/*.py
+!src/shared/*.py
+!SplatSLAM/pyproject.toml
+!SplatSLAM/gaussian_splatting_slam/*.py
+!SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu

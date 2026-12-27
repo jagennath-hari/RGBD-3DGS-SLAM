@@ -40,7 +40,7 @@ or scoring to save a partial report.
 ## Use your own ROS 2 camera
 
 Use rectified 640 × 480 RGB. You can also provide [camera intrinsics,
-aligned depth or both](docker/README.md#ros-2-and-camera-input).
+aligned depth or both](docs/inputs.md#ros-2-and-camera-input).
 With both, the pipeline skips UniDepthV2 and TensorRT.
 
 ```bash
@@ -49,7 +49,7 @@ With both, the pipeline skips UniDepthV2 and TensorRT.
   --depth-topic /camera/aligned_depth_to_color/image_raw
 ```
 
-[Other datasets](docker/README.md#datasets) ·
+[Other datasets](docs/inputs.md#datasets) ·
 [Export and evaluation](docs/splatslam-evaluation.md) ·
 [Benchmarks and documentation](docs/README.md) ·
 [License](LICENSE)

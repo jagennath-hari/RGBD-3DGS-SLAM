@@ -203,9 +203,9 @@ immutable. Later updates live in each row's `keyframe_updates` list.
 
 ```bash
 data=data/rgbd_dataset_freiburg3_long_office_household
-python3 tests/verify-splatslam-replay.py "$run" "$data/rgb.txt"
-python3 tests/evaluate-splatslam-trajectory.py "$run" "$data/groundtruth.txt"
-python3 tests/evaluate-splatslam-trajectory.py "$run" "$data/groundtruth.txt" --final
+python3 evaluation/audit.py "$run" "$data/rgb.txt"
+python3 -m evaluation.trajectory "$run" "$data/groundtruth.txt"
+python3 -m evaluation.trajectory "$run" "$data/groundtruth.txt" --final
 ./scripts/evaluate-splatslam.sh images "$run"
 ./scripts/evaluate-splatslam.sh geometry "$run"
 ```

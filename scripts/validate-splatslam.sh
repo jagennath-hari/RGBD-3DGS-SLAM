@@ -124,7 +124,7 @@ open_dashboard() {
         reference=(-v "$root/data/$folder/groundtruth.txt:/reference/groundtruth.txt:ro")
     fi
     if ! image=$(build_image "$IMAGE_PREFIX/gaussian-viewer:$IMAGE_TAG" "${build[@]}" \
-        -f "$root/docker/splatslam/Dockerfile" --target gaussian-viewer "$root"); then
+        -f "$root/docker/viewer/Dockerfile" --target gaussian-viewer "$root"); then
         echo 'Viewer build failed. Continuing in the terminal.'
         return
     fi
@@ -206,7 +206,7 @@ if ((${#ros[@]})); then
     setsid docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
         --cap-drop=ALL --security-opt=no-new-privileges -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID" \
         -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" \
-        -v "$root/tests/observe-splatslam-ros.py:/observer.py:ro" \
+        -v "$root/evaluation/observer.py:/observer.py:ro" \
         --entrypoint bash "$depth_image" ros_entry.sh /observer.py \
         > "$bundle/ros-receipts.csv" &
     observer=$!
@@ -224,7 +224,7 @@ fi
 runs=("$bundle"/*-online-*)
 [[ ${#runs[@]} == 1 && -s ${runs[0]}/metrics.json ]] || fail "Missing completed replay in $bundle"
 run=${runs[0]}
-python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" "${audit[@]}" > "$bundle/audit.json"
+python3 evaluation/audit.py "$run" "data/$folder/rgb.txt" "${audit[@]}" > "$bundle/audit.json"
 echo 'Scoring saved frames and exporting the map. Ctrl+C saves available scores.'
 trap ':' INT
 ./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu" 2>&1 > "$bundle/evaluation.log" | tee -i "$bundle/scoring.log" | progress || stage_error "$bundle/scoring.log"

@@ -244,8 +244,8 @@ trajectory evaluation is the only step below that reads reference poses.
 
 ```bash
 data=data/rgbd_dataset_freiburg3_long_office_household
-python3 tests/verify-splatslam-replay.py "$run" "$data/rgb.txt"
-python3 tests/evaluate-splatslam-trajectory.py "$run" "$data/groundtruth.txt"
+python3 evaluation/audit.py "$run" "$data/rgb.txt"
+python3 -m evaluation.trajectory "$run" "$data/groundtruth.txt"
 ./scripts/evaluate-splatslam.sh images "$run"
 ```
 

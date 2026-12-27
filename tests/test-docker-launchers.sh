@@ -55,6 +55,7 @@ if grep -Eq '^(run|runtime)$' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
+grep -Fxq -- "type=bind,src=$root/tests/gpu,dst=/checks,readonly" "$DOCKER_LOG"
 grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
 grep -Fxq -- unidepth-trt "$DOCKER_LOG"
 if grep -qE ':/data|:/output' "$DOCKER_LOG"; then exit 1; fi
@@ -124,12 +125,6 @@ if grep -Eqi 'monogs|groundtruth|depth.txt|/depth:|^--frames$' "$DOCKER_LOG"; th
 for pair in "--profile splatslam-rgbd" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 10"; do
     grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
 done
-for pair in "monogs splatslam-keyframes" "monogs-window splatslam-window" "monogs-native splatslam-rgbd"; do
-    : > "$DOCKER_LOG"
-    "$launcher" "${paths[@]}" --profile "${pair% *}"
-    grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
-    if grep -iq monogs "$DOCKER_LOG"; then exit 1; fi
-done
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --profile splatslam-window "${options[@]}"
 for arg in "${options[@]}"; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
@@ -139,14 +134,6 @@ if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
-: > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile splatslam-keyframes
-grep -Fxq -- --fixed-camera "$DOCKER_LOG"
-grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
-if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
-for pair in "--profile splatslam-keyframes" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 150"; do
-    grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
-done
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --tracking-steps 22 --profile splatslam-keyframes --keyframe-steps 6
 grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 22
@@ -186,7 +173,7 @@ for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixe
 done
 for action in --benchmark-depth --probe-depth --probe-trt; do
     "$launcher" "${paths[@]}" "$action" --frames 32 --stride 80
-    for arg in benchmark.py "$action" --frames 32 --stride 80 "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro"; do
+    for arg in "$root/tools/benchmark.py:/opt/inference/benchmark.py:ro" benchmark.py "$action" --frames 32 --stride 80 "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro"; do
         grep -Fxq -- "$arg" "$DOCKER_LOG"
     done
     if [[ $action == --probe-depth ]]; then

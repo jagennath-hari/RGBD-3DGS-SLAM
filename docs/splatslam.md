@@ -2,7 +2,7 @@
 
 During dataset replay, the [online launcher](../scripts/start-splatslam.sh) consumes RGB frames and
 timestamps, estimates poses and uses UniDepthV2 supervision on every update.
-For [live ROS 2 input](../docker/README.md#ros-2-and-camera-input), the camera can supply intrinsics, registered depth or both.
+For [live ROS 2 input](inputs.md#ros-2-and-camera-input), the camera can supply intrinsics, registered depth or both.
 See the [Docker instructions](../docker/README.md#online-splatslam) to reproduce
 the experiment. The [previous offline experiments](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/e0e380575f70adfe6dcfb03836277aeef4baf07c/docs/splatslam.md#stage-5-metric-depth)
 used supplied poses and sensor depth. Their results are historical and cannot
@@ -40,9 +40,9 @@ refines recent poses and exposure during mapping.
 
 ### Prediction and camera tracking
 
-The [predictor](../docker/splatslam/predict.py) passes the current RGB image
+The [predictor](../src/camera/predict.py) passes the current RGB image
 alone to [UniDepthV2 ViT-L/14](https://huggingface.co/lpiccinelli/unidepth-v2-vitl14/tree/52b349b514bd8b47642f67ac78cb7b5dc5c51dd9).
-The [packet](../docker/splatslam/stream.py) contains RGB8, float32 axial depth
+The [packet](../src/shared/stream.py) contains RGB8, float32 axial depth
 in metres and estimated focal lengths and principal point. The tracker and
 mapper use the same estimates for that frame. The end marker distinguishes a
 completed sequence from a broken pipe. No sensor depth, ground-truth poses,
@@ -55,7 +55,7 @@ runs before each mapping update after initialization.
 
 1. Define the origin at the first camera. Start the next pose at the previous
    estimate, then use a damped constant-velocity prediction once two poses
-   are available. The [camera adapter](../docker/splatslam/scene.py)
+   are available. The [camera adapter](../src/mapper/scene.py)
    re-orthogonalizes the axes. It logs OpenCV camera-to-world poses and flips
    y and z for Nerfstudio.
 2. Freeze the Gaussian map. The pinned gsplat projection kernel lacks view
@@ -76,7 +76,7 @@ runs before each mapping update after initialization.
 There is no optical flow, PnP or supplied-pose fallback. Camera intrinsics and
 metric scale are predictions. Their errors can accumulate as drift. The current
 implementation does not perform loop closure, global pose refinement,
-or relocalization. [Live ROS 2 ingestion](../docker/README.md#ros-2-and-camera-input)
+or relocalization. [Live ROS 2 ingestion](inputs.md#ros-2-and-camera-input)
 is now available in the parent launcher.
 
 ### Map updates
@@ -113,13 +113,13 @@ and periodic split callbacks.
 
 ### Full-sequence verification
 
-The [audit script](../tests/verify-splatslam-replay.py) checks every input
+The [audit script](../evaluation/audit.py) checks every input
 timestamp against the trajectory, proper rigid transforms, tracking losses,
 coverage, median tracking time, step counts, the replay window, Gaussian insertions and removals, and final
 artifacts. Run it with Python 3.8+ against a completed full replay.
 
 ```bash
-python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
+python3 evaluation/audit.py output/splatslam/fr3-online-RUN_ID \
     data/rgbd_dataset_freiburg3_long_office_household/rgb.txt
 ```
 
@@ -258,9 +258,9 @@ when building the reproduction image. The historical comparison uses the archive
 | OpenCV | 4.9.0.80 | 4.8.0.76 | Conflicting exact pins |
 | timm | 0.9.16 | 0.6.7 | Conflicting exact pins |
 | Matplotlib | 3.5.3 | ≥3.6.0 | Incompatible requirements |
-| Other dependencies | Selected UniDepth inference packages | nerfacc 0.5.2, viser 0.1.21, protobuf ≤3.20.3 excluding 3.20.0 | Full [UniDepth training requirements](https://github.com/lpiccinelli-eth/UniDepth/blob/ca501ce2c621132d62090e6b1e4805b2d79593f4/requirements.txt) also require protobuf ≥4.25.3, Torch ≥2.4 and NumPy ≥2. The [builder](../docker/Dockerfile) deliberately skips them. |
+| Other dependencies | Selected UniDepth inference packages | nerfacc 0.5.2, viser 0.1.21, protobuf ≤3.20.3 excluding 3.20.0 | Full [UniDepth training requirements](https://github.com/lpiccinelli-eth/UniDepth/blob/ca501ce2c621132d62090e6b1e4805b2d79593f4/requirements.txt) also require protobuf ≥4.25.3, Torch ≥2.4 and NumPy ≥2. The [builder](../docker/camera/Dockerfile) deliberately skips them. |
 
-**Stage 4 build.** The [isolated Dockerfile](../docker/splatslam/Dockerfile)
+**Stage 4 build.** The [isolated Dockerfile](../docker/mapper/Dockerfile)
 compiles the legacy extension and `_splatslam_rgbd` in a CUDA 11.8 development stage. The final
 stage uses the CUDA base image with the prebuilt module installed as
 `gsplat.csrc`, which [gsplat's loader](https://github.com/nerfstudio-project/gsplat/blob/v0.1.3/gsplat/cuda/_backend.py#L54-L97)

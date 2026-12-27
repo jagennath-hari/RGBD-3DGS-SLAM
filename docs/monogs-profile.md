@@ -202,16 +202,10 @@ The joint profile also records the number of individual mapping views.
 
 ```bash
 sequence=data/rgbd_dataset_freiburg3_long_office_household
-python3 tests/verify-splatslam-replay.py "$RUN" "$sequence/rgb.txt"
-python3 tests/evaluate-splatslam-trajectory.py "$RUN" "$sequence/groundtruth.txt"
+python3 evaluation/audit.py "$RUN" "$sequence/rgb.txt"
+python3 -m evaluation.trajectory "$RUN" "$sequence/groundtruth.txt"
 ./scripts/evaluate-splatslam.sh images "$RUN"
 ```
 
-For a saved MonoGS run, follow the [matched evaluation protocol](monogs-comparison.md#matched-keyframes).
-Set `MONO` to its results directory and `RUN` to each SplatSLAM run in turn.
-
-```bash
-keys=output/splatslam/monogs-kfs.json
-python3 tests/compare-monogs-keyframes.py "$MONO" "$sequence" "$RUN" --export "$keys"
-./scripts/evaluate-splatslam.sh images "$RUN" --keyframes "$keys"
-```
+For historical MonoGS runs see the [matched evaluation protocol](monogs-comparison.md#matched-keyframes)
+and [archived commands](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/docs/monogs-profile.md).

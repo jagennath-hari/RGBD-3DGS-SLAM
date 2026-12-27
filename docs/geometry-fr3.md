@@ -142,7 +142,7 @@ stored by the mapper.
   outside the reference trajectory. All 2,485 remaining pairs are scored
   once, with a median offset of 0.026 ms and a maximum of 8.24 ms.
 * **Alignment.** Fit one rigid transform to the 2,582 RGB camera centers
-  with reference poses, using the [trajectory evaluator](../tests/evaluate-splatslam-trajectory.py).
+  with reference poses, using the [trajectory evaluator](../evaluation/trajectory.py).
   Preserve scale. Apply no further registration. Interpolate translation
   and rotation at the sensor timestamps. For the estimated-camera score,
   render from the original recorded RGB poses with predicted intrinsics.
@@ -179,5 +179,5 @@ and timestamps. The default scores every matched pair.
 ```
 
 The [raw metrics CSV](geometry-fr3.csv) includes run IDs, distances in
-metres, rates as fractions and counts. The [evaluator](../tests/evaluate-splatslam-geometry.py)
+metres, rates as fractions and counts. The [evaluator](../evaluation/geometry.py)
 also reports signed bias, mean absolute error, RMSE and coverage by range.

@@ -1,6 +1,0 @@
-**
-!docker/splatslam/
-!docker/splatslam/*
-!SplatSLAM/pyproject.toml
-!SplatSLAM/gaussian_splatting_slam/*.py
-!SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu

@@ -49,7 +49,7 @@ profiles start from this control.
 
 [Unidepth-Tensorrt](https://github.com/alicaank/Unidepth-Tensorrt) provided a
 reference for the ONNX and TensorRT workflow. Its export takes a camera input.
-Our [encoder adapter](../docker/splatslam/trt_encoder.py) exports the 24
+Our [encoder adapter](../src/camera/trt_encoder.py) exports the 24
 DINOv2 blocks with explicit casts and uses a
 [strongly typed TensorRT network](https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/architecture/capabilities.html).
 Tensor types describe the operation boundaries. Kernels may use higher
@@ -180,11 +180,11 @@ Each run prints a unique `fr3-online-*` directory. Substitute the actual
 paths below. Audit each run separately, then compare their poses.
 
 ```bash
-python3 tests/verify-splatslam-replay.py output/splatslam/fr3-online-RUN_ID \
+python3 evaluation/audit.py output/splatslam/fr3-online-RUN_ID \
     data/rgbd_dataset_freiburg3_long_office_household/rgb.txt
-python3 tests/compare-splatslam-replays.py output/splatslam/fr3-online-REFERENCE_ID \
-    output/splatslam/fr3-online-CANDIDATE_ID
 ```
+
+See the [archived replay comparison command](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/bd7cfac8f989f6e19767733575d5d7046e9533a9/docs/unidepth-precision.md).
 
 The comparison checks timestamps, model revisions and optimization settings.
 Each trajectory starts at identity. It measures the distance between estimated

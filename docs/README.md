@@ -8,7 +8,9 @@ and refines recent camera poses together with the map.
 | --- | --- |
 | Run a fresh checkout or stop early | [Validation and troubleshooting](splatslam-validation.md) |
 | Inspect the scene and camera path | [Browser viewer](splatslam-viewer.md) |
-| Use a ROS 2 camera or replay your own images | [Input formats and topics](../docker/README.md#datasets) |
+| Use a ROS 2 camera or replay your own images | [Input formats and topics](inputs.md#datasets) |
+| Adjust tracking, mapping and keyframes | [Mapping options](mapping.md) |
+| Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
 | Compare tracking speed, accuracy and reconstruction | [Three TUM sequences and MonoGS](tum-comparison.md) |
 
@@ -37,7 +39,7 @@ After pulling changes to those pins, run `git submodule update --init --recursiv
 
 The [original MonoGS implementation](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/feat/docker)
 lives on `feat/docker`. This branch keeps the [benchmark results](tum-comparison.md)
-and tools for comparing saved outputs.
+and links to the [archived comparison tools](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests).
 
 ## Design and experiments
 
