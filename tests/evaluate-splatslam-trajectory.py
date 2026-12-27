@@ -58,13 +58,21 @@ def load_run(run, *, final=False, min_frames=3):
     return start + stride * np.arange(frames), times, poses
 
 
-def match_reference(groundtruth, timestamps, max_gap):
+def match_reference(groundtruth, timestamps, max_gap, *, metadata=None):
     data = np.loadtxt(groundtruth, ndmin=2)
     if data.shape[1] != 8 or len(data) < 2 or not np.isfinite(data).all():
         raise ValueError("expected at least two finite TUM rows with eight columns")
+    # FR2 XYZ has repeated mocap times after rounding. Keep the last full
+    # pose at each time so translation and quaternion use the same observation.
+    delta = np.diff(data[:, 0])
+    if (delta < 0).any():
+        raise ValueError("ground truth timestamps must not decrease")
+    if metadata is not None:
+        metadata["duplicate_reference_rows"] = int(np.count_nonzero(delta == 0))
+    data = data[np.r_[delta > 0, True]]
+    if len(data) < 2:
+        raise ValueError("need at least two distinct reference timestamps")
     times = data[:, 0]
-    if (np.diff(times) <= 0).any():
-        raise ValueError("ground truth timestamps must be strictly increasing")
     orientations = Rotation.from_quat(data[:, 4:])
     outside = (timestamps < times[0]) | (timestamps > times[-1])
     hi = np.searchsorted(times, timestamps).clip(1, len(times) - 1)
@@ -142,11 +150,15 @@ def score_trajectory(indices, times, poses, groundtruth, max_gap=0.1, lags=(1, 3
         raise ValueError("max_gap must be finite and positive")
     if any(type(lag) is not int or lag < 1 for lag in lags):
         raise ValueError("lags must be positive integers")
-    keep, reference, outside, rejected = match_reference(groundtruth, times, max_gap)
+    metadata = {}
+    keep, reference, outside, rejected = match_reference(
+        groundtruth, times, max_gap, metadata=metadata
+    )
     indices = indices[keep]
     aligned = align(poses[keep], reference)
     ate, are = errors(aligned, reference)
     report = dict(
+        **metadata,
         frames=len(times),
         matched=len(indices),
         outside_range=outside,

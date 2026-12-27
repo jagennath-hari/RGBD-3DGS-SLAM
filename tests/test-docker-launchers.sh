@@ -203,6 +203,16 @@ for mode in geometry images; do
     elif grep -Eq '/data/(depth|groundtruth)' "$DOCKER_LOG"; then exit 1; fi
 done
 : > "$DOCKER_LOG"
+# The optional comparison launchers have their own submodule requirements.
+# A SplatSLAM-only checkout must complete all tests above on its own.
+if [[ ! -f "$root/MonoGS/slam.py" ]]; then
+    if "$root/scripts/start-tum-fr3-office.sh" --headless "${paths[@]}" 2>"$work/missing"; then
+        exit 1
+    fi
+    grep -q 'Missing submodules' "$work/missing"
+    echo 'Launcher checks passed for the independent SplatSLAM checkout'
+    exit 0
+fi
 "$root/scripts/start-tum-fr3-office.sh" --headless "${paths[@]}"
 grep -Fxq -- /config/tum.yaml "$DOCKER_LOG"
 grep -Fxq -- "$work/my data:/data" "$DOCKER_LOG"

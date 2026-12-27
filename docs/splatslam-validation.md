@@ -60,10 +60,10 @@ choice when comparing timings. The mapping input stays RGB-only.
 | `*-online-*/evaluation/` | Map, original and corrected TUM trajectories, plots |
 
 On Freiburg 3 office, expect **2,585 frames and 2,584 tracked poses after
-initialization**. The reference replay achieved 12.74 cm online ATE and
-17.66 dB PSNR on an RTX A6000. See the [full comparison](monogs-native.md)
-for the test conditions. These are observations from a run, not acceptance
-thresholds. Floating-point reductions, hardware and TensorRT tactics can
+initialization**. The [integration tests](splatslam-integration-results.md) measured
+12.27 cm online ATE and 17.82 dB PSNR on an RTX A6000. The
+[earlier comparison](monogs-native.md) measured 12.74 cm and 17.66 dB.
+Use these observations as a reference when interpreting your results. Floating-point reductions, hardware and TensorRT tactics can
 change the result. The system performs local camera refinement without
 global loop closure. The image metrics include training views.
 

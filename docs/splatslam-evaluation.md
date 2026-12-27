@@ -69,6 +69,10 @@ the rendering device. `--cache DIR` selects a custom mapper cache.
   input image, including mapping keyframes. They measure reconstruction
   of observed views.
 - If present, `groundtruth.txt` must contain timestamped TUM poses.
+  TUM FR2 XYZ has eight repeated reference timestamps. For an exact tie,
+  scoring keeps the last complete pose in file order and records the number
+  removed as `duplicate_reference_rows`. Decreasing reference times remain
+  invalid. Estimated poses and RGB timestamps must be strictly increasing.
   The evaluator fits one rigid transform per trajectory without changing
   scale, then scores absolute and relative pose errors. The 1- and
   30-frame relative errors use original source frame intervals.

@@ -25,7 +25,8 @@ a TensorRT plan on your GPU. The command processes every RGB timestamp.
 **For an independent benchmark**, run `./scripts/validate-splatslam.sh` instead
 of the last command. It also checks CUDA, samples GPU memory, audits the saved
 trajectory and produces an offline quality report. See the
-[testing guide](docs/splatslam-validation.md).
+[testing guide](docs/splatslam-validation.md) and
+[measured results on three TUM sequences](docs/splatslam-integration-results.md).
 
 | Task | Command |
 | --- | --- |

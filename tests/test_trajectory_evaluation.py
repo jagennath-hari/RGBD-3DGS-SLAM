@@ -63,6 +63,24 @@ class TrajectoryEvaluationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate_run(np.repeat(np.eye(4)[None], 4, axis=0))
 
+    def test_rounded_reference_timestamps_keep_last_complete_pose(self):
+        rows = np.column_stack([self.times, self.poses[:, :3, 3], np.tile([0, 0, 0, 1], (4, 1))])
+        duplicate = rows[1].copy()
+        duplicate[1:] = [5, 6, 7, 0, 1, 0, 0]
+        with tempfile.TemporaryDirectory() as tmp:
+            gt = Path(tmp) / "groundtruth.txt"
+            np.savetxt(gt, np.insert(rows, 1, duplicate, axis=0))
+            result, arrays = script["score_trajectory"](
+                np.arange(4), np.asarray(self.times), self.poses, gt
+            )
+            self.assertEqual(result["matched"], 4)
+            self.assertEqual(result["duplicate_reference_rows"], 1)
+            np.testing.assert_allclose(arrays["reference"], self.poses)
+            for invalid in (rows[::-1], np.stack([duplicate, duplicate])):
+                np.savetxt(gt, invalid)
+                with self.assertRaises(ValueError):
+                    script["match_reference"](gt, np.asarray(self.times), 0.1)
+
     def test_interpolation_and_missing_samples_preserve_frame_lags(self):
         times = [0, 0.02, 0.03, 0.06, 0.2, 0.32, 0.34, 0.4]
         estimate = self.poses[[0, 0, 0, 1, 1, 2, 3, 3]]
