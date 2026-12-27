@@ -3,9 +3,8 @@
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/scripts/docker-common.sh"
-source "$root/config/docker.env"
 gpu=0
-sequence=fr3-office
+sequence=fr1-desk
 ros=(--ros)
 prior=()
 build=()
@@ -20,7 +19,17 @@ while (($#)); do
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
-            echo 'Usage: scripts/validate-splatslam.sh [--fresh-build] [--sequence fr3-office|fr1-desk|fr2-xyz] [--gpu N] [--ros|--no-ros] [--motion-prior raster]'
+            cat <<'HELP'
+Run ./run.sh to download and score TUM FR1 Desk on GPU 0 with ROS 2.
+Press Ctrl+C once during mapping to save a partial report.
+
+Optional settings
+  --sequence NAME      fr1-desk, fr3-office or fr2-xyz
+  --gpu N              Select another GPU
+  --no-ros             Skip ROS publishing and observation
+  --fresh-build        Pull base images and ignore cached build layers
+  --motion-prior raster  Test additional pose hypotheses
+HELP
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
     esac
@@ -42,6 +51,14 @@ bundle=$(mktemp -d "output/validation/$sequence-XXXXXXXX")
 echo "Validation output $bundle"
 git describe --always --dirty --abbrev=40 > "$bundle/revision.txt"
 nvidia-smi -i "$gpu" --query-gpu=name,driver_version,memory.total --format=csv | tee "$bundle/gpu.csv"
+# Compile only for the selected GPU when supported by the pinned CUDA toolchain.
+if [[ -z ${TORCH_CUDA_ARCH_LIST:-} ]]; then
+    arch=$(nvidia-smi -i "$gpu" --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || true)
+    case "$arch" in
+        7.0|7.5|8.0|8.6|8.9|9.0) export TORCH_CUDA_ARCH_LIST="$arch" ;;
+    esac
+fi
+source "$root/config/docker.env"
 # Device-level sampling includes plan building, mapping and offline evaluation.
 # Keep the sampler and observer outside the terminal's Ctrl+C process group.
 setsid nvidia-smi -i "$gpu" --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,nounits -lms 500 > "$bundle/samples.csv" &
@@ -58,18 +75,19 @@ cleanup() {
 trap cleanup EXIT
 launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
 # Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
-export SPLATSLAM_VALIDATION=1
+export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
 "${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log"
 audit=()
 if ((${#ros[@]})); then
     mkdir -p data
     ensure_replay_rgb "$root/data" "$folder"
+    read -r depth_image _ < "$bundle/images.txt"
     echo "Observing ROS 2 on domain $ROS_DOMAIN_ID"
     setsid docker run --rm --init --network host --ipc host --user "$host_uid:$host_gid" \
         --cap-drop=ALL --security-opt=no-new-privileges -e "ROS_DOMAIN_ID=$ROS_DOMAIN_ID" \
         -e "RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" \
         -v "$root/tests/observe-splatslam-ros.py:/observer.py:ro" \
-        --entrypoint bash "$IMAGE_PREFIX/unidepth-trt:$IMAGE_TAG" ros_entry.sh /observer.py \
+        --entrypoint bash "$depth_image" ros_entry.sh /observer.py \
         > "$bundle/ros-receipts.csv" &
     observer=$!
     audit=(--ros-receipts "$bundle/ros-receipts.csv")

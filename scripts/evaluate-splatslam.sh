@@ -67,6 +67,9 @@ fi
 sequence=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sequence","fr3-office"))' "$metadata")
 check_docker
 image="$IMAGE_PREFIX/splatslam:$IMAGE_TAG"
+if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
+    read -r _ image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
+fi
 docker image inspect "$image" >/dev/null || fail "Run scripts/start-splatslam.sh --check to build the mapper image"
 mounts=(-v "$run:/results/$(basename -- "$run"):ro" -v "$ROOT_DIR/tests/$evaluator:/opt/experiment/evaluate.py:ro")
 if [[ $action != raster ]]; then

@@ -17,14 +17,14 @@ setsid and curl or wget. Run as your regular user with Docker access.
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-./scripts/validate-splatslam.sh --sequence fr1-desk --gpu 0
+./run.sh
 ```
 
-FR1 Desk is the shortest bundled TUM sequence (613 frames). The validation
-script initializes missing SplatSLAM and UniDepth submodules, builds both
-Docker images, downloads weights and data, and builds a mixed FP16/FP32
-TensorRT engine on your GPU. It checks CUDA, records ROS 2 deliveries,
-samples GPU memory, audits the trajectory and scores the map offline.
+`./run.sh` runs all 613 frames of TUM FR1 Desk on GPU 0 with ROS 2 and
+prints a summary of speed, memory use, trajectory accuracy and map quality.
+The first run fetches SplatSLAM, UniDepthV2, model weights and data, builds
+the Docker images and prepares TensorRT. Run the same command again to
+reuse cached work. Use `./run.sh --help` for other datasets and GPUs.
 
 **To stop early**, press Ctrl+C once after frame progress appears. Wait for
 the partial report under `output/validation/`. The terminal prints its path
@@ -38,7 +38,7 @@ See the
 | View the map and metrics | `git submodule update --init -- PlotJuggler` then `./scripts/start-splatslam.sh --viewer plotjuggler` |
 | Publish a replay to ROS 2 | `./scripts/start-splatslam.sh --ros --sequence fr1-desk` |
 | Track a live 640 × 480 camera | `./scripts/start-splatslam.sh --rgb-topic /camera/image_raw` |
-| Replay another dataset | `./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr2-xyz` |
+| Run and score another dataset | `./run.sh --sequence fr2-xyz` |
 | Replay a custom RGB index | `./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence-dir /path/to/sequence` |
 | Export Gaussian PLY and both TUM trajectories | `./scripts/evaluate-splatslam.sh export "$run"` |
 | Score a full dataset run and export | `./scripts/evaluate-splatslam.sh all "$run"` |

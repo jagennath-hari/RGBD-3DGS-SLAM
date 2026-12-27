@@ -223,13 +223,18 @@ case "$backend" in
 esac
 check_docker
 depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
-depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/Dockerfile" \
-    --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
-if ((${#comparison[@]} == 0)); then
-    revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
-    image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
-        --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
-        --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
+if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} && $action == train ]]; then
+    # Replay the exact images checked in this run, even if another build moves the tags.
+    read -r depth_image image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
+else
+    depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/Dockerfile" \
+        --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
+    if ((${#comparison[@]} == 0)); then
+        revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
+        image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \
+            --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
+            --build-arg "SPLATSLAM_REVISION=$revision" "$ROOT_DIR")
+    fi
 fi
 if [[ $viewer == plotjuggler ]]; then
     source "$ROOT_DIR/scripts/splatslam-viewer-common.sh"
@@ -244,7 +249,10 @@ run=(docker run --rm --init --gpus "device=$gpu" --user "$host_uid:$host_gid"
      --cap-drop=ALL --security-opt=no-new-privileges)
 predict=("${run[@]}" -e "UNIDEPTH_REVISION=$depth_revision" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
 map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
-if [[ ${SPLATSLAM_VALIDATION:-0} == 1 ]]; then
+if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
+    if [[ $action == --check ]]; then
+        printf '%s %s\n' "$depth_image" "$image" > "$SPLATSLAM_VALIDATION_DIR/images.txt"
+    fi
     # Capture both runtime streams in the validation log, after native Docker progress.
     exec 2>&1
     map_rgbd+=(-e SPLATSLAM_VALIDATION=1)

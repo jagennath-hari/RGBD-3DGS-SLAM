@@ -22,9 +22,11 @@ def checkout(root):
     (root / "scripts").mkdir()
     (root / "tests").mkdir()
     (root / "config").mkdir()
+    shutil.copy(ROOT / "run.sh", root)
     for name in (
         "start-splatslam.sh",
         "validate-splatslam.sh",
+        "evaluate-splatslam.sh",
         "docker-common.sh",
         "summarize-splatslam.py",
     ):
@@ -57,6 +59,7 @@ tar czf "$2" "$scene"
     stub(
         root / "nvidia-smi",
         """
+if [[ "$*" == *--query-gpu=compute_cap* ]]; then echo 8.6; exit 0; fi
 echo 'time, memory, utilization'
 echo '1, 2345, 65'
 if [[ "$*" == *-lms* ]]; then exec sleep 30; fi
@@ -70,17 +73,33 @@ case "$1" in
     build)
         if [[ -t 2 ]]; then echo tty >> progress; else echo plain >> progress; fi
         echo "$*" >> builds
-        echo sha256:test > "$3"
+        if [[ "$*" == *--target* ]]; then echo sha256:depth; else echo sha256:mapper; fi > "$3"
         exit 0 ;;
+    image) [[ "$*" == "image inspect sha256:mapper" ]]; exit 0 ;;
     run) ;;
     *) exit 1 ;;
 esac
 case "$*" in
+    *experiment.py*|*evaluate.py*) [[ "$*" == *sha256:mapper* ]] ;;
+    *) [[ "$*" == *sha256:depth* ]] ;;
+esac
+case "$*" in
     *--check*) echo 'check diagnostic' >&2; exit 0 ;;
+    *evaluate.py*)
+        for arg in "$@"; do
+            if [[ $arg == *:/evaluation ]]; then dest=${arg%:/evaluation}; fi
+        done
+        cat > "$dest/report.json" <<'JSON'
+{"sequence":"fr1-desk","frames":1,"total_frames":613,"partial":true,"interrupted":true,
+ "fps":1.5,"images":{"mean":{"psnr_db":23,"ssim":0.8,"lpips":0.2}},
+ "trajectory":null,"geometry":null,"skipped":{"trajectory":"Too few poses"}}
+JSON
+        ;;
     */observer.py*) while [[ ! -f published ]]; do sleep .02; done; echo received ;;
     *ros_output.py*) grep -qx saved; touch published ;;
     *experiment.py*)
-        [[ "$*" == *SPLATSLAM_VALIDATION=1* ]]
+        [[ "$*" == *SPLATSLAM_VALIDATION=1* && "$*" == *device=0* ]]
+        [[ "$*" == *"--profile splatslam-rgbd"* ]]
         echo 'mapping diagnostic' >&2
         for arg in "$@"; do
             if [[ $arg == *:/output ]]; then run=${arg%:/output}/fr1-desk-online-test; fi
@@ -91,7 +110,9 @@ case "$*" in
         read -r end
         [[ $end == interrupted ]]
         mkdir "$run"
-        echo '{}' > "$run/metrics.json"
+        echo '{"sequence":"fr1-desk"}' > "$run/metrics.json"
+        echo map > "$run/map.pt"
+        echo '{}' > "$run/trajectory.jsonl"
         echo saved ;;
     *)
         [[ "$*" == *trt-tuned-graph* ]]
@@ -107,18 +128,6 @@ if '--ros-receipts' in sys.argv:
     assert pathlib.Path(sys.argv[-1]).read_text().strip() == 'received'
 print('{}')
 """)
-    stub(
-        root / "scripts/evaluate-splatslam.sh",
-        """
-[[ $1 == all ]]
-mkdir "$2/evaluation"
-cat > "$2/evaluation/report.json" <<'JSON'
-{"sequence":"fr1-desk","frames":1,"total_frames":613,"partial":true,"interrupted":true,
- "fps":1.5,"images":{"mean":{"psnr_db":23,"ssim":0.8,"lpips":0.2}},
- "trajectory":null,"geometry":null,"skipped":{"trajectory":"Too few poses"}}
-JSON
-""",
-    )
 
 
 class ValidationLauncher(unittest.TestCase):
@@ -126,22 +135,20 @@ class ValidationLauncher(unittest.TestCase):
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, terminal)
-        for option in ("--ros", "--no-ros"):
-            with self.subTest(option=option), tempfile.TemporaryDirectory() as directory:
+        for options in ([], ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 checkout(root)
+                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+                env.pop("TORCH_CUDA_ARCH_LIST", None)
+                if options:
+                    env["TORCH_CUDA_ARCH_LIST"] = "8.0;8.9"
                 process = subprocess.Popen(
-                    [
-                        "scripts/validate-splatslam.sh",
-                        "--fresh-build",
-                        "--sequence",
-                        "fr1-desk",
-                        option,
-                    ],
+                    ["./run.sh", *options],
                     cwd=root,
-                    env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"),
+                    env=env,
                     stdout=subprocess.PIPE,
-                    stderr=terminal if option == "--ros" else subprocess.STDOUT,
+                    stderr=subprocess.STDOUT if options else terminal,
                     text=True,
                     start_new_session=True,
                 )
@@ -159,17 +166,18 @@ class ValidationLauncher(unittest.TestCase):
                         os.killpg(process.pid, signal.SIGTERM)
                         process.communicate(timeout=5)
                 self.assertEqual(process.returncode, 130, log)
-                progress = "tty" if option == "--ros" else "plain"
-                self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 4)
+                progress = "plain" if options else "tty"
+                self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
+                self.assertEqual((root / "published").exists(), not options)
                 bundle = next((root / "output/validation").iterdir())
                 self.assertIn("check diagnostic", (bundle / "check.log").read_text())
                 self.assertIn("mapping diagnostic", (bundle / "replay.log").read_text())
                 self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
                 self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
-                self.assertEqual(
-                    ["--pull --no-cache" in b for b in builds], [True, True, False, False]
-                )
+                self.assertEqual(["--pull --no-cache" in b for b in builds], [bool(options)] * 2)
+                arch = env.get("TORCH_CUDA_ARCH_LIST", "8.6")
+                self.assertIn(f"TORCH_CUDA_ARCH_LIST={arch} ", builds[1])
                 for expected in (
                     "Interrupted (partial)",
                     "1/613 frames",

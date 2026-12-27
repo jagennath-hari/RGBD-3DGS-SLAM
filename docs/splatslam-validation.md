@@ -16,7 +16,7 @@ installation, calibration file or MonoGS checkout is required.
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
-./scripts/validate-splatslam.sh --fresh-build --sequence fr1-desk --gpu 0
+./run.sh
 ```
 
 The first invocation initializes the two missing submodules at their pinned
@@ -24,15 +24,16 @@ commits, downloads build dependencies, UniDepthV2 weights and missing TUM
 data, compiles the CUDA extensions and builds a local TensorRT engine.
 The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
 inference with a CUDA graph. No manual conversion or INT8 calibration is
-needed. A new checkout starts with empty project caches. `--fresh-build`
-passes `--pull --no-cache` to both Docker builds during preflight. BuildKit
-can still reuse package downloads. Omit the flag on subsequent runs to
-reuse Docker layers. The launcher also reuses `data/`, `.cache/docker/`
-and `.cache/splatslam/`. Keep the machine
-plugged in and close other GPU workloads for comparable timing and memory
-measurements. For a 4070-only build you can set `TORCH_CUDA_ARCH_LIST=8.9`
-before running the command. This reduces the architectures compiled.
-It does not set a memory limit.
+needed. The launcher uses GPU 0 by default and compiles for its CUDA
+architecture when recognized. If detection fails it uses the project's
+multi-architecture build. An explicit `TORCH_CUDA_ARCH_LIST` takes precedence.
+
+Run `./run.sh` again to reuse Docker layers, data, weights and TensorRT
+plans. Each invocation builds each image once and uses the same image IDs
+for checks, replay and scoring. To test a clean Docker build, use
+`./run.sh --fresh-build`. This pulls base images and bypasses cached layers.
+BuildKit may reuse package downloads. Keep the machine plugged in and close
+other GPU workloads for comparable timing and memory measurements.
 
 The launcher keeps a separate directory under `output/validation/` for
 each invocation. It prints its name at startup. A successful run includes
@@ -49,8 +50,8 @@ the following steps.
    and surfaces using the available offline references. For the standard
    test keep the whole downloaded TUM directory, including the references.
 
-FR1 Desk is the shortest supported sequence with **613 RGB frames**.
-The other options are `--sequence fr3-office` (the default) and
+FR1 Desk is the default and shortest supported sequence with **613 RGB frames**.
+The other options are `--sequence fr3-office` and
 `--sequence fr2-xyz`. Validation includes ROS 2 and a separate CPU subscriber.
 Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
@@ -84,6 +85,7 @@ from being written. If the map and `metrics.json` are present, you can
 | Location inside the validation folder | What to check |
 | --- | --- |
 | `revision.txt`, `gpu.csv` | Parent commit, GPU model, driver and installed device memory |
+| `images.txt` | Docker image IDs for UniDepthV2 and SplatSLAM in that order |
 | `check.log`, `replay.log` | Startup, TensorRT engine selection, test output and replay progress |
 | `samples.csv`, `peak-device-mib.txt` | Whole-device sampling every 500 ms through checks, replay and scoring |
 | `audit.json` | Frame counts, map edits, loop FPS, real-time factor, per-topic delivery counts, missing samples and timing |
