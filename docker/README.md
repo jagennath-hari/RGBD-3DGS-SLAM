@@ -19,8 +19,9 @@ It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 For a complete FR1 Desk replay, run `./run.sh` from the repository root.
 It initializes the required submodules, builds the images with Docker's
 default local builder and opens PlotJuggler on a supported desktop.
-The dashboard shares ROS 2 layers with the predictor and skips PyTorch
-and TensorRT. The mapper uses a separate CUDA 11.8 environment.
+The dashboard and predictor share a CUDA 12.1 base image and ROS 2 layers.
+The predictor gets CUDA math libraries from the PyTorch wheels. The dashboard
+skips PyTorch and TensorRT. The mapper uses a separate CUDA 11.8 environment.
 
 For standalone developer checks and replay without the dashboard, only
 the SplatSLAM and UniDepth submodules are required.
@@ -553,19 +554,16 @@ Use Ctrl+C to stop the application; containers are removed when they exit.
 
 ## Files and permissions
 
-- [docker/Dockerfile](Dockerfile) has a `base` stage for ROS and Python,
-  a CUDA `builder` for wheels, and a `runtime` target that installs the wheels
-  through a temporary build mount. The optional `plotjuggler` target adds
-  verified packages from a separate `downloads` stage.
+- [docker/Dockerfile](Dockerfile) shares the `ros-base` stage with the
+  dashboard. The `base` stage adds PyTorch and UniDepth dependencies.
+  Only MonoGS builds the `monogs-base` stage and its CUDA extension wheels.
+  Both viewers use the same verified PlotJuggler downloads.
 - `config/docker.env` holds image names, CUDA images, CUDA architecture targets,
   compilation parallelism and the ROS domain.
-- `config/requirements-docker.txt` contains selected inference dependencies.
-  The legacy install script and full training/development dependency list are
-  not used. NumPy stays at 1.26.4 for the ROS `cv_bridge` binary ABI and MonoGS
-  loaders, instead of upstream's full training environment's NumPy 2.x requirement.
-  Direct dependencies are pinned; transitive and apt packages are not
-  a fully locked environment. CUDA tags can be replaced with digest references
-  through the environment settings.
+- `config/requirements-unidepth.txt` pins inference dependencies.
+  `config/requirements-docker.txt` includes those pins and adds MonoGS
+  packages such as Open3D. NumPy stays at 1.26.4 for the ROS `cv_bridge`
+  binary ABI and MonoGS loaders. Transitive and apt package versions may vary.
 
 The image creates `appuser` with the invoking user's UID/GID. Each launch
 passes the current IDs to the runtime build, so Docker rebuilds the user layer

@@ -1,0 +1,14 @@
+# UniDepthV2 imports matplotlib and wandb through unidepth.utils.visualization.
+# Keep NumPy 1.x for the Ubuntu ROS cv_bridge ABI.
+numpy==1.26.4
+xformers==0.0.28.post1
+matplotlib==3.5.3
+opencv-python==4.9.0.80
+pillow==10.2.0
+scipy==1.13.0
+wandb==0.17.0
+einops==0.7.0
+huggingface-hub==0.23.0
+timm==0.9.16
+safetensors==0.4.3
+PyYAML==6.0.1

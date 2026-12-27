@@ -74,7 +74,7 @@ for path in MonoGS/slam.py MonoGS/submodules/simple-knn/setup.py \
     [[ -f "$ROOT_DIR/$path" ]] || fail 'Missing submodules. Run: git submodule update --init --recursive'
 done
 run_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" -f "$ROOT_DIR/docker/Dockerfile" \
-    --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" \
+    --target "$target" --build-arg CUDA_RUNTIME_IMAGE \
     --build-arg "CUDA_DEVEL_IMAGE=$CUDA_DEVEL_IMAGE" \
     --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" --build-arg "MAX_JOBS=$MAX_JOBS" \
     --build-arg "USER_UID=$host_uid" --build-arg "USER_GID=$host_gid" "$ROOT_DIR")

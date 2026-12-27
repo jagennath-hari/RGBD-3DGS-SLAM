@@ -50,8 +50,10 @@ grep -Fxq build "$DOCKER_LOG"
 if grep -Fxq run "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 if [[ -f "$root/PlotJuggler/versions.env" ]]; then
-    "$launcher" --viewer plotjuggler --build-only
+    env -u CUDA_RUNTIME_IMAGE "$launcher" --viewer plotjuggler --build-only
     grep -Fxq splatslam-viewer "$DOCKER_LOG"
+    # The viewer and predictor share the small CUDA base. The mapper pins CUDA 11.8.
+    [[ $(grep -Fxc 'CUDA_RUNTIME_IMAGE=nvidia/cuda:12.1.1-base-ubuntu22.04' "$DOCKER_LOG") == 2 ]]
     [[ $(grep -Fxc build "$DOCKER_LOG") == 3 ]]
     if grep -Eq '^(run|runtime|plotjuggler)$' "$DOCKER_LOG"; then exit 1; fi
     : > "$DOCKER_LOG"

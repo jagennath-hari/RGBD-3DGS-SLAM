@@ -18,7 +18,7 @@ prepare_viewer() {
     fi
     viewer_image=$(build_image "$IMAGE_PREFIX/splatslam-viewer:$IMAGE_TAG" \
         -f "$ROOT_DIR/docker/Dockerfile" --target splatslam-viewer \
-        --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
+        --build-arg "CUDA_RUNTIME_IMAGE=$SPLATSLAM_BASE_IMAGE" "$ROOT_DIR")
     if $build_only; then return; fi
     mkdir -p -- "$cache"
     auth_dir=$(mktemp -d)

@@ -228,7 +228,7 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} && $action == train ]]; then
     read -r depth_image image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
 else
     depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/Dockerfile" \
-        --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$CUDA_RUNTIME_IMAGE" "$ROOT_DIR")
+        --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$SPLATSLAM_BASE_IMAGE" "$ROOT_DIR")
     if ((${#comparison[@]} == 0)); then
         revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
         image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/splatslam/Dockerfile" \

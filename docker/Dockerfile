@@ -5,7 +5,7 @@ ARG CUDA_DEVEL_IMAGE=nvidia/cuda:12.1.1-devel-ubuntu22.04
 FROM ${CUDA_RUNTIME_IMAGE} AS ros-base
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ROS_APT_SOURCE_VERSION=1.1.0
-ENV TZ=America/Los_Angeles LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
+ENV TZ=America/Los_Angeles \
     VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -17,16 +17,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && curl -fsSL "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.jammy_all.deb" -o /tmp/ros2-apt-source.deb \
     && dpkg -i /tmp/ros2-apt-source.deb && rm /tmp/ros2-apt-source.deb \
     && apt-get update && apt-get install -y --no-install-recommends \
-      ros-humble-ros-base ros-humble-cv-bridge ros-humble-message-filters ros-humble-visualization-msgs \
+      ros-humble-ros-base \
     && python3 -m venv --system-site-packages /opt/venv
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 
 # Share ROS with the dashboard without installing the inference stack there.
 FROM ros-base AS base
-COPY config/requirements-docker.txt /tmp/requirements-docker.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install pip==24.0 setuptools==69.5.1 wheel==0.43.0 \
-    && pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121 \
-    && pip install -r /tmp/requirements-docker.txt
+    && pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+COPY config/requirements-unidepth.txt /tmp/
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r /tmp/requirements-unidepth.txt
 
 # RGB-only input for SplatSLAM. Skip the MonoGS CUDA extension builder.
 FROM base AS unidepth-base
@@ -51,6 +52,15 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY --from=unidepth /opt/inference/ ./
 USER 1000:1000
 
+# SplatSLAM decodes ROS images directly. Only MonoGS needs cv_bridge and Open3D.
+FROM base AS monogs-base
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+      ros-humble-cv-bridge ros-humble-message-filters ros-humble-visualization-msgs
+COPY config/requirements-docker.txt /tmp/
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r /tmp/requirements-docker.txt
+
 FROM ${CUDA_DEVEL_IMAGE} AS builder
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0+PTX"
@@ -61,7 +71,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-dev python3-venv build-essential
-COPY --from=base /opt/venv /opt/venv
+COPY --from=monogs-base /opt/venv /opt/venv
 WORKDIR /build
 COPY MonoGS/submodules/diff-gaussian-rasterization rasterization
 COPY MonoGS/submodules/simple-knn simple-knn
@@ -71,7 +81,7 @@ COPY UniDepth UniDepth
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip wheel --no-deps --no-build-isolation -w /wheels ./rasterization ./simple-knn ./UniDepth
 
-FROM base AS runtime
+FROM monogs-base AS runtime
 ARG USERNAME=appuser
 ARG USER_UID=1000
 ARG USER_GID=1000
