@@ -1,6 +1,7 @@
 """Exercise the real Bash pipelines and terminal Ctrl+C without Docker, network or GPU."""
 
 import os
+import pty
 import shutil
 import signal
 import subprocess
@@ -66,15 +67,21 @@ if [[ "$*" == *-lms* ]]; then exec sleep 30; fi
         """
 case "$1" in
     info|buildx) exit 0 ;;
-    build) echo "$*" >> builds; echo sha256:test > "$3"; exit 0 ;;
+    build)
+        if [[ -t 2 ]]; then echo tty >> progress; else echo plain >> progress; fi
+        echo "$*" >> builds
+        echo sha256:test > "$3"
+        exit 0 ;;
     run) ;;
     *) exit 1 ;;
 esac
 case "$*" in
-    *--check*) exit 0 ;;
+    *--check*) echo 'check diagnostic' >&2; exit 0 ;;
     */observer.py*) while [[ ! -f published ]]; do sleep .02; done; echo received ;;
     *ros_output.py*) grep -qx saved; touch published ;;
     *experiment.py*)
+        [[ "$*" == *SPLATSLAM_VALIDATION=1* ]]
+        echo 'mapping diagnostic' >&2
         for arg in "$@"; do
             if [[ $arg == *:/output ]]; then run=${arg%:/output}/fr1-desk-online-test; fi
         done
@@ -116,6 +123,9 @@ JSON
 
 class ValidationLauncher(unittest.TestCase):
     def test_terminal_interrupt(self):
+        master, terminal = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
         for option in ("--ros", "--no-ros"):
             with self.subTest(option=option), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -131,7 +141,7 @@ class ValidationLauncher(unittest.TestCase):
                     cwd=root,
                     env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"),
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
+                    stderr=terminal if option == "--ros" else subprocess.STDOUT,
                     text=True,
                     start_new_session=True,
                 )
@@ -149,6 +159,13 @@ class ValidationLauncher(unittest.TestCase):
                         os.killpg(process.pid, signal.SIGTERM)
                         process.communicate(timeout=5)
                 self.assertEqual(process.returncode, 130, log)
+                progress = "tty" if option == "--ros" else "plain"
+                self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 4)
+                bundle = next((root / "output/validation").iterdir())
+                self.assertIn("check diagnostic", (bundle / "check.log").read_text())
+                self.assertIn("mapping diagnostic", (bundle / "replay.log").read_text())
+                self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
+                self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
                 self.assertEqual(
                     ["--pull --no-cache" in b for b in builds], [True, True, False, False]

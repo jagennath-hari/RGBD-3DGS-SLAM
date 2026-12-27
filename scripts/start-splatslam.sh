@@ -244,6 +244,11 @@ run=(docker run --rm --init --gpus "device=$gpu" --user "$host_uid:$host_gid"
      --cap-drop=ALL --security-opt=no-new-privileges)
 predict=("${run[@]}" -e "UNIDEPTH_REVISION=$depth_revision" --log-driver=none -v "$(realpath -- "$depth_cache"):/cache")
 map_rgbd=("${run[@]}" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+if [[ ${SPLATSLAM_VALIDATION:-0} == 1 ]]; then
+    # Capture both runtime streams in the validation log, after native Docker progress.
+    exec 2>&1
+    map_rgbd+=(-e SPLATSLAM_VALIDATION=1)
+fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check

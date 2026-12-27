@@ -411,7 +411,8 @@ def main(output=None):
     train(args, run, report, output)
     summary = json.dumps(report, allow_nan=False, indent=2)
     (run / "metrics.json").write_text(summary + "\n")
-    print(summary, f"\nResults in {run}")
+    if os.environ.get("SPLATSLAM_VALIDATION") != "1":
+        print(summary, f"\nResults in {run}")
 
 
 if __name__ == "__main__":

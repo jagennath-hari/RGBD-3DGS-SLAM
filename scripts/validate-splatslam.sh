@@ -57,7 +57,9 @@ cleanup() {
 }
 trap cleanup EXIT
 launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
-"${launcher[@]}" --check "${build[@]}" 2>&1 | tee "$bundle/check.log"
+# Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
+export SPLATSLAM_VALIDATION=1
+"${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log"
 audit=()
 if ((${#ros[@]})); then
     mkdir -p data
@@ -74,7 +76,7 @@ if ((${#ros[@]})); then
 fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
-"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" 2>&1 | tee -i "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"
@@ -83,7 +85,7 @@ fi
 runs=("$bundle"/*-online-*)
 [[ ${#runs[@]} == 1 && -s ${runs[0]}/metrics.json ]] || fail "Missing completed replay in $bundle"
 run=${runs[0]}
-python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" "${audit[@]}" | tee "$bundle/audit.json"
+python3 tests/verify-splatslam-replay.py "$run" "data/$folder/rgb.txt" "${audit[@]}" > "$bundle/audit.json"
 echo "Scoring saved frames and exporting map ..."
 ./scripts/evaluate-splatslam.sh all "$run" --gpu "$gpu" > "$bundle/evaluation.log"
 kill -0 "$sampler" || fail 'GPU memory sampling stopped early'
