@@ -108,7 +108,14 @@ open_dashboard() {
     setsid ./scripts/start-splatslam-viewer.sh >> "$bundle/viewer.log" 2>&1 &
     viewer=$!
     # Allow the initial Docker build to finish before timing window startup.
-    while [[ ! -f $bundle/viewer-started ]] && kill -0 "$viewer" 2>/dev/null; do sleep 0.25; done
+    local start=$SECONDS
+    while [[ ! -f $bundle/viewer-started ]] && kill -0 "$viewer" 2>/dev/null; do
+        if [[ -t 1 ]]; then
+            printf '\r\033[KPreparing PlotJuggler ... %ds' "$((SECONDS - start))"
+        fi
+        sleep 0.25
+    done
+    if [[ -t 1 ]]; then printf '\r\033[K'; fi
     local deadline=$((SECONDS + 20))
     while kill -0 "$viewer" 2>/dev/null && ((SECONDS < deadline)); do
         if grep -q 'scene2dMediaViewer' "$bundle/viewer.log"; then
@@ -125,15 +132,7 @@ open_dashboard() {
 progress() (
     trap '' INT
     if [[ ${SPLATSLAM_DEMO:-0} != 1 ]]; then exec cat; fi
-    local line
-    while IFS= read -r line; do
-        case "$line" in
-            'Building mixed-precision'*|'Loading TensorRT'*|'During mapping,'*|'Replay interrupted'*|'Evaluation interrupted'*) echo "$line" ;;
-            'Mapping '*|'Images scored '*|'Depth pairs scored '*)
-                if [[ -t 1 ]]; then printf '\r\033[K%s' "$line"; else echo "$line"; fi ;;
-        esac
-    done
-    echo
+    exec python3 scripts/splatslam-progress.py
 )
 stage_error() {
     tail -n 15 "$1" >&2

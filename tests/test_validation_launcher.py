@@ -2,6 +2,7 @@
 
 import os
 import pty
+import runpy
 import shutil
 import signal
 import subprocess
@@ -31,6 +32,7 @@ def checkout(root):
         "evaluate-splatslam.sh",
         "docker-common.sh",
         "summarize-splatslam.py",
+        "splatslam-progress.py",
     ):
         shutil.copy(ROOT / "scripts" / name, root / "scripts")
     shutil.copy(ROOT / "config/docker.env", root / "config")
@@ -168,6 +170,62 @@ print('{}')
 
 
 class ValidationLauncher(unittest.TestCase):
+    def test_terminal_progress(self):
+        script = ROOT / "scripts/splatslam-progress.py"
+        progress = runpy.run_path(str(script))
+        master, terminal = pty.openpty()
+        os.set_blocking(master, False)
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
+        with tempfile.TemporaryDirectory() as directory:
+            blob = Path(directory) / progress["WEIGHTS"]
+            blob.parent.mkdir(parents=True)
+            with blob.with_suffix(".incomplete").open("wb") as partial:
+                partial.truncate(progress["WEIGHT_BYTES"] // 2)
+            lines = (
+                "Preparing UniDepthV2 weights ...\n"
+                "hidden diagnostic\n"
+                "Building mixed-precision TensorRT ViT engine on this GPU\n"
+                "Loading TensorRT 10 engine example.plan\n"
+                "UniDepthV2 inference passed\n"
+                'Downloading: "https://download.pytorch.org/models/alexnet.pth"\n'
+                "\r 25%|## |\r100%|###|\n"
+                "Mapping 1/2 RGB frames\nImages scored 2/2\nDepth pairs scored 1/4\n"
+            )
+
+            def render(columns):
+                subprocess.run(
+                    ["python3", script],
+                    cwd=directory,
+                    input=lines,
+                    text=True,
+                    stdout=terminal,
+                    check=True,
+                    timeout=5,
+                    env=dict(os.environ, COLUMNS=str(columns)),
+                )
+                return os.read(master, 4096).decode()
+
+            display = render(100)
+            self.assertIn("Downloading UniDepthV2 [########--------]  50%", display)
+            self.assertIn("00:00  Building TensorRT engine on this GPU", display)
+            self.assertIn("Downloading LPIPS weights [####------------] 25%", display)
+            self.assertIn("[########--------] Mapping 1/2", display)
+            self.assertIn("[################] Images scored 2/2", display)
+            self.assertIn("[####------------] Depth pairs scored 1/4", display)
+            self.assertNotIn("hidden diagnostic", display)
+            narrow = render(40).replace("\x1b[K", "")
+            self.assertIn("00:00  Downloading UniDepthV2  50%", narrow)
+            self.assertIn("00:00  Building TensorRT", narrow)
+            self.assertTrue(all(len(row) < 40 for row in narrow.splitlines()))
+            blob.touch()
+            plain = subprocess.check_output(
+                ["python3", script], cwd=directory, input=lines, text=True
+            )
+            self.assertIn("Loading UniDepthV2 weights", plain)
+            self.assertNotIn("Downloading UniDepthV2", plain)
+            self.assertNotIn("\x1b", plain)
+
     def test_report_and_viewer_lifetime(self):
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)

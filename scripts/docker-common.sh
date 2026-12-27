@@ -40,7 +40,9 @@ ensure_tum_dataset() (
     trap 'rm -rf -- "$download_dir"' EXIT
     echo "Downloading $sequence into $data_dir ..."
     if command -v curl >/dev/null; then
-        curl --fail --location --retry 3 --connect-timeout 30 \
+        local meter=(--silent --show-error)
+        if [[ -t 2 ]]; then meter=(--progress-bar); fi
+        curl "${meter[@]}" --fail --location --retry 3 --connect-timeout 30 \
             --output "$download_dir/dataset.tgz" "$url"
     elif command -v wget >/dev/null; then
         wget --tries=3 --timeout=30 --output-document="$download_dir/dataset.tgz" "$url"

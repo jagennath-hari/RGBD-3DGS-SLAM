@@ -259,6 +259,7 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
 fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
+    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing UniDepthV2 weights ..."; fi
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
     # The demo prepares TensorRT before the mapper occupies GPU memory. Keep
     # the full CUDA test suite for explicit validation and developer checks.

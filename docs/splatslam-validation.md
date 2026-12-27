@@ -30,6 +30,12 @@ needed. The launcher uses GPU 0 by default and compiles for its CUDA
 architecture when recognized. If detection fails it uses the project's
 multi-architecture build. An explicit `TORCH_CUDA_ARCH_LIST` takes precedence.
 
+After Docker finishes, the terminal shows UniDepthV2 download progress in
+megabytes. Cached weights go straight to loading. TensorRT compilation shows
+elapsed time because the builder does not report an overall percentage.
+Mapping and scoring bars use actual frame and depth-pair counts. Detailed
+messages remain in the validation directory.
+
 Run `./run.sh` again to reuse Docker layers, data, weights and TensorRT
 plans. Each invocation builds each image once and uses the same image IDs
 for checks, replay and scoring. To test a clean Docker build, use
