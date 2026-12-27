@@ -44,8 +44,13 @@ the following steps.
    test keep the whole downloaded TUM directory, including the references.
 
 Use `--sequence fr1-desk` for a shorter full run or `--sequence fr2-xyz`
-for a longer one. Add `--ros` to include ROS 2 publishing. Include that
-choice when comparing timings. The mapping input stays RGB-only.
+for a longer one. The default includes ROS 2 and a separate CPU subscriber.
+Use an idle ROS domain, for example by prefixing the command with
+`ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
+rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
+publishing and observation. The mapping input stays RGB-only.
+See [cross-dataset results](cross-dataset-results.md) for the TartanAir
+preparation steps and the separate MonoGS comparison.
 
 ## Inspect the results
 
@@ -54,10 +59,19 @@ choice when comparing timings. The mapping input stays RGB-only.
 | `revision.txt`, `gpu.csv` | Parent commit, GPU model, driver and installed device memory |
 | `check.log`, `replay.log` | Startup, TensorRT engine selection, test output and replay progress |
 | `samples.csv`, `peak-device-mib.txt` | Whole-device sampling every 500 ms through checks, replay and scoring |
-| `audit.json` | Frame and tracking counts, camera changes, map edits, loop FPS and memory during mapping |
+| `audit.json` | Frame counts, map edits, loop FPS, real-time factor, per-topic delivery counts, missing samples and timing |
+| `ros-receipts.csv` | Subscriber times from the host monotonic clock paired with source stamps or frame indices |
 | `*-online-*/metrics.json` | Fork and model revisions, settings, device, stage timings and last-frame check |
 | `*-online-*/evaluation/report.json` | Aggregate offline trajectory, rendering and surface results |
 | `*-online-*/evaluation/` | Map, original and corrected TUM trajectories, plots |
+
+The real-time factor divides the time spanned by the camera timestamps by
+the mapping loop duration. A factor of 1 means the loop kept pace on average.
+Dataset replay retains every frame and runs at processing speed. In
+`ros_delivery`, `delivery_skew_ms` measures the absolute difference between
+receipt of a pose and its matching RGB or depth. This measures dashboard
+synchronization. For camera-to-odometry latency, use the live stress test
+described in the [comparison](cross-dataset-results.md).
 
 On Freiburg 3 office, expect **2,585 frames and 2,584 tracked poses after
 initialization**. The [integration tests](splatslam-integration-results.md) measured

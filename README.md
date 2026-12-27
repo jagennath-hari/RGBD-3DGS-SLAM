@@ -17,16 +17,16 @@ Container Toolkit. Run as your regular user with Docker access.
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 git submodule update --init -- SplatSLAM UniDepth
-./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr3-office
+./scripts/start-splatslam.sh --ros --profile splatslam-rgbd --sequence fr3-office
 ```
 
 The first run builds the images, downloads missing weights and data, and builds
 a TensorRT plan on your GPU. The command processes every RGB timestamp.
 **For an independent benchmark**, run `./scripts/validate-splatslam.sh` instead
-of the last command. It also checks CUDA, samples GPU memory, audits the saved
-trajectory and produces an offline quality report. See the
+of the last command. It checks CUDA, records ROS 2 deliveries in a separate subscriber, samples
+GPU memory, audits the trajectory and produces an offline quality report. See the
 [testing guide](docs/splatslam-validation.md) and
-[measured results on three TUM sequences](docs/splatslam-integration-results.md).
+[cross-dataset comparison with MonoGS](docs/cross-dataset-results.md).
 
 | Task | Command |
 | --- | --- |

@@ -71,14 +71,17 @@ operation group tests and full replay results.
 
 ### Datasets
 
-Select a TUM sequence with `--sequence`. The launcher downloads missing
-archives under `data/`. Change that parent with `--data DIR`.
+Select a sequence with `--sequence`. The launcher downloads missing TUM
+archives under `data/`. Change that parent with `--data DIR`. For TartanAir V2
+use the [preparation instructions](../docs/cross-dataset-results.md).
 
 | Name | Folder | RGB frames |
 | --- | --- | ---: |
 | `fr3-office` (default) | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
+| `ta-house-p003` | `tartanair_house_p003` | 152 |
+| `ta-house-p006` | `tartanair_house_p006` | 91 |
 
 For a custom sequence use `--sequence-dir DIR` with 640 × 480 images in
 `DIR/rgb/` and a `DIR/rgb.txt` containing increasing timestamps in seconds
@@ -108,13 +111,20 @@ Both commands select `splatslam-rgbd` by default. The predictor accepts
 Use a fixed lens. The first five observations estimate intrinsics.
 There is no live dataset mount or subscription to calibration, poses or depth.
 The input subscription uses best effort and a queue of one to bound latency.
-A fast live source can drop frames. Dataset replay processes all frames
+After the five-frame startup, the predictor waits for the current pose to
+be published before accepting the latest live image. Older live images
+can be dropped. Dataset replay processes all frames
 unless explicitly subsampled. Stop a live recording with Ctrl-C and let
 the mapper finish writing the run, or set `--frames N`.
 
 For ROS, two containers share the host network and IPC namespace for Fast DDS.
 They use the UniDepth image for camera input and a separate CPU publisher
 that reads the mapper's binary output. The mapper has no DDS connection.
+A private per-run Unix socket returns only the frame index and stamp to the
+predictor after pose publication. RGB, depth and camera information are
+released for that stamp. Replay can compute one prediction ahead. The
+acknowledgement confirms publication, while `validate-splatslam.sh`
+independently measures receipt through DDS.
 Set the same `ROS_DOMAIN_ID` in all terminals. The default is 0.
 Use `--viewer plotjuggler` to launch the dashboard and enable publishing
 together, or run the [standalone viewer](../docs/splatslam-viewer.md)
@@ -137,7 +147,7 @@ The map axes coincide with the first optical frame (right, down, forward).
 The pose published for each frame includes any adjustment made to it in
 that step. Later revisions of older poses are recorded in the trajectory
 log. Use the final TUM export for the revised path. Synchronize images and
-poses by header stamp. Prediction can run ahead of mapping.
+poses by header stamp.
 
 ### Full sequence and optimization budgets
 
@@ -152,7 +162,7 @@ the last frame. Frame selection and computation are independent.
 | `--profile` | `splatslam-rgbd` with ROS, `splatslam` otherwise | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
 | `--exposure` | On in `splatslam-rgbd` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `splatslam-window`. |
 | `--local-ba` | On in `splatslam-rgbd` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `splatslam-window`. |
-| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. |
+| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. For `splatslam-rgbd` this option is available on live streams only. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
 | `--near-plane` | 0.01 | Tracking cutoff in metres. Use 0.2 to match MonoGS. |

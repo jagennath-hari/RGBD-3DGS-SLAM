@@ -68,8 +68,9 @@ centers the map 1.1 m along the first camera's optical axis. Adjust the
 orbit and zoom to fit larger scenes.
 
 The [layout](../config/plotjuggler/splatslam.pj4.xml) uses a 120-second
-rolling buffer and message arrival time. The prediction and mapping nodes
-run separately, so the latest image can lead the latest pose. The path
+rolling buffer and message arrival time. The predictor releases each image and
+depth after the corresponding pose has been published. DDS can deliver
+these topics in either order. Pair messages by their header stamps. The path
 message contains up to 4,096 recent poses. Use `trajectory.jsonl` for
 the full sequence.
 

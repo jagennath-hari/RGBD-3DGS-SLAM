@@ -36,10 +36,11 @@ applied to scoring and plots.
 
 The `all` action includes export. It requires a **full replay** matching
 the original `rgb.txt` in order, the corresponding `rgb/` images, access
-to a GPU and the mapper cache. The three TUM sequences `fr3-office`,
-`fr1-desk` and `fr2-xyz` are selected from run metadata. Archived runs
+to a GPU and the mapper cache. The scorer reads sequence names from run metadata
+for TUM (`fr3-office`, `fr1-desk`, `fr2-xyz`) and prepared TartanAir V2
+(`ta-house-p003`, `ta-house-p006`). Archived runs
 from before sequence selection default to `fr3-office`. Set `--data DIR`
-for a different parent containing the TUM folders. For a custom RGB
+for a different parent containing the sequence folders. For a custom RGB
 sequence, point to its exact directory.
 
 ```bash
@@ -50,7 +51,7 @@ The directory also receives the following files.
 
 | File | Contents |
 | --- | --- |
-| `report.json` | Run details, loop FPS, memory sample, stage timings, PSNR, SSIM, LPIPS, coverage, and available trajectory and geometry scores. |
+| `report.json` | Run details, loop FPS, source Hz and real-time factor for multi-frame runs, memory sample, stage timings, PSNR, SSIM, LPIPS, coverage, and available trajectory and geometry scores. |
 | `trajectory.png` | XY and XZ views of the online and revised trajectories, with the reference when supplied. |
 | `errors.png` | Per-frame position and rotation errors when reference poses are supplied. |
 

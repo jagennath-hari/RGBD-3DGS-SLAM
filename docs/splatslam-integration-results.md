@@ -1,6 +1,8 @@
 # SplatSLAM integration checks
 
-These runs exercise the [RGB-D profile](monogs-native.md) on complete
+See the [ROS 2 and cross-dataset comparison](cross-dataset-results.md) for the current benchmark.
+
+These earlier runs exercise the [RGB-D profile](monogs-native.md) on complete
 sequences. Tracking and mapping received RGB and timestamps only.
 UniDepthV2 supplied the depth and intrinsics. The first camera defined
 the map frame. Reference poses, reference camera parameters and measured
@@ -10,9 +12,9 @@ The [validation guide](splatslam-validation.md) covers a clean install.
 Run these commands one at a time to reproduce the configurations.
 
 ```bash
-./scripts/validate-splatslam.sh --sequence fr1-desk
+./scripts/validate-splatslam.sh --sequence fr1-desk --no-ros
 ./scripts/validate-splatslam.sh --sequence fr2-xyz --ros
-./scripts/validate-splatslam.sh --sequence fr3-office
+./scripts/validate-splatslam.sh --sequence fr3-office --no-ros
 ```
 
 ## Full sequences
