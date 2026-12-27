@@ -2,7 +2,7 @@
 ARG CUDA_RUNTIME_IMAGE=nvidia/cuda:12.1.1-runtime-ubuntu22.04
 ARG CUDA_DEVEL_IMAGE=nvidia/cuda:12.1.1-devel-ubuntu22.04
 
-FROM ${CUDA_RUNTIME_IMAGE} AS base
+FROM ${CUDA_RUNTIME_IMAGE} AS ros-base
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ROS_APT_SOURCE_VERSION=1.1.0
 ENV TZ=America/Los_Angeles LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
@@ -19,6 +19,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && apt-get update && apt-get install -y --no-install-recommends \
       ros-humble-ros-base ros-humble-cv-bridge ros-humble-message-filters ros-humble-visualization-msgs \
     && python3 -m venv --system-site-packages /opt/venv
+
+# Share ROS with the dashboard without installing the inference stack there.
+FROM ros-base AS base
 COPY config/requirements-docker.txt /tmp/requirements-docker.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install pip==24.0 setuptools==69.5.1 wheel==0.43.0 \
@@ -117,7 +120,7 @@ RUN source /tmp/releases.env && source /tmp/plotjuggler-versions.env \
     && test -f /plugins/ros2-topic-subscriber/dist/humble/libros2_stream_plugin-humble.pjros2
 
 # Standalone SplatSLAM viewer only needs ROS and the visualization plugins.
-FROM base AS splatslam-viewer
+FROM ros-base AS splatslam-viewer
 ARG DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=bind,from=downloads,source=/downloads,target=/downloads \
     --mount=type=cache,target=/var/cache/apt,sharing=locked \

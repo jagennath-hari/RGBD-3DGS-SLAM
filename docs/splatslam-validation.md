@@ -37,11 +37,6 @@ for checks, replay and scoring. To test a clean Docker build, use
 BuildKit may reuse package downloads. Keep the machine plugged in and close
 other GPU workloads for comparable timing and memory measurements.
 
-For first-run testing on a machine with existing Docker caches, the
-checkout-local Git setting `splatslam.builder` can select an empty Buildx
-builder configured to load images into Docker. Ordinary clones use Docker's
-default builder. An explicit `BUILDX_BUILDER` takes precedence.
-
 The launcher keeps a separate directory under `output/validation/` for
 each invocation. It prints its name at startup. A successful run includes
 the following steps.

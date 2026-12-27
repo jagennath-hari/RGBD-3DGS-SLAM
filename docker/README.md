@@ -16,7 +16,14 @@ It does not target GPUs requiring newer CUDA/PyTorch, such as Blackwell.
 
 ## Online SplatSLAM
 
-Only the SplatSLAM and UniDepth submodules are required for this launcher.
+For a complete FR1 Desk replay, run `./run.sh` from the repository root.
+It initializes the required submodules, builds the images with Docker's
+default local builder and opens PlotJuggler on a supported desktop.
+The dashboard shares ROS 2 layers with the predictor and skips PyTorch
+and TensorRT. The mapper uses a separate CUDA 11.8 environment.
+
+For standalone developer checks and replay without the dashboard, only
+the SplatSLAM and UniDepth submodules are required.
 
 ```bash
 git clone --branch feat/splatslam-metric-rgbd https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
