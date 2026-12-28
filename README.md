@@ -11,13 +11,14 @@ depth or poses for tracking or mapping.
 
 *TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
 
-## Run on Kaggle
+## Kaggle notebooks
 
-Import [kaggle.ipynb](notebooks/kaggle.ipynb) into Kaggle, select a **T4 GPU**,
-enable **Internet** and choose **Run All**. The notebook tracks all 613 FR1 Desk
-frames with ORB + PnP and up to 20 Gaussian pose updates per frame.
+| Notebook | Accelerator | What to do |
+|---|---|---|
+| [View FR1 Desk results](notebooks/kaggle-results.ipynb) | None | Open the notebook to see the recorded renders, trajectory and metrics. Download the [3D replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/FR1-Desk-77d1039.html), [report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/report.json) or [map](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/gaussians.ply) without running a cell. |
+| [Run SLAM end to end](notebooks/kaggle.ipynb) | T4 GPU | Enable **Internet** and choose **Run All** to track all 613 frames with ORB + PnP and up to 20 Gaussian pose updates per frame. |
 
-Interactive Kaggle runs request a temporary **public** Viser link. Click
+The GPU notebook requests a temporary **public** Viser link in interactive sessions. Click
 **Open live 3D viewer** to orbit the map or follow the camera. Anyone with the
 link can view the scene and download `report.json` and `gaussians.ply` after
 scoring. Stop the session to close the link.
