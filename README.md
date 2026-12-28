@@ -17,7 +17,7 @@ Use Linux x86-64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
 Container Toolkit. See [prerequisites](docs/splatslam-validation.md#run-on-a-fresh-machine).
 
 ```bash
-git clone --branch feat/splatslam-metric-rgbd --recurse-submodules \
+git clone --recurse-submodules \
   https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh

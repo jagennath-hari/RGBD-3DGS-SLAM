@@ -16,7 +16,7 @@ or wget. Run as a regular user with Docker access. No desktop, ROS host
 installation or calibration file is required.
 
 ```bash
-git clone --branch feat/splatslam-metric-rgbd --recurse-submodules \
+git clone --recurse-submodules \
   https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh
