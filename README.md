@@ -86,6 +86,7 @@ With both, the pipeline skips UniDepthV2 and TensorRT.
 [Other datasets](docs/inputs.md#datasets) ·
 [Export and evaluation](docs/splatslam-evaluation.md) ·
 [Benchmarks and documentation](docs/README.md) ·
+[Contributing](CONTRIBUTING.md) ·
 [License](LICENSE)
 
 ## Citation

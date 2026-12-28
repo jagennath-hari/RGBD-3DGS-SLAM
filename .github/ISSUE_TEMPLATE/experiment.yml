@@ -1,0 +1,28 @@
+name: SLAM experiment
+description: Propose or report a reproducible benchmark.
+body:
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: What are you testing?
+      description: Identify the baseline, the change and how you will judge the trade-off.
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Comparison protocol
+      description: |
+        Specify the sequence, input sources, frame stride, tracking budget, GPU and trial count.
+        Keep reference depth and poses separate from tracking and mapping.
+      placeholder: Compare ORB and XFeat on FR2 Desk at stride 8 with 60 tracking steps and UniDepthV2.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Results if available
+      description: |
+        Include revisions, commands, frames mapped, poses scored and whether the run finished.
+        Give units for relevant metrics such as ATE, ARE, PSNR, FPS and peak GPU memory.
+        Distinguish online from final poses.
