@@ -183,6 +183,7 @@ def train(args, run, report, output):
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
+    preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -257,6 +258,7 @@ def train(args, run, report, output):
                         (i + 1) / (time.perf_counter() - start),
                         tracker.near_plane,
                         preview=preview,
+                        preview_splats=preview_splats,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)

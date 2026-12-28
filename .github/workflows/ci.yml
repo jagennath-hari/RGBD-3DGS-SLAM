@@ -29,7 +29,7 @@ jobs:
           python-version: "3.12"
       - name: Check Python and shell sources
         run: |
-          python -m compileall -q src scripts evaluation tests tools docker
+          python -m compileall -q src scripts evaluation tests tools docker notebooks
           python - <<'PY'
           import json
           from pathlib import Path

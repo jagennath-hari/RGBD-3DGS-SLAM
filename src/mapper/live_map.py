@@ -9,7 +9,9 @@ from gaussian_splatting_slam.raster_tracking import FrozenMap
 
 
 @torch.no_grad()
-def publish(model, pose, entry, rgb, depth, total, fps, near_plane, *, preview=None):
+def publish(
+    model, pose, entry, rgb, depth, total, fps, near_plane, *, preview=None, preview_splats=False
+):
     # Use the tracking renderer for the two sensor-view previews. No optimizer,
     # exposure fitting or changes to the model's projection buffers.
     scene = FrozenMap(
@@ -40,10 +42,10 @@ def publish(model, pose, entry, rgb, depth, total, fps, near_plane, *, preview=N
         rendered_depth=z.cpu().numpy(),
     )
     if preview:
-        # The inline dashboard only needs the sensor views and pose. Avoid
-        # transferring the entire Gaussian map from the GPU for each update.
         data["gaussians"] = entry["gaussians"]
-    else:
+    # Inline and Viser share one atomic snapshot. Only transfer the map to
+    # the CPU when a 3D viewer needs it.
+    if not preview or preview_splats:
         # SplatSLAM's RGB-D preset uses degree-zero color and scalar-first quaternions.
         splats = torch.cat(
             (

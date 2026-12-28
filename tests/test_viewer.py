@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/viewer"))
-from gaussian_viewer import Dashboard, depth_colors, gaussians
+from gaussian_viewer import Dashboard, NotebookViewer, depth_colors, gaussians
 from notebook_preview import NotebookPreview
 
 
@@ -94,3 +94,49 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(view.map.set_gaussians.call_args.kwargs["centers"].shape, (1, 3))
         self.assertEqual(len(view.paths[0]), 3)
         self.assertEqual(len(view.paths[1]), 0)
+
+    def test_notebook_finishes_on_last_snapshot_and_downloads_only_to_requester(self):
+        server = MagicMock()
+        buttons = {}
+        server.gui.add_markdown.side_effect = lambda content: MagicMock(content=content)
+        server.gui.add_button.side_effect = lambda label, **kw: buttons.setdefault(label, MagicMock())
+        rgb = np.zeros((12, 16, 3), dtype=np.uint8)
+        depth = np.ones(rgb.shape[:2])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            snapshot = directory / "current.npz"
+            viewer = NotebookViewer(server, snapshot)
+            self.addCleanup(viewer.stop)
+            for frame in (1, 613):
+                np.savez(
+                    directory / "next.npz", frame=frame, total=613, pose=np.eye(4),
+                    splats=self.rows, intrinsics=[30, 30, 16, 12], rgb=rgb, rendered=rgb,
+                    depth=depth, rendered_depth=depth, loss=0, depth_loss=0, fps=1,
+                )
+                (directory / "next.npz").replace(snapshot)
+            for name in ("report.json", "gaussians.ply", "other.txt"):
+                (directory / name).write_text(name)
+            viewer.finish(directory)
+            self.assertFalse(viewer.reader.is_alive())
+            self.assertIn("613 / 613", viewer.dashboard.status.content)
+            self.assertIsNone(viewer.dashboard.reference)
+            server.stop.assert_not_called()
+            for name in ("report.json", "gaussians.ply"):
+                event = MagicMock()
+                callback = buttons[f"Download {name}"].on_click.call_args.args[0]
+                callback(event)
+                event.client.send_file_download.assert_called_once_with(
+                    name, name.encode(), save_immediately=True
+                )
+            self.assertNotIn("Download other.txt", buttons)
+            server.send_file_download.assert_not_called()
+
+    def test_notebook_stops_before_first_frame(self):
+        server = MagicMock()
+        with tempfile.TemporaryDirectory() as tmp:
+            viewer = NotebookViewer(server, Path(tmp) / "current.npz")
+            viewer.finish(tmp)
+            self.assertIn("No 3D snapshot", viewer.dashboard.status.content)
+            server.gui.add_button.assert_called_once_with("Reset orbit")
+            viewer.stop()
+            server.stop.assert_called_once()

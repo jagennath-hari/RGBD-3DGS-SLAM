@@ -2,6 +2,7 @@
 
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -65,6 +66,7 @@ class Dashboard:
         self.fov = math.radians(50)
         self.frustum = None
         self.map = None
+        self.revision = None
         gui = server.gui
         gui.configure_theme(
             dark_mode=True,
@@ -123,6 +125,21 @@ class Dashboard:
         for client in self.server.get_clients().values():
             self.set_view(client)
 
+    def read_snapshot(self, path):
+        """Consume only the latest atomic replacement, even across slow redraws."""
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
+            return  # Before the first frame or after launcher cleanup.
+        with stream:
+            stat = os.fstat(stream.fileno())
+            revision = (stat.st_ino, stat.st_mtime_ns)
+            if revision == self.revision:
+                return
+            self.revision = revision
+            with np.load(stream, allow_pickle=False) as data:
+                self.update(dict(data))
+
     def update(self, data):
         scene = self.server.scene
         splats = gaussians(data["splats"])
@@ -177,6 +194,65 @@ class Dashboard:
         )
 
 
+class NotebookViewer:
+    """Keep a notebook's final scene and downloads available until stop()."""
+
+    def __init__(self, server, snapshot_path):
+        self.server = server
+        self.dashboard = Dashboard(server, None)
+        self.snapshot = Path(snapshot_path)
+        self.done = threading.Event()
+        self.reader = threading.Thread(target=self._watch, daemon=True)
+        self.reader.start()
+
+    def _watch(self):
+        while True:
+            # Drain the last snapshot even when replay ends between polls.
+            finished = self.done.wait(0.1)
+            try:
+                self.dashboard.read_snapshot(self.snapshot)
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                print(f"Skipping viewer update ({error})", flush=True)
+            if finished:
+                return
+
+    def _download(self, path):
+        button = self.server.gui.add_button(f"Download {path.name}", order=0)
+
+        @button.on_click
+        def _(event):
+            if event.client is None:
+                return
+            try:
+                data = path.read_bytes()
+            except OSError:
+                button.disabled = True
+                return
+            event.client.send_file_download(path.name, data, save_immediately=True)
+
+    def finish(self, evaluation_dir=None):
+        self.done.set()
+        self.reader.join()
+        status = self.dashboard.status
+        directory = Path(evaluation_dir) if evaluation_dir is not None else None
+        if directory is not None:
+            for filename in ("report.json", "gaussians.ply"):
+                path = directory / filename
+                if path.is_file():
+                    self._download(path)
+        if self.dashboard.map is None:
+            status.content = "**Mapping stopped** · No 3D snapshot available"
+        elif directory is not None and (directory / "report.json").is_file():
+            status.content += "\n\n**Report ready** · Explore the saved view"
+        else:
+            status.content += "\n\n**Mapping stopped** · Explore the saved view"
+
+    def stop(self):
+        self.done.set()
+        self.reader.join()
+        self.server.stop()
+
+
 def main():
     import viser
 
@@ -185,17 +261,8 @@ def main():
     dashboard = Dashboard(server, ReferencePath(reference) if reference.is_file() else None)
     print(f"Viewer ready http://127.0.0.1:{server.get_port()}", flush=True)
     live = Path("/live")
-    previous = None
     while (live / "active").exists():
-        try:
-            path = live / "current.npz"
-            revision = path.stat().st_mtime_ns
-            if revision != previous:
-                with np.load(path, allow_pickle=False) as data:
-                    dashboard.update(dict(data))
-                previous = revision
-        except FileNotFoundError:
-            pass  # Before the first map, or during launcher cleanup.
+        dashboard.read_snapshot(live / "current.npz")
         time.sleep(0.05)
     dashboard.status.content += "\n\n**Mapping stopped** · Explore the saved view"
     # Keep the last snapshot in the browser after the launcher exits. Allow a reload.

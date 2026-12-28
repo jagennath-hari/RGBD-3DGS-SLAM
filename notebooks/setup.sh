@@ -81,3 +81,16 @@ nvcc --version > "$base/mapper/nvcc-version"
 "$mapper" docker/mapper/build_tracking.py "$PWD/SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu"
 "$mapper" docker/mapper/fix_sparse_bins.py
 "$mapper" -c 'import torch, gsplat.csrc, _splatslam_rgbd'
+
+# Keep Viser independent of Nerfstudio's older pin. The wheel includes WebGL.
+install_viewer() {
+    if [[ ! -x $base/viewer/bin/python ]]; then
+        "$uv" venv --python 3.10.17 "$base/viewer" || return 1
+    fi
+    UV_HTTP_TIMEOUT=30 "$uv" pip install --python "$base/viewer/bin/python" \
+        --only-binary=:all: viser==1.1.1 scipy==1.15.3
+}
+if [[ ${KAGGLE_KERNEL_RUN_TYPE:-} != Batch ]]; then
+    echo 'Installing the optional interactive Gaussian viewer ...'
+    install_viewer || echo 'Viewer installation failed. The inline preview is still available.'
+fi
