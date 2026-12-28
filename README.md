@@ -13,11 +13,13 @@ depth or poses for tracking or mapping.
 
 ## Run on Kaggle
 
-Download [kaggle.ipynb](notebooks/kaggle.ipynb) and import it into a Kaggle
-notebook. Select a **T4 GPU**, enable **Internet** and choose **Run All**.
-The notebook runs all 613 FR1 Desk frames with ORB + PnP and up to 20 pose
-updates per frame. Download `report.json` from the last cell. This path runs
-without Docker, ROS 2 or the browser viewer.
+Import [kaggle.ipynb](notebooks/kaggle.ipynb) into Kaggle, select a **T4 GPU**,
+enable **Internet** and choose **Run All**. The notebook tracks all 613 FR1 Desk
+frames with ORB + PnP and up to 20 Gaussian pose updates per frame.
+
+The inline preview compares RGB and UniDepthV2 depth with the Gaussian map
+renders and shows the estimated XY path, FPS and losses. It refreshes every
+10 frames. Download `report.json` from the last cell after scoring.
 
 ## Run the demo
 
