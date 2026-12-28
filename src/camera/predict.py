@@ -19,7 +19,8 @@ def images(args):
         yield 0.0, np.random.default_rng(42).integers(0, 256, (HEIGHT, WIDTH, 3), np.uint8)
         return
     index = 0
-    with Path("/data/rgb.txt").open() as rows:
+    data = Path(os.environ.get("SPLATSLAM_RGB_DIR", "/data"))
+    with (data / "rgb.txt").open() as rows:
         for row in rows:
             row = row.partition("#")[0].strip()
             if not row:
@@ -30,7 +31,7 @@ def images(args):
                 continue
             if Path(name).parent != Path("rgb"):
                 raise ValueError(f"Expected a relative rgb/ path, got {name}")
-            image = cv2.imread(str(Path("/data") / name))
+            image = cv2.imread(str(data / name))
             if image is None or image.shape != (HEIGHT, WIDTH, 3):
                 raise ValueError(f"Invalid 640x480 RGB frame {name}")
             yield float(stamp), cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
@@ -41,7 +42,7 @@ def load_model():
     from huggingface_hub import hf_hub_download
 
     model = torch.hub.load(
-        "/opt/UniDepth",
+        os.environ.get("UNIDEPTH_DIR", "/opt/UniDepth"),
         "UniDepth",
         version="v2",
         backbone="vitl14",

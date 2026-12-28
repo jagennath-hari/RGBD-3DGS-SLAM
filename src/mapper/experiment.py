@@ -385,7 +385,7 @@ def main(output=None):
         "driver": subprocess.check_output(
             ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True
         ).splitlines()[0],
-        "nvcc": Path("/opt/venv/nvcc-version").read_text().splitlines()[-1],
+        "nvcc": (Path(sys.prefix) / "nvcc-version").read_text().splitlines()[-1],
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
         "revision": os.environ.get("RGBD_SLAM_REVISION"),
         "splatslam": os.environ["SPLATSLAM_REVISION"],
@@ -397,7 +397,8 @@ def main(output=None):
     report["sequence"] = sequence
     report["ros2"] = output is not None
     prefix = "fr3" if sequence == "fr3-office" else sequence
-    run = Path(tempfile.mkdtemp(prefix=f"{prefix}-online-", dir="/output"))
+    output_dir = os.environ.get("SPLATSLAM_OUTPUT_DIR", "/output")
+    run = Path(tempfile.mkdtemp(prefix=f"{prefix}-online-", dir=output_dir))
     print(f"Starting online mapping in {run}")
     with (run / "packages.txt").open("w") as packages:
         subprocess.run(["pip", "freeze", "--all"], check=True, stdout=packages)
