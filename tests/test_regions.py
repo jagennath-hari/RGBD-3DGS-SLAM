@@ -39,6 +39,9 @@ class RegionTests(unittest.TestCase):
         self.assertNotEqual(labels[0, 0], labels[0, -1])
 
     def test_persistent_ids_on_reprojection_and_ambiguous_merge(self):
+        # Both sides are similar to the new feature, but separated initially.
+        self.grid[:, :3] = (0.8, 0.6)
+        self.grid[:, 3:] = (0.8, -0.6)
         self.observe()
         initial = self.regions.ids.copy()
         self.means[:, 0] += 2
@@ -47,10 +50,35 @@ class RegionTests(unittest.TestCase):
         np.testing.assert_array_equal(self.regions.ids, initial)
         self.assertEqual(self.regions.summary()["confirmed"], 24)
         self.assertEqual(self.regions.summary()["agreement"], 1.0)
-        self.grid[:, 3:] = self.grid[:, :3]
+        self.grid[:] = (1, 0)
         self.observe()
         np.testing.assert_array_equal(self.regions.ids, initial)
         np.testing.assert_array_equal(self.regions.support, 2)
+
+    def test_incompatible_majority_cannot_overrule_a_matching_region(self):
+        self.observe()
+        # One coarse observation previously flooded the right surface with
+        # the left ID. Confirmed rows require two contradictions to retire.
+        self.observe()
+        left, right = self.regions.ids[[0, -1]]
+        wrong = np.flatnonzero(self.regions.ids == right)[:8]
+        self.regions.ids[wrong] = left
+        self.observe()
+        np.testing.assert_array_equal(self.regions.support[wrong], 1)
+        self.observe()
+        np.testing.assert_array_equal(self.regions.ids[wrong], 0)
+        self.observe()
+        np.testing.assert_array_equal(self.regions.ids[wrong], right)
+        self.assertEqual(self.regions.summary()["regions"], 2)
+
+    def test_disconnected_identical_appearance_stays_separate(self):
+        self.grid[:] = (1, 0)
+        self.depth[:, 3:] = 2
+        self.means[self.means[:, 0] >= 3] *= 2
+        self.observe()
+        self.observe()
+        self.assertEqual(self.regions.summary()["regions"], 2)
+        self.assertEqual(self.regions.summary()["confirmed"], 24)
 
     def test_occluded_invalid_and_offscreen_centers_are_excluded(self):
         self.means[:4] = [[0, 0, 2], [0, 0, -1], [-1, 0, 1], [99, 0, 1]]

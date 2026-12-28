@@ -25,12 +25,15 @@ runner and recorded results.
    35 × 46 FP16 grid with each RGB-D frame. The mapper decides which frames
    are keyframes downstream, so the extra 206,080 bytes travel on every frame.
 2. On a keyframe, connect neighboring patches with similar descriptors, RGB
-   and depth. Ignore components smaller than three patches. Project visible
+   and depth. Discard patches inconsistent with their component's average
+   descriptor and ignore groups with fewer than three coherent patches. Project visible
    Gaussian centers with the updated camera pose and reject depth conflicts.
-3. Associate a component with an existing region when at least three previously
-   assigned Gaussians agree, the winning ID has at least 60% of known votes
-   and the descriptor cosine similarity is at least 0.65. Ambiguous components
-   abstain. A component with no assigned rows can start a new region.
+3. Compare the component descriptor with the prototypes of overlapping
+   regions. Only IDs with cosine similarity of at least 0.78 can win. Require
+   three votes and at least 60% of compatible votes. Ambiguous components
+   abstain. If no ID is compatible, unassigned rows can start a new region.
+   Previously assigned rows lose one vote on a contradiction. A region's
+   prototype updates at most once per keyframe, from its largest matched group.
 4. Keep the IDs of surviving Gaussian rows through pruning. Insertions,
    clones and split children start unknown and acquire evidence on keyframes.
    Unused descriptors are discarded. The semantic state never enters the
@@ -57,13 +60,13 @@ object accuracy requires independently annotated data. The median keyframe
 time includes visibility and fusion. Use end-to-end FPS to include the
 feature projection and transfer cost.
 
-## First FR1 Desk replay
+## FR1 Desk experiments
 
 One run per setting on the same RTX A6000, using all 613 RGB frames, the
 60-step ORB + PnP profile, TensorRT, and the headless commands above.
 The control used main at `91ee200`. Both runs used the same submodule pins.
 
-| Measure | Control | Feature regions |
+| Measure | Control | Initial regions (`6af8289`) |
 | --- | ---: | ---: |
 | Loop FPS | 3.48 | 3.52 |
 | Sampled device peak during mapping (MiB) | 2,523 | 2,537 |
@@ -73,8 +76,14 @@ The control used main at `91ee200`. Both runs used the same submodule pins.
 | SSIM | 0.6979 | 0.6875 |
 | LPIPS | 0.3253 | 0.3411 |
 
-Fusion took a median 6.66 ms over 139 keyframes. Of 56,457 final Gaussians,
+Initial fusion took a median 6.66 ms over 139 keyframes. Of 56,457 final Gaussians,
 21,358 had a region ID (37.8%) and 15,152 had support of at least two.
 The map retained 122 regions. A single pair of runs cannot establish a speed
 or quality difference. The control selected 140 keyframes and ended with
 57,320 Gaussians. The two trajectories and maps evolved independently.
+
+In this initial run, an ID shared by many desk Gaussians persisted across
+visually distinct objects. The revised association rule filters incompatible
+candidates before voting and limits descriptor drift. The initial measurements
+above document the first experiment. Check each new run's report and inspect
+the RGB and region views side by side.

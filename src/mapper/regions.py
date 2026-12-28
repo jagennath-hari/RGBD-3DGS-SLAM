@@ -22,14 +22,17 @@ def components(rgb, depth, grid):
     front = np.minimum(z[a], z[b])
     adjacent = (front > 0) & (np.abs(z[a] - z[b]) < 0.025 + 0.05 * front)
     join = adjacent & (similarity - 0.25 * contrast > 0.83)
-    edges = csr_matrix((join[join], (a[join], b[join])), shape=(h * w, h * w))
+    edges = csr_matrix((np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w))
     count, labels = connected_components(edges, directed=False)
     sums = np.zeros((count, patches.shape[1]), np.float32)
     np.add.at(sums, labels, patches)
     norms = np.linalg.norm(sums, axis=1, keepdims=True)
     descriptors = sums / np.maximum(norms, 1e-8)
-    # Isolated patches have too little support for a new region.
-    labels[np.bincount(labels)[labels] < 3] = -1
+    # Local links can form a chain across a large surface. Reject patches
+    # inconsistent with their component before propagating any identity.
+    coherent = np.sum(patches * descriptors[labels], axis=1) >= 0.60
+    sizes = np.bincount(labels[coherent], minlength=count)
+    labels[~coherent | (sizes[labels] < 3)] = -1
     return labels.reshape(h, w), descriptors
 
 
@@ -82,6 +85,9 @@ class RegionMap:
             return
         order = np.argsort(groups)
         cuts = np.flatnonzero(np.diff(groups[order])) + 1
+        # Evaluate matches against the previous keyframe. Many small fragments
+        # in one image must not drag a prototype through several appearances.
+        updates = {}
         for block in np.split(order, cuts):
             if len(block) < 3:
                 continue
@@ -91,23 +97,25 @@ class RegionMap:
                 continue
             old = self.ids[indices]
             known = old[old > 0]
-            if known.size:
-                # Require both actual 3D overlap and a compatible descriptor.
-                # Similar looking disconnected objects cannot match by appearance alone.
-                candidates, counts = np.unique(known, return_counts=True)
+            candidates, counts = np.unique(known, return_counts=True)
+            if candidates.size:
+                # A previously merged component may overlap several now distinct
+                # objects. Only compatible identities may vote to keep a patch.
+                scores = np.asarray([self.prototypes[i] @ feature for i in candidates])
+                compatible = scores >= 0.78
+                candidates, counts = candidates[compatible], counts[compatible]
+            if candidates.size:
                 winner = counts.argmax()
                 region = int(candidates[winner])
-                prototype = self.prototypes[region]
-                if counts[winner] < max(3, 0.60 * len(known)) or prototype @ feature < 0.65:
+                if counts[winner] < max(3, 0.60 * counts.sum()):
                     continue
-                feature = 0.85 * prototype + 0.15 * feature
-                feature /= np.linalg.norm(feature)
+                updates.setdefault(region, []).append((len(block), feature))
                 self.reobserved += len(known)
                 self.agreed += int(counts[winner])
             else:
                 region = self.next_id
                 self.next_id += 1
-            self.prototypes[region] = feature
+                self.prototypes[region] = feature
             # Repeated disagreement retires the assignment before a new ID
             # can claim the surface. Never weld two persistent regions together.
             agree = (old == 0) | (old == region)
@@ -116,6 +124,11 @@ class RegionMap:
             self.support[positive] = np.minimum(8, self.support[positive] + 1)
             self.support[negative] -= 1
             self.ids[negative[self.support[negative] == 0]] = 0
+        for region, observations in updates.items():
+            # Update once using the fragment with the most geometric support.
+            _, feature = max(observations, key=lambda item: item[0])
+            feature = 0.95 * self.prototypes[region] + 0.05 * feature
+            self.prototypes[region] = feature / np.linalg.norm(feature)
         self._compact()
 
     def summary(self):
