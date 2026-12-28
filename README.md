@@ -2,10 +2,10 @@
 
 <p align="center">
   <a href="https://www.kaggle.com/code/hari4747/splatslam-interactive-3d-gaussian-reconstruction">
-    <img height="30" src="https://img.shields.io/badge/Kaggle-View%20results%20%28no%20GPU%29-00698F?logo=kaggle&amp;logoColor=20BEFF" alt="View results on Kaggle without a GPU">
+    <img width="364" src="https://img.shields.io/badge/Kaggle-View%20results%20%28no%20GPU%29-00698F?style=for-the-badge&amp;logo=kaggle&amp;logoColor=20BEFF" alt="View results on Kaggle without a GPU">
   </a>
   <a href="https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam">
-    <img height="30" src="https://img.shields.io/badge/Kaggle-Run%20SLAM%20%28T4%20GPU%29-00698F?logo=kaggle&amp;logoColor=20BEFF" alt="Run SLAM on Kaggle with a T4 GPU">
+    <img width="319" src="https://img.shields.io/badge/Kaggle-Run%20SLAM%20%28T4%20GPU%29-00698F?style=for-the-badge&amp;logo=kaggle&amp;logoColor=20BEFF" alt="Run SLAM on Kaggle with a T4 GPU">
   </a>
 </p>
 
