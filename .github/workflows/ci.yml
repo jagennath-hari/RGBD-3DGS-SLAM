@@ -30,6 +30,14 @@ jobs:
       - name: Check Python and shell sources
         run: |
           python -m compileall -q src scripts evaluation tests tools docker
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          notebook = Path("notebooks/kaggle.ipynb")
+          for cell in json.loads(notebook.read_text())["cells"]:
+              if cell["cell_type"] == "code":
+                  compile("".join(cell["source"]), str(notebook), "exec")
+          PY
           shellcheck -x run.sh scripts/*.sh notebooks/*.sh docker/camera/ros_entry.sh tests/*.sh tests/integration/*.sh
       - name: Test camera input, mapping outputs and viewer
         run: |

@@ -95,7 +95,7 @@ observer=
 viewer=
 live_dir=
 unset SPLATSLAM_LIVE_DIR
-# shellcheck disable=SC2317  # Invoked through the EXIT trap.
+# shellcheck disable=SC2317,SC2329  # Invoked through the EXIT trap.
 cleanup() {
     if [[ -n $live_dir ]]; then
         # The browser server keeps the final scene in memory after the replay.

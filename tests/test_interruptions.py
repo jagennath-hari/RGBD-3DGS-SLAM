@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import io
 import json
+import os
 import signal
 from pathlib import Path
 import sys
@@ -158,17 +159,12 @@ class InterruptedEvaluationTest(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
             return {"online": (None, np.arange(4, dtype=float), None)}
 
-        def redirect(path):
-            if path == "/evaluation":
-                return target
-            if path == "/data":
-                return self.folder
-            return Path(path)
-
         with (
             patch.dict(sys.modules, {"torch": torch}),
             patch.object(export, "export", fake_export),
-            patch.object(export, "Path", redirect),
+            patch.dict(
+                os.environ, SPLATSLAM_EVALUATION_DIR=str(target), SPLATSLAM_DATA_DIR=str(self.folder)
+            ),
             patch.object(sys, "argv", ["evaluate.py", str(self.folder), "--all"]),
             patch.object(sys, "stdout", io.StringIO()),
             patch.object(sys, "stderr", io.StringIO()),

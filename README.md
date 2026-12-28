@@ -11,6 +11,14 @@ depth or poses for tracking or mapping.
 
 *TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
 
+## Run on Kaggle
+
+Download [kaggle.ipynb](notebooks/kaggle.ipynb) and import it into a Kaggle
+notebook. Select a **T4 GPU**, enable **Internet** and choose **Run All**.
+The notebook runs all 613 FR1 Desk frames with ORB + PnP and up to 20 pose
+updates per frame. Download `report.json` from the last cell. This path runs
+without Docker, ROS 2 or the browser viewer.
+
 ## Run the demo
 
 Use Linux x86-64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
