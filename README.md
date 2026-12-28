@@ -1,220 +1,86 @@
 # RGBD-3DGS-SLAM
-RGBD-3DGS-SLAM is a sophisticated SLAM system that employs 3D Gaussian Splatting (3DGS) from Guassian Splatting SLAM (MonoGS) for precise point cloud and visual odometry estimations. It leverages neural network Universal Monocular Metric Depth Estimation (UniDepthV2) to infer depth and camera intrinsics from RGB images, and can also utilize additional camera information and depth maps if available. The system outputs high-quality point clouds and visual odometry data, making RGBD-3DGS-SLAM a versatile tool for a wide range of applications in robotics and computer vision.
 
-<div align="center">
-    <img src="assets/monGS_UniDepthV2.gif" alt="Real-Time MonoGS UniDepthV2 ROS 2" width="800"/>
-    <p>Real-Time MonoGS with UniDepthV2 for Depth and camera intrinsics with ROS 2</p>
-</div>
+Build a 3D Gaussian map and track the camera from **RGB images**.
+This project extends [Alessandro Potenza’s SplatSLAM](https://github.com/alepot55/SplatSLAM)
+with online RGB-D tracking and mapping, ROS 2, and a live browser viewer.
+[UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth) predicts metric depth and
+camera intrinsics from timestamped RGB. The demo uses no ground-truth
+depth or poses for tracking or mapping.
 
-<div align="center">
-    <img src="assets/TUM_ROS.png" alt="SLAM" width="800"/>
-    <p>MonoGS with UniDepthV2 and ROS 2</p>
-</div>
+[![TUM FR3 Office time-lapse showing the growing Gaussian map, RGB, depth and camera paths](assets/splatslam-fr3-office.gif)](docs/splatslam-viewer.md)
 
-## 🏁 Dependencies
+*TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
 
-Clone the repo and the submodules using 
-```
-git clone https://github.com/jagennath-hari/RGBD-3DGS-SLAM --recursive
-```
+## Run the demo
 
-Install the packages using
-```
-cd RGBD-3DGS-SLAM && chmod +x install.sh && source ./install.sh
-```
+Use Linux x86-64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
+Container Toolkit. See [prerequisites](docs/splatslam-validation.md#run-on-a-fresh-machine).
 
-Or build from source using these libraries.
-
-1) PyTorch ([Official Link](https://pytorch.org/)).
-2) MonoGS ([Official Link](https://github.com/muskie82/MonoGS)).
-3) UniDepth ([Official Link](https://github.com/lpiccinelli-eth/UniDepth)).
-4) RoboStack ROS 2 Humble ([Offical Link](https://robostack.github.io/GettingStarted.html)).
-
-There is also enviroment.yml file, you can install or use as a reference using
-```
-conda env create -f environment.yml
+```bash
+git clone --recurse-submodules \
+  https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+cd RGBD-3DGS-SLAM
+./run.sh
 ```
 
-## Downloading TUM dataset
-```
-cd MonoGS && bash scripts/download_tum.sh
-```
+The clone includes SplatSLAM and UniDepth. If you already cloned without
+`--recurse-submodules`, `./run.sh` fetches any missing submodules.
 
-*Tested on Ubuntu 22.04 and PyTorch 2.3.*
+The first run builds the Docker images, downloads the weights and TUM FR1
+Desk dataset, and prepares TensorRT for your GPU. Later runs reuse the cache.
 
-## ⌛️ Running SLAM on TUM
-```cd MonoGS``` Move to this directory.
-### TUM office
-You can run the system on the TUM dataset using the same method from the [original repository](https://github.com/muskie82/MonoGS).
+On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
+Drag to orbit or select **Follow camera**. Keep the tab open after the run
+to explore the map. Headless runs show progress in the terminal.
 
-#### Monocular mode
-```
-python slam.py --config configs/mono/tum/fr3_office.yaml
-```
+The default demo processes all 613 frames of FR1 Desk. To run the sequence
+shown above, use `./run.sh --sequence fr3-office`.
 
-#### RGB-D mode without using the ground truth data
-The code has been refactored to not use the ground truth depth but the depth from UniDepthV2 instead. It can be executed similary provided by [original repository](https://github.com/muskie82/MonoGS). A new directory called `neural_depth` will get created and new Depth Maps from UniDepthV2 will be available in it. 
+Maps, trajectories and scores are saved under `output/validation/`. Press
+**Ctrl+C once** during mapping or scoring to save a partial report.
 
-```
-python slam.py --config configs/rgbd/tum/fr3_office.yaml
-```
+## Use your own ROS 2 camera
 
-##### Comparison
+Use rectified 640 × 480 RGB. You can also provide [camera intrinsics,
+aligned depth or both](docs/inputs.md#ros-2-and-camera-input).
+With both, the pipeline skips UniDepthV2 and TensorRT.
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/ground_truth_depth.png" width="400" height="350" alt="Ground truth Depth Map from TUM dataset" />
-      <br>
-      <i>Ground truth Depth Map from TUM dataset</i>
-    </td>
-    <td align="center">
-      <img src="assets/neural_depth.png" width="400" height="350" alt="Neural Depth Map produced by UniDepthV2" />
-      <br>
-      <i>Neural Depth Map produced by UniDepthV2</i>
-    </td>
-  </tr>
-</table>
-
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/original_MonoGS_result.png" width="400" height="350" alt="Original MonoGS Result" />
-      <br>
-      <i>Original MonoGS Result</i>
-    </td>
-    <td align="center">
-      <img src="assets/MonoGS_UniDepthV2_result.png" width="400" height="350" alt="MonoGS with UniDepthV2 Result" />
-      <br>
-      <i>MonoGS with UniDepthV2 Result</i>
-    </td>
-  </tr>
-</table>
-
-
-<div align="center">
-    <img src="assets/monoGS_rviz.png" alt="monoGS_rviz" width="800"/>
-    <p>Final Cloud in RVIZ 2</p>
-</div>
-
-##### Cloud Viewer
-An online [Guassian Viewer](https://antimatter15.com/splat/) can be used to view the cloud in the `result` directory.
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/MonoGS_TUM_orginal_cloud.gif" width="400" height="350" alt="Original MonoGS Cloud" />
-      <br>
-      <i>Original MonoGS Cloud</i>
-    </td>
-    <td align="center">
-      <img src="assets/MonoGS_UniDepthV2_TUM_cloud.gif" width="400" height="350" alt="MonoGS with UniDepthV2 Cloud" />
-      <br>
-      <i>MonoGS with UniDepthV2 Cloud</i>
-    </td>
-  </tr>
-</table>
-
-
-## 📈 Running Real-Time using ROS 2
-To run using any camera you can leverage ROS 2 publisher-subscriber (DDS) protocol. A new config file `MonoGS/configs/live/ROS.yaml` will allow you to use ROS 2.
-
-You can change the topic names in the config file. An example given below.
-
-```
-ROS_topics:
-  camera_topic: '/zed2i/zed_node/rgb/image_rect_color'
-  camera_info_topic: '/zed2i/zed_node/rgb/camera_info'
-  depth_topic: '/zed2i/zed_node/depth/depth_registered'
-  depth_scale: 1
+```bash
+./run.sh --rgb-topic /camera/color/image_rect_color \
+  --camera-info-topic /camera/color/camera_info \
+  --depth-topic /camera/aligned_depth_to_color/image_raw
 ```
 
-The `camera topic` is mandatory, but `camera_info_topic` and `depth_topic` are optional.
+[Other datasets](docs/inputs.md#datasets) ·
+[Export and evaluation](docs/splatslam-evaluation.md) ·
+[Benchmarks and documentation](docs/README.md) ·
+[License](LICENSE)
 
-The other combinations are
-1) An uncalibrated camera with Depth Maps.
-```
-ROS_topics:
-  camera_topic: '/zed2i/zed_node/rgb/image_rect_color'
-  camera_info_topic: 'None'
-  depth_topic: '/zed2i/zed_node/depth/depth_registered'
-  depth_scale: 1
-```
-2) A calibrated camera without Depth Maps.
-```
-ROS_topics:
-  camera_topic: '/zed2i/zed_node/rgb/image_rect_color'
-  camera_info_topic: '/zed2i/zed_node/rgb/camera_info'
-  depth_topic: 'None'
-  depth_scale: 1
-```
-3) An uncalibrated camera without Depth Maps.
-```
-ROS_topics:
-  camera_topic: '/zed2i/zed_node/rgb/image_rect_color'
-  camera_info_topic: 'None'
-  depth_topic: 'None'
-  depth_scale: 1
-```
-[UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth) will estimate both camera intrinsics and metric Depth Map. So an RGB-D Image will be produced regardless.
+## Citation
 
-To execute the SLAM system
-Move to MonoGS directory if not already ```cd MonoGS```.
+### [SplatSLAM](https://github.com/alepot55/SplatSLAM)
 
-To start the system
-
-```
-python slam.py --config configs/live/ROS.yaml
-```
-
-### ⚠️ Note
-Depth Maps can be of different scales, make sure to set the depth scale in the ROS topics infos.
-
-UniDepthV2 is not perfect and the estimated intrinsics and Depth Maps may not be accurate, it is advised to use a calibrated camera and use Depth Maps if available.
-
-### Real-Time ROS 2 output Viewer and in RVIZ 2
-<div align="center">
-    <img src="assets/real_time_ROS.png" alt="SLAM" width="800"/>
-    <p>MonoGS with UniDepthV2 and ROS 2</p>
-</div>
-
-#### ROS 2 message outputs
-During operation the system will output two topics when a new keyframe is created:
-1) /monoGS/cloud (sensor_msgs/PointCloud2)
-2) /monoGS/trajectory (nav_msgs/Path)
-
-## 📖 Citation
-If you found this code/work to be useful in your own research, please considering citing the following:
 ```bibtex
-@inproceedings{Matsuki:Murai:etal:CVPR2024,
-  title={{G}aussian {S}platting {SLAM}},
-  author={Hidenobu Matsuki and Riku Murai and Paul H. J. Kelly and Andrew J. Davison},
-  booktitle={Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition},
-  year={2024}
-}
-```
-```bibtex
-@inproceedings{piccinelli2024unidepth,
-    title={UniDepth: Universal Monocular Metric Depth Estimation},
-    author = {Piccinelli, Luigi and Yang, Yung-Hsu and Sakaridis, Christos and Segu, Mattia and Li, Siyuan and Van Gool, Luc and Yu, Fisher},
-    booktitle = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
-    year={2024}
+@software{potenza2024splatslam,
+  title  = {SplatSLAM},
+  author = {Potenza, Alessandro},
+  year   = {2024},
+  url    = {https://github.com/alepot55/SplatSLAM},
+  note   = {Bachelor's thesis, Sapienza University of Rome}
 }
 ```
 
-## 🪪 License
-This software is released under BSD-3-Clause license. You can view a license summary [here](LICENSE). [MonoGS](https://github.com/muskie82/MonoGS) and [UniDepth](https://github.com/lpiccinelli-eth/UniDepth) have their own licenses respectively.
+### [UniDepthV2](https://arxiv.org/abs/2502.20110)
 
-## 🙏 Acknowledgement
-This work incorporates many open-source codes.
-- [Gaussian Splatting SLAM](https://github.com/muskie82/MonoGS)
-- [UniDepth: Universal Monocular Metric Depth Estimation](https://github.com/lpiccinelli-eth/UniDepth)
-- [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting)
-- [Differential Gaussian Rasterization
-](https://github.com/graphdeco-inria/diff-gaussian-rasterization)
-- [SIBR_viewers](https://gitlab.inria.fr/sibr/sibr_core)
-- [Tiny Gaussian Splatting Viewer](https://github.com/limacv/GaussianSplattingViewer)
-- [Open3D](https://github.com/isl-org/Open3D)
-- [Point-SLAM](https://github.com/eriksandstroem/Point-SLAM)
-- [splat](https://github.com/antimatter15/splat)
+```bibtex
+@misc{piccinelli2025unidepthv2,
+  title         = {{UniDepthV2}: Universal Monocular Metric Depth Estimation Made Simpler},
+  author        = {Piccinelli, Luigi and Sakaridis, Christos and Yang, Yung-Hsu and
+                   Segu, Mattia and Li, Siyuan and Abbeloos, Wim and Van Gool, Luc},
+  year          = {2025},
+  eprint        = {2502.20110},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2502.20110}
+}
+```

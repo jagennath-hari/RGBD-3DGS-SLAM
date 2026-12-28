@@ -1,6 +1,7 @@
-[submodule "MonoGS"]
-	path = MonoGS
-	url = https://github.com/jagennath-hari/MonoGS
+# Initialized automatically by ./run.sh
+[submodule "SplatSLAM"]
+	path = SplatSLAM
+	url = https://github.com/jagennath-hari/SplatSLAM.git
 [submodule "UniDepth"]
 	path = UniDepth
 	url = https://github.com/jagennath-hari/UniDepth
