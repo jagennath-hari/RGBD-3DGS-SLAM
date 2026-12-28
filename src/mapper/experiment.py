@@ -348,7 +348,10 @@ def main(output=None):
     if args.keyframe_steps is None:
         args.keyframe_steps = 10 if args.joint_window else 150
     if args.tracking_steps is None:
-        args.tracking_steps = 100 if args.profile != "splatslam" else 12
+        if args.motion_prior == "orb-pnp":
+            args.tracking_steps = 20
+        else:
+            args.tracking_steps = 100 if args.profile != "splatslam" else 12
     if args.mapping_steps is None:
         args.mapping_steps = 1 if args.profile != "splatslam" else 4
     if min(args.tracking_steps, args.mapping_steps) < 1:

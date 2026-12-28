@@ -49,7 +49,7 @@ Optional settings
   --headless           Skip the viewer and keep the full dataset report
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior NAME  Initialize tracking with raster or orb-pnp
+  --motion-prior NAME  Initialize with raster (up to 100 pose updates) or orb-pnp (20)
 HELP
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;

@@ -21,7 +21,8 @@ Usage: scripts/start-splatslam.sh [options]
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
-  --tracking-steps N  Maximum pose updates (100 for keyframe profiles, otherwise 12)
+  --tracking-steps N  Maximum pose updates (20 with orb-pnp, 100 for other
+                      keyframe runs, 12 for the original splatslam profile)
   --profile NAME splatslam-rgbd (ROS default), splatslam (legacy replay default), splatslam-keyframes or splatslam-window
   --exposure     Fit per-camera RGB gain and bias in splatslam-window
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
@@ -196,7 +197,11 @@ profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" 
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
         camera=(--fixed-camera)
-        tracking_steps=${tracking_steps:-100}
+        if [[ ${prior[1]:-} == orb-pnp ]]; then
+            tracking_steps=${tracking_steps:-20}
+        else
+            tracking_steps=${tracking_steps:-100}
+        fi
         mapping_steps=${mapping_steps:-1}
         if [[ $profile != splatslam-keyframes ]]; then
             keyframe_steps=${keyframe_steps:-10}

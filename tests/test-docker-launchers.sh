@@ -116,9 +116,15 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freibu
 done
 for prior in raster orb-pnp; do
     : > "$DOCKER_LOG"
-    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior" --stride 8 --tracking-steps 20
+    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior"
+    expected=100
+    if [[ $prior == orb-pnp ]]; then expected=20; fi
+    grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq "$expected"
+    grep -Fx -A1 -- --stride "$DOCKER_LOG" | grep -Fxq 1
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior" --stride 8 --tracking-steps 35
     grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq "$prior"
-    grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 20
+    grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 35
     grep -Fx -A1 -- --stride "$DOCKER_LOG" | grep -Fxq 8
 done
 : > "$DOCKER_LOG"

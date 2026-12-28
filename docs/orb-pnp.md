@@ -7,7 +7,9 @@ keeps its original tracking settings.
 
 For a full FR1 Desk replay with the experimental prior and an offline
 `report.json`, run `./run.sh --headless --motion-prior orb-pnp`. This keeps
-all 613 frames and the standard budget of 100 tracking steps.
+all 613 frames and allows up to 20 tracking steps per frame after the first.
+The default tracker and raster prior keep their 100-step budgets. To override
+the budget, pass `--tracking-steps N` to `scripts/start-splatslam.sh`.
 
 For each new pair, the initializer matches ORB descriptors with a Hamming
 distance ratio test. It back-projects features using the previous frame's
