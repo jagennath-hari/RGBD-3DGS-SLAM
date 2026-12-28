@@ -42,7 +42,7 @@ class ReplayTests(unittest.TestCase):
                 ms=[1, 2, 3, 4], tracking_initial=0.5, tracking_loss=0.2, tracking_support=0.8
             )
 
-    def audit(self, n, receipts=None, **settings):
+    def audit(self, n, receipts=None, *, expected_stride=1, **settings):
         report = dict(
             start=0,
             stride=1,
@@ -64,7 +64,7 @@ class ReplayTests(unittest.TestCase):
             "".join(json.dumps(row) + "\n" for row in self.rows[:n])
         )
         with redirect_stdout(io.StringIO()) as output:
-            audit.verify(self.root, self.index, receipts)
+            audit.verify(self.root, self.index, receipts, stride=expected_stride)
         return json.loads(output.getvalue())
 
     def test_complete_and_interrupted_coverage(self):
@@ -120,6 +120,21 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.audit(2, interrupted=True, median_ms=None)
 
+    def test_strided_replay_requires_exact_selected_timestamps(self):
+        self.rows[1]["timestamp"] = self.stamps[2]
+        result = self.audit(2, stride=2, expected_stride=2)
+        self.assertEqual(result["source_duration_s"], 0.5)
+        self.assertEqual(result["total_frames"], 2)
+        partial = self.audit(1, stride=2, expected_stride=2, interrupted=True)
+        self.assertEqual(partial["frame_coverage"], 0.5)
+        with self.assertRaisesRegex(ValueError, "requested stride"):
+            self.audit(2, stride=2)
+        with self.assertRaisesRegex(ValueError, "Incomplete RGB"):
+            self.audit(1, stride=2, expected_stride=2)
+        self.rows[1]["timestamp"] = self.stamps[1]
+        with self.assertRaisesRegex(ValueError, "RGB mismatch"):
+            self.audit(2, stride=2, expected_stride=2)
+
     def test_reject_non_contiguous_rows(self):
         second = self.rows[1]
         for changes in (dict(index=0), dict(index=2), dict(timestamp=1), dict(timestamp=1.5)):
@@ -129,8 +144,8 @@ class ReplayTests(unittest.TestCase):
 
     def test_legacy_full_archive_without_indices(self):
         rows = [dict(timestamp=t) for t in self.stamps]
-        match = audit.matching_prefix
-        self.assertFalse(match(rows, {"frames": 3}, self.stamps))
+        match = audit.validated_stamps
+        self.assertEqual(match(rows, {"frames": 3}, self.stamps), self.stamps)
         with self.assertRaises(ValueError):
             match(rows[:2], {"frames": 2, "interrupted": True}, self.stamps)
         with self.assertRaises(ValueError):

@@ -2,8 +2,8 @@
 
 ## Datasets
 
-`./run.sh` defaults to FR1 Desk. Use `./run.sh --sequence fr2-xyz` or
-`./run.sh --sequence fr3-office` for another full replay. The standalone
+`./run.sh` defaults to FR1 Desk. Use `./run.sh --sequence fr2-desk` to
+replay all 2,965 RGB frames of FR2 Desk. The standalone
 `./scripts/start-splatslam.sh` defaults to FR3 Office and also accepts
 `--data DIR` to change the download directory from `data/`.
 
@@ -11,6 +11,7 @@
 | --- | --- | ---: |
 | `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
+| `fr2-desk` | `rgbd_dataset_freiburg2_desk` | 2,965 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
 
 For a custom sequence use `--sequence-dir DIR` with 640 × 480 images in

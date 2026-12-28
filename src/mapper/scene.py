@@ -117,11 +117,16 @@ class MapTracker:
         self.keyframe_mode = keyframe_mode
         self.near_plane = near_plane
         self.stable_projection = stable_projection
-        if motion_prior not in (None, "last", "smooth", "regularized", "raster"):
+        if motion_prior not in (None, "last", "smooth", "regularized", "raster", "orb-pnp"):
             raise ValueError("Unknown motion prior")
         if motion_prior and not keyframe_mode:
             raise ValueError("The original tracker has a built-in motion prior")
         self.motion_prior = motion_prior if keyframe_mode else "last"
+        self.orb = None
+        if motion_prior == "orb-pnp":
+            from orb_pnp import OrbPnP
+
+            self.orb = OrbPnP(near_plane)
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -130,11 +135,19 @@ class MapTracker:
         self.previous_interval = None
         self.stamp = float("-inf")
 
-    def update(self, model, stamp, intrinsics, batch):
+    def update(self, model, stamp, intrinsics, batch, *, rgbd=None):
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
-        if self.motion_prior == "raster":
-            batch["early_keyframe"] = self.pose is not None and stamp - self.stamp >= 1 / 15
+        delta = None
+        if self.orb is not None:
+            # Reuse the incoming CPU packet to avoid reading images back from CUDA.
+            if rgbd is None:
+                rgbd = batch["image"].cpu().numpy(), batch["depth_image"][..., 0].cpu().numpy()
+            delta, inliers = self.orb.update(*rgbd, intrinsics)
+        wide_gap = self.pose is not None and stamp - self.stamp >= 1 / 15
+        allow_search = self.motion_prior in ("raster", "orb-pnp")
+        if allow_search:
+            batch["early_keyframe"] = wide_gap
         if self.pose is None:
             pose = torch.eye(4, device=batch["image"].device)
             stats = {"exposure": [0.0, 0.0]} if self.exposure else {}
@@ -142,7 +155,9 @@ class MapTracker:
             initial = self.pose
             if self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
                 initial = predict_motion(self.history, stamp)
-            elif self.motion_prior == "raster" and batch["early_keyframe"]:
+            elif delta is not None:
+                initial = self.pose @ self.pose.new_tensor(delta)
+            elif allow_search and wide_gap:
                 initial = raster_seed(
                     model,
                     self.pose,
@@ -180,6 +195,8 @@ class MapTracker:
                 )
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+            if self.orb is not None:
+                stats.update(pnp_used=delta is not None, pnp_inliers=inliers)
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:

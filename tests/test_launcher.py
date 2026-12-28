@@ -88,6 +88,7 @@ case "$1" in
     info|buildx) exit 0 ;;
     build)
         if [[ "$*" == *"--target gaussian-viewer"* ]]; then
+            touch viewer-build
             echo sha256:viewer > "$3"
             exit 0
         fi
@@ -136,11 +137,12 @@ JSON
         [[ "$*" != *groundtruth* ]]
         [[ "$*" == *SPLATSLAM_VALIDATION=1* && "$*" == *device=0* ]]
         [[ "$*" == *SPLATSLAM_TOTAL_FRAMES=1* ]]
-        if [[ -n "$DISPLAY" ]]; then
+        [[ "$*" == *RGBD_SLAM_REVISION=abc123* ]]
+        if [[ -f opened ]]; then
             [[ "$*" == *"$(cat opened):/live "* && "$*" == *SPLATSLAM_LIVE_MAP=1* ]]
             touch "$(cat opened)/current.npz"
         else
-            [[ "$*" != *:/live* ]]
+            [[ "$*" != *:/live* && "$*" != *SPLATSLAM_LIVE_MAP=1* ]]
         fi
         [[ "$*" == *"--profile splatslam-rgbd"* ]]
         echo 'mapping diagnostic' >&2
@@ -150,6 +152,7 @@ JSON
         done
         read -r frame
         [[ $frame == frame ]]
+        echo "$*" > mapper-args
         touch mapping
         read -r end
         [[ $end == interrupted || $end == complete ]]
@@ -283,12 +286,34 @@ esac
             self.assertFalse((root / "UniDepth").exists())
             self.assertFalse((root / "data").exists())
 
+    def test_orb_step_limit_and_sparse_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout(root)
+            (root / "complete").touch()
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+            cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
+            for extra, steps, stride in (
+                ([], 60, 1),
+                (["--tracking-steps", "20", "--stride", "8"], 20, 8),
+            ):
+                subprocess.run(
+                    cmd + extra, cwd=root, env=env, check=True, capture_output=True, timeout=8
+                )
+                args = (root / "mapper-args").read_text().split()
+                for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
+                    self.assertEqual(args[args.index(flag) + 1], str(expected))
+            for flag in ("--stride", "--tracking-steps"):
+                invalid = subprocess.run(cmd + [flag, "0"], cwd=root, env=env, capture_output=True)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn(b"positive integer", invalid.stderr)
+
     def test_report_and_viewer_lifetime(self):
         master, terminal = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, terminal)
-        headless = ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]
-        for options, interrupt in (([], False), ([], True), (headless, True)):
+        no_display = ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]
+        for options, interrupt in (([], False), ([], True), (no_display, True), (["--headless"], False)):
             with (
                 self.subTest(options=options, interrupt=interrupt),
                 tempfile.TemporaryDirectory() as directory,
@@ -299,7 +324,7 @@ esac
                 if not interrupt:
                     (root / "complete").touch()
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
-                env["DISPLAY"] = "" if options else ":0"
+                env["DISPLAY"] = "" if options == no_display else ":0"
                 env.pop("WAYLAND_DISPLAY", None)
                 env.pop("TORCH_CUDA_ARCH_LIST", None)
                 if options:
@@ -344,7 +369,9 @@ esac
                 self.assertEqual(process.returncode, 130 if interrupt else 0, log)
                 progress = "plain" if options else "tty"
                 self.assertEqual((root / "progress").read_text().splitlines(), [progress] * 2)
-                self.assertEqual((root / "published").exists(), not options)
+                self.assertEqual((root / "published").exists(), "--no-ros" not in options)
+                self.assertEqual((root / "viewer-build").exists(), expect_viewer)
+                self.assertEqual((root / "url").exists(), expect_viewer)
                 self.assertEqual((root / "opened").exists(), expect_viewer)
                 bundle = next((root / "output/validation").iterdir())
                 self.assertIn("check diagnostic", (bundle / "check.log").read_text())
@@ -354,7 +381,7 @@ esac
                 self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
                 self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
-                self.assertEqual(["--pull --no-cache" in b for b in builds], [bool(options)] * 2)
+                self.assertEqual(["--pull --no-cache" in b for b in builds], ["--fresh-build" in options] * 2)
                 arch = env.get("TORCH_CUDA_ARCH_LIST", "8.6")
                 self.assertIn(f"TORCH_CUDA_ARCH_LIST={arch} ", builds[1])
                 for expected in (

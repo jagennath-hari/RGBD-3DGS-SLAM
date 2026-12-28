@@ -143,6 +143,9 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
             "depth_backend",
             "motion_mode",
             "tracking_steps",
+            "revision",
+            "start",
+            "stride",
             "splatslam",
             "unidepth",
         )
@@ -179,7 +182,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     if stop():
         stamps = np.loadtxt(data / "rgb.txt", usecols=0, ndmin=1).tolist()
         rows = [{"timestamp": t} for t in paths["online"][1].tolist()]
-        audit.matching_prefix(rows, report, stamps)
+        stamps = audit.validated_stamps(rows, report, stamps)
         total = len(stamps)
         skipped["images"] = "Evaluation interrupted before image scoring"
     else:
@@ -258,15 +261,14 @@ def main():
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--export", action="store_true")
     args = parser.parse_args()
-    target = Path("/evaluation")
+    target = Path(os.environ.get("SPLATSLAM_EVALUATION_DIR", "/evaluation"))
     report = json.loads((args.run / "metrics.json").read_text())
     with tempfile.TemporaryDirectory(dir=target) as temp:
         dest = Path(temp)
         paths = export(args.run, dest, report)
         if args.all:
-            summary = evaluate(
-                args.run, dest, Path("/data"), report, paths, args.stride, stop=lambda: stopped
-            )
+            data = Path(os.environ.get("SPLATSLAM_DATA_DIR", "/data"))
+            summary = evaluate(args.run, dest, data, report, paths, args.stride, stop=lambda: stopped)
         else:
             summary = json.dumps(dict(frames=report["frames"], gaussians=report["gaussians"]))
         publish(dest, target)

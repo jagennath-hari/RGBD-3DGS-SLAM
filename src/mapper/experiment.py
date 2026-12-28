@@ -182,6 +182,8 @@ def train(args, run, report, output):
     timings = []
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
+    preview = os.environ.get("SPLATSLAM_PREVIEW")
+    preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -198,7 +200,7 @@ def train(args, run, report, output):
                 image=torch.from_numpy(rgb).cuda(),
                 depth_image=torch.from_numpy(depth).cuda()[..., None],
             )
-            camera, stats = tracker.update(mapper.model, stamp, intrinsics, batch)
+            camera, stats = tracker.update(mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth))
             pose = tracker.pose.tolist()
             tracked = time.perf_counter()
             if args.steps:
@@ -241,7 +243,8 @@ def train(args, run, report, output):
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
             report["unidepth_peak_allocated_mib"] = allocated / 2**20
-            if live_view:
+            progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
+            if live_view or (preview and progress_due):
                 try:
                     from live_map import publish
 
@@ -254,20 +257,23 @@ def train(args, run, report, output):
                         total_frames,
                         (i + 1) / (time.perf_counter() - start),
                         tracker.near_plane,
+                        preview=preview,
+                        preview_splats=preview_splats,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)
                     live_view = False
+                    preview = None
             if output:
                 from ros_output import write_update
 
                 write_update(output, entry, tracker.pose, mapper.model, total - free, before)
             i += 1
-            if total_frames and (i == 1 or i % 10 == 0):
+            if progress_due:
                 mapping_progress(i, total_frames, entry["gaussians"], start)
     if not valid_count(i, args.frames, interrupted):
         raise RuntimeError(f"Unexpected frame count {i}")
-    if total_frames and i > 1 and i % 10:
+    if total_frames and i > 1 and i % 10 and i != total_frames:
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
@@ -308,7 +314,7 @@ def main(output=None):
     parser.add_argument("--scheduled-pruning", action="store_true")
     parser.add_argument("--stable-projection", action="store_true")
     parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
-    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized", "raster"])
+    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized", "raster", "orb-pnp"])
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
@@ -348,7 +354,10 @@ def main(output=None):
     if args.keyframe_steps is None:
         args.keyframe_steps = 10 if args.joint_window else 150
     if args.tracking_steps is None:
-        args.tracking_steps = 100 if args.profile != "splatslam" else 12
+        if args.motion_prior == "orb-pnp":
+            args.tracking_steps = 60
+        else:
+            args.tracking_steps = 100 if args.profile != "splatslam" else 12
     if args.mapping_steps is None:
         args.mapping_steps = 1 if args.profile != "splatslam" else 4
     if min(args.tracking_steps, args.mapping_steps) < 1:
@@ -382,8 +391,9 @@ def main(output=None):
         "driver": subprocess.check_output(
             ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True
         ).splitlines()[0],
-        "nvcc": Path("/opt/venv/nvcc-version").read_text().splitlines()[-1],
+        "nvcc": (Path(sys.prefix) / "nvcc-version").read_text().splitlines()[-1],
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
+        "revision": os.environ.get("RGBD_SLAM_REVISION"),
         "splatslam": os.environ["SPLATSLAM_REVISION"],
         "unidepth": os.environ.get("UNIDEPTH_REVISION") or None,
     }
@@ -393,7 +403,8 @@ def main(output=None):
     report["sequence"] = sequence
     report["ros2"] = output is not None
     prefix = "fr3" if sequence == "fr3-office" else sequence
-    run = Path(tempfile.mkdtemp(prefix=f"{prefix}-online-", dir="/output"))
+    output_dir = os.environ.get("SPLATSLAM_OUTPUT_DIR", "/output")
+    run = Path(tempfile.mkdtemp(prefix=f"{prefix}-online-", dir=output_dir))
     print(f"Starting online mapping in {run}")
     with (run / "packages.txt").open("w") as packages:
         subprocess.run(["pip", "freeze", "--all"], check=True, stdout=packages)

@@ -228,7 +228,7 @@ def enable_tensorrt(model, profile):
         (inspect.getsource(MixedBlocks) + inspect.getsource(compile_engine)).encode()
         + repr(identity).encode()
     ).hexdigest()[:24]
-    cache = Path("/cache/tensorrt")
+    cache = Path(os.environ.get("XDG_CACHE_HOME", "/cache")) / "tensorrt"
     cache.mkdir(exist_ok=True)
     path = cache / f"vitl14-{profile}-{key}.plan"
     logger = trt.Logger(trt.Logger.WARNING)

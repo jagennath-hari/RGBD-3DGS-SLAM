@@ -9,7 +9,9 @@ from gaussian_splatting_slam.raster_tracking import FrozenMap
 
 
 @torch.no_grad()
-def publish(model, pose, entry, rgb, depth, total, fps, near_plane):
+def publish(
+    model, pose, entry, rgb, depth, total, fps, near_plane, *, preview=None, preview_splats=False
+):
     # Use the tracking renderer for the two sensor-view previews. No optimizer,
     # exposure fitting or changes to the model's projection buffers.
     scene = FrozenMap(
@@ -23,21 +25,9 @@ def publish(model, pose, entry, rgb, depth, total, fps, near_plane):
     )
     color, z, alpha = scene.render(pose.new_zeros(6), normalize=False)
     z = torch.where(alpha > 0.05, z / alpha.clamp_min(0.05), 0)
-    # SplatSLAM's RGB-D preset uses degree-zero color and scalar-first quaternions.
-    splats = torch.cat(
-        (
-            model.means,
-            scene.scales,
-            scene.quats,
-            (model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1),
-            scene.opacity,
-        ),
-        dim=1,
-    )
-    tmp = Path("/live/writing.npz")
-    np.savez(
-        tmp,
-        splats=splats.cpu().numpy(),
+    target = Path(preview) if preview else Path("/live/current.npz")
+    tmp = target.with_suffix(".tmp.npz")
+    data = dict(
         pose=pose.cpu().numpy(),
         intrinsics=entry["intrinsics"],
         stamp=entry["timestamp"],
@@ -51,4 +41,22 @@ def publish(model, pose, entry, rgb, depth, total, fps, near_plane):
         rendered=(255 * color.clamp(0, 1)).byte().cpu().numpy(),
         rendered_depth=z.cpu().numpy(),
     )
-    tmp.replace("/live/current.npz")
+    if preview:
+        data["gaussians"] = entry["gaussians"]
+    # Inline and Viser share one atomic snapshot. Only transfer the map to
+    # the CPU when a 3D viewer needs it.
+    if not preview or preview_splats:
+        # SplatSLAM's RGB-D preset uses degree-zero color and scalar-first quaternions.
+        splats = torch.cat(
+            (
+                model.means,
+                scene.scales,
+                scene.quats,
+                (model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1),
+                scene.opacity,
+            ),
+            dim=1,
+        )
+        data["splats"] = splats.cpu().numpy()
+    np.savez(tmp, **data)
+    tmp.replace(target)

@@ -29,8 +29,19 @@ jobs:
           python-version: "3.12"
       - name: Check Python and shell sources
         run: |
-          python -m compileall -q src scripts evaluation tests tools docker
-          shellcheck -x run.sh scripts/*.sh docker/camera/ros_entry.sh tests/*.sh tests/integration/*.sh
+          python -m compileall -q src scripts evaluation tests tools docker notebooks
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for name, gpu in (("kaggle", True), ("kaggle-results", False)):
+              notebook = Path("notebooks") / f"{name}.ipynb"
+              content = json.loads(notebook.read_text())
+              assert content["metadata"]["kaggle"]["isGpuEnabled"] is gpu, name
+              for cell in content["cells"]:
+                  if cell["cell_type"] == "code":
+                      compile("".join(cell["source"]), str(notebook), "exec")
+          PY
+          shellcheck -x run.sh scripts/*.sh notebooks/*.sh docker/camera/ros_entry.sh tests/*.sh tests/integration/*.sh
       - name: Test camera input, mapping outputs and viewer
         run: |
           python -m pip install --only-binary=:all: numpy==1.26.4 scipy==1.15.3 Pillow==11.3.0

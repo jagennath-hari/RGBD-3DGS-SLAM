@@ -1,4 +1,13 @@
-# RGBD-3DGS-SLAM
+<h1 align="center">RGBD-3DGS-SLAM</h1>
+
+<p align="center">
+  <a href="https://www.kaggle.com/code/hari4747/splatslam-interactive-3d-gaussian-reconstruction">
+    <img width="364" src="https://img.shields.io/badge/Kaggle-View%20results%20%28no%20GPU%29-00698F?style=for-the-badge&amp;logo=kaggle&amp;logoColor=20BEFF" alt="View results on Kaggle without a GPU">
+  </a>
+  <a href="https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam">
+    <img width="319" src="https://img.shields.io/badge/Kaggle-Run%20SLAM%20%28T4%20GPU%29-00698F?style=for-the-badge&amp;logo=kaggle&amp;logoColor=20BEFF" alt="Run SLAM on Kaggle with a T4 GPU">
+  </a>
+</p>
 
 Build a 3D Gaussian map and track the camera from **RGB images**.
 This project extends [Alessandro Potenza’s SplatSLAM](https://github.com/alepot55/SplatSLAM)
@@ -10,6 +19,25 @@ depth or poses for tracking or mapping.
 [![TUM FR3 Office time-lapse showing the growing Gaussian map, RGB, depth and camera paths](assets/splatslam-fr3-office.gif)](docs/splatslam-viewer.md)
 
 *TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
+
+## Kaggle notebooks
+
+| Notebook | Accelerator | What to do |
+|---|---|---|
+| [View FR1 Desk results](notebooks/kaggle-results.ipynb) | None | Open the notebook to see the recorded renders, trajectory and metrics. Download the [3D replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/FR1-Desk-77d1039.html), [report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/report.json) or [map](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/gaussians.ply) without running a cell. |
+| [Run SLAM end to end](notebooks/kaggle.ipynb) | T4 GPU | Enable **Internet** and choose **Run All** to track all 613 frames with ORB + PnP and up to 60 Gaussian pose updates per frame. |
+
+The recorded FR1 Desk run used 20 tracking steps. Import the GPU notebook
+above to run the current 60-step configuration.
+
+Interactive sessions request a temporary **public** Viser link. Click
+**Open live 3D viewer** to orbit the map or follow the camera. Anyone with the
+link can view the scene and download `report.json` and `gaussians.ply` after
+scoring. Stop the session to close the link.
+
+The inline preview refreshes every 10 frames. If Viser cannot connect, or
+you use a batch run, the notebook still shows the preview and provides
+both downloads in the last cell.
 
 ## Run the demo
 
@@ -31,10 +59,14 @@ Desk dataset, and prepares TensorRT for your GPU. Later runs reuse the cache.
 
 On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
 Drag to orbit or select **Follow camera**. Keep the tab open after the run
-to explore the map. Headless runs show progress in the terminal.
+to explore the map. Use `./run.sh --headless` to skip the viewer and get
+the same evaluation. The terminal prints the path to `report.json`.
 
 The default demo processes all 613 frames of FR1 Desk. To run the sequence
-shown above, use `./run.sh --sequence fr3-office`.
+shown above, use `./run.sh --sequence fr3-office`. Try FR2 Desk with
+[`./run.sh --sequence fr2-desk --motion-prior orb-pnp`](docs/orb-pnp.md).
+This prior allows up to 60 pose updates per tracked frame. Use
+`--tracking-steps 20` to reproduce the previous budget.
 
 Maps, trajectories and scores are saved under `output/validation/`. Press
 **Ctrl+C once** during mapping or scoring to save a partial report.

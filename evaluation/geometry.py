@@ -13,7 +13,7 @@ from . import audit, images, trajectory
 
 InsufficientSupport = trajectory.InsufficientSupport
 # Offline RGB-D reference cameras. Depth images are registered to the RGB sensor.
-# Parameters follow configs/rgbd/tum/{fr1_desk,fr2_xyz,fr3_office}.yaml in the reference.
+# Both Freiburg 2 sequences use the same RGB camera calibration.
 CAMERAS = {
     "fr1-desk": (
         (517.306408, 516.469215, 318.643040, 255.313989),
@@ -25,6 +25,7 @@ CAMERAS = {
     ),
     "fr3-office": ((535.4, 539.2, 320.1, 247.6), None),
 }
+CAMERAS["fr2-desk"] = CAMERAS["fr2-xyz"]
 DEPTH_SCALE = 5000.0
 TIME_LIMIT = 0.010
 GRID = 4

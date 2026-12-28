@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import io
 import json
+import os
 import signal
 from pathlib import Path
 import sys
@@ -40,7 +41,9 @@ class InterruptedEvaluationTest(unittest.TestCase):
     def test_rgb_index_only_accepts_an_exact_prefix_after_interruption(self):
         read = images.rgb_index
         self.assertEqual(len(read(self.folder, self.rows, self.report)), 4)
-        for change in ({"start": 1}, {"stride": 2}, {"interrupted": False}, {"interrupted": 1}):
+        selected = read(self.folder, self.rows, self.report | {"stride": 2})
+        self.assertEqual(selected, {0.0: "rgb/a.png", 2.0: "rgb/c.png"})
+        for change in ({"start": 1}, {"stride": 0}, {"interrupted": False}, {"interrupted": 1}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 read(self.folder, self.rows, self.report | change)
         with self.assertRaises(ValueError):
@@ -158,17 +161,12 @@ class InterruptedEvaluationTest(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
             return {"online": (None, np.arange(4, dtype=float), None)}
 
-        def redirect(path):
-            if path == "/evaluation":
-                return target
-            if path == "/data":
-                return self.folder
-            return Path(path)
-
         with (
             patch.dict(sys.modules, {"torch": torch}),
             patch.object(export, "export", fake_export),
-            patch.object(export, "Path", redirect),
+            patch.dict(
+                os.environ, SPLATSLAM_EVALUATION_DIR=str(target), SPLATSLAM_DATA_DIR=str(self.folder)
+            ),
             patch.object(sys, "argv", ["evaluate.py", str(self.folder), "--all"]),
             patch.object(sys, "stdout", io.StringIO()),
             patch.object(sys, "stderr", io.StringIO()),

@@ -36,12 +36,12 @@ applied to scoring and plots.
 
 The `all` action includes export. It requires the original `rgb.txt`, the
 corresponding `rgb/` images, GPU access and the mapper cache. A normal replay
-must match the full index. A replay stopped with Ctrl+C can be scored when
-`metrics.json` records `interrupted: true` and the saved frames match the index
-from row zero without gaps. Its report records frame coverage and lists any
-scores skipped for insufficient data. A debug frame limit alone does not
-qualify for partial scoring. The scorer reads sequence names from run metadata
-for TUM (`fr3-office`, `fr1-desk`, `fr2-xyz`). Archived runs
+must match every row selected at the recorded input stride. After Ctrl+C,
+the scorer accepts a prefix of that selection starting at row zero when
+`metrics.json` records `interrupted: true`. The report gives coverage of
+the selection and lists scores skipped for insufficient data. A debug frame limit
+alone does not qualify for partial scoring. The scorer reads sequence names from run metadata
+for TUM (`fr3-office`, `fr1-desk`, `fr2-desk`, `fr2-xyz`). Archived runs
 from before sequence selection default to `fr3-office`. Set `--data DIR`
 for a different parent containing the sequence folders. For a custom RGB
 sequence, point to its exact directory.
@@ -61,9 +61,10 @@ The directory also receives the following files.
 Existing files with different contents are never overwritten. Use
 `--output DIR` to select a fresh destination, separate from the dataset
 and run inputs. For a quicker check, set `--stride 10 --output "$run/preview"`.
-Stride subsamples image and geometry scoring only. It can change surface
-support and scores. Use stride one for comparisons. `--gpu N` selects
-the rendering device. `--cache DIR` selects a custom mapper cache.
+Here `--stride` subsamples image and geometry scoring only. It can change
+surface support and scores. Keep the scoring stride at one for comparisons.
+The replay stride in `metrics.json` determines which inputs were tracked.
+`--gpu N` selects the rendering device. `--cache DIR` selects a custom mapper cache.
 
 ## Reference data and interpretation
 
@@ -79,12 +80,15 @@ the rendering device. `--cache DIR` selects a custom mapper cache.
   invalid. Estimated poses and RGB timestamps must be strictly increasing.
   The evaluator fits one rigid transform per trajectory without changing
   scale, then scores absolute and relative pose errors. The 1- and
-  30-frame relative errors use original source frame intervals.
+  30-frame relative errors use original source frame intervals. At input
+  stride 8 there are no pairs at those lags. Use the [trajectory commands](orb-pnp.md)
+  with `--lags 8 32` to score relative motion at available intervals.
 - Geometry additionally requires registered TUM depth PNGs in `depth/`,
   an index `depth.txt`, and a supported reference camera. It is skipped
   for custom and live sequences. The standalone `geometry` action fails
   if these inputs are unavailable. The TUM scale is 5,000 units per metre.
-  FR1 desk and FR2 XYZ use distinct camera parameters and lens distortion.
+  FR2 Desk and FR2 XYZ share the [Freiburg 2 RGB calibration](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats).
+  FR1 Desk uses the Freiburg 1 calibration.
   For those sequences, the evaluator undistorts each sensor ray before
   backprojection and samples reference-camera renders at the corresponding
   pinhole coordinates. FR3 office uses rectified pinhole rays. These

@@ -13,27 +13,28 @@ def require(condition, problem):
         raise ValueError(problem)
 
 
-def matching_prefix(rows, report, stamps):
-    """Require ordered RGB coverage. Only an explicit interruption permits a prefix."""
+def validated_stamps(rows, report, stamps):
+    """Validate every recorded pose against the selection and return its full time grid."""
     interrupted = report.get("interrupted", False)
     require(type(interrupted) is bool, "Invalid interruption flag")
     # Legacy full MonoGS archives omit these two fields.
     start = report.get("start", None if interrupted else 0)
     stride = report.get("stride", None if interrupted else 1)
     require(
-        type(start) is int and start == 0 and type(stride) is int and stride == 1,
-        "Expected an RGB sequence starting at zero with stride one",
+        type(start) is int and start == 0 and type(stride) is int and stride > 0,
+        "Expected an RGB sequence starting at zero with a positive stride",
     )
+    require(
+        all(math.isfinite(t) for t in stamps) and all(a < b for a, b in zip(stamps, stamps[1:])),
+        "Expected finite increasing RGB timestamps",
+    )
+    stamps = stamps[::stride]
     frames = report.get("frames")
     require(
         type(frames) is int and 0 < frames == len(rows) <= len(stamps),
         "Invalid RGB frame count",
     )
     require(interrupted or frames == len(stamps), "Incomplete RGB sequence")
-    require(
-        all(math.isfinite(t) for t in stamps) and all(a < b for a, b in zip(stamps, stamps[1:])),
-        "Expected finite increasing RGB timestamps",
-    )
     for i, row in enumerate(rows):
         require(
             isinstance(row, dict)
@@ -43,7 +44,7 @@ def matching_prefix(rows, report, stamps):
             and row["timestamp"] == stamps[i],
             f"RGB mismatch at row {i}",
         )
-    return interrupted
+    return stamps
 
 
 def coverage_status(frames, total_frames, interrupted):
@@ -246,7 +247,7 @@ def audit_receipts(path, rows):
     }
 
 
-def verify(run, index, receipts=None):
+def verify(run, index, receipts=None, *, stride=1):
     stamps = [
         float(line.split()[0])
         for line in index.read_text().splitlines()
@@ -256,7 +257,9 @@ def verify(run, index, receipts=None):
     require("start" in report and "stride" in report, "Missing RGB selection settings")
     require(report["mapping_steps"] > 0 and report["tracking_steps"] > 0, "Invalid update budget")
     rows = [json.loads(line) for line in (run / "trajectory.jsonl").read_text().splitlines()]
-    interrupted = matching_prefix(rows, report, stamps)
+    require(report["stride"] == stride, "Replay stride differs from requested stride")
+    stamps = validated_stamps(rows, report, stamps)
+    interrupted = report.get("interrupted", False)
     if receipts:
         require(report.get("ros2"), "Expected ROS telemetry enabled")
     count = added = removed = unsupported = 0
@@ -298,7 +301,7 @@ def verify(run, index, receipts=None):
     require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
     enabled = report.get("motion_prior", not reference)
     mode = report.get("motion_mode", "last" if enabled else None)
-    require(mode in (None, "last", "smooth", "regularized", "raster"), "Unknown motion mode")
+    require(mode in (None, "last", "smooth", "regularized", "raster", "orb-pnp"), "Unknown motion mode")
     require(enabled is bool(mode) and (reference or mode == "last"), "Invalid motion mode")
     weight = report.get("motion_weight", 0.0)
     require(weight == (10.0 if mode == "regularized" else 0.0), "Unexpected motion penalty")
@@ -447,6 +450,7 @@ def verify(run, index, receipts=None):
                 median_pose_updates=median(refinements) if refinements else None,
                 frames=len(rows),
                 **coverage_status(len(rows), len(stamps), interrupted),
+                stride=stride,
                 tracked=len(losses),
                 updates=report["steps"],
                 mapping_views=renders if reference else updates,
@@ -479,5 +483,6 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("rgb_index", type=Path)
     parser.add_argument("--ros-receipts", type=Path)
+    parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
-    verify(args.run, args.rgb_index, args.ros_receipts)
+    verify(args.run, args.rgb_index, args.ros_receipts, stride=args.stride)

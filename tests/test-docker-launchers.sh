@@ -5,6 +5,9 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export PATH="$work:$PATH" DOCKER_LOG="$work/log"
+check_launcher_option() {
+    awk -v key="$1" -v value="$2" 'prev == key && $0 == value {found=1} {prev=$0} END {exit !found}' "$DOCKER_LOG"
+}
 cat > "$work/docker" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -75,7 +78,7 @@ done
 : > "$DOCKER_LOG"
 # ROS input must not mount any dataset, even if --data is supplied.
 ROS_DOMAIN_ID=57 "$launcher" "${paths[@]}" --rgb-topic /camera/color --frames 12 --motion-prior smooth
-grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq smooth
+check_launcher_option --motion-prior smooth
 for arg in SPLATSLAM_SEQUENCE=live SPLATSLAM_RGB_TOPIC=/camera/color splatslam-rgbd ros_output.py; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
@@ -103,7 +106,7 @@ grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
 if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
-for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
     mkdir -p "$seq/rgb" "$seq/depth"
@@ -114,16 +117,26 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freibu
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
-: > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior raster
-grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq raster
+for prior in raster orb-pnp; do
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior"
+    expected=100
+    if [[ $prior == orb-pnp ]]; then expected=60; fi
+    check_launcher_option --tracking-steps "$expected"
+    check_launcher_option --stride 1
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior" --stride 8 --tracking-steps 35
+    check_launcher_option --motion-prior "$prior"
+    check_launcher_option --tracking-steps 35
+    check_launcher_option --stride 8
+done
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd
 for arg in "${options[@]}" --fixed-camera FIXED_CAMERA=1 splatslam-rgbd; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
 if grep -Eqi 'monogs|groundtruth|depth.txt|/depth:|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 for pair in "--profile splatslam-rgbd" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 10"; do
-    grep -Fx -A1 -- "${pair% *}" "$DOCKER_LOG" | grep -Fxq -- "${pair#* }"
+    check_launcher_option "${pair% *}" "${pair#* }"
 done
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --profile splatslam-window "${options[@]}"
@@ -136,21 +149,21 @@ grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --tracking-steps 22 --profile splatslam-keyframes --keyframe-steps 6
-grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 22
-grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 6
+check_launcher_option --tracking-steps 22
+check_launcher_option --keyframe-steps 6
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --profile splatslam-window
 grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
-grep -Fx -A1 -- --profile "$DOCKER_LOG" | grep -Fxq splatslam-window
-grep -Fx -A1 -- --keyframe-steps "$DOCKER_LOG" | grep -Fxq 10
-grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 8
+check_launcher_option --profile splatslam-window
+check_launcher_option --keyframe-steps 10
+check_launcher_option --seed-spacing 8
 if grep -Fxq -- --motion-prior "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --motion-prior regularized --profile splatslam-window --rotation-keyframes --seed-spacing 6
 grep -Fxq -- --rotation-keyframes "$DOCKER_LOG"
-grep -Fx -A1 -- --seed-spacing "$DOCKER_LOG" | grep -Fxq 6
-grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq regularized
+check_launcher_option --seed-spacing 6
+check_launcher_option --motion-prior regularized
 [[ $(grep -Fxc -- --motion-prior "$DOCKER_LOG") == 1 ]]
 [[ $(grep -Fxc -- --stride "$DOCKER_LOG") == 2 ]]
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi

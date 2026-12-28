@@ -4,7 +4,8 @@
 
 The demo (`./run.sh`) defaults to FR1 Desk with 613 frames. The standalone
 launcher (`./scripts/start-splatslam.sh`) defaults to FR3 Office with 2,585 frames.
-Both process the full sequence unless you select a subset in the standalone launcher.
+Both process every frame by default and accept `--stride` and `--tracking-steps`.
+Use the standalone launcher for `--start` and `--frames`.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
@@ -14,7 +15,7 @@ Both process the full sequence unless you select a subset in the standalone laun
 | `--profile` | `splatslam-rgbd` with ROS, `splatslam` otherwise | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
 | `--exposure` | On in `splatslam-rgbd` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `splatslam-window`. |
 | `--local-ba` | On in `splatslam-rgbd` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `splatslam-window`. |
-| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. With `splatslam-rgbd`, those three choices are live-only. Both replay and live tracking support `raster`, which searches coarse Gaussian renders for gaps of at least 1/15 s and allows earlier keyframe checks. |
+| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. With `splatslam-rgbd`, those three choices are live-only. Replay and live tracking support `raster` for coarse Gaussian pose search after gaps of at least 1/15 s, and [`orb-pnp`](orb-pnp.md) for feature-based initialization. Both allow earlier keyframe checks after gaps. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
 | `--near-plane` | 0.01 | Tracking cutoff in metres. Use 0.2 to match MonoGS. |
@@ -23,7 +24,7 @@ Both process the full sequence unless you select a subset in the standalone laun
 | `--densify` | Off | Use accumulated RGB-D screen gradients to clone small Gaussians and split large ones. |
 | `--raster-overlap` | Off | Use per-Gaussian contributions to decide keyframe overlap and eviction. |
 | `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
-| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Defaults to 100 for all three keyframe profiles. |
+| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` and 100 otherwise. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In all three keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
 | `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for either joint profile or 150 for `splatslam-keyframes`. Must cover `--mapping-steps`. |

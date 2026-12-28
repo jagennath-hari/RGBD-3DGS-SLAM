@@ -12,8 +12,6 @@ if package.version != "0.1.3":
 path = package.locate_file("gsplat/utils.py")
 source = path.read_text()
 original = "    tile_bins = get_tile_bin_edges(num_intersects, isect_ids_sorted)"
-if source.count(original) != 1:
-    raise RuntimeError("Unexpected gsplat binning code")
 replacement = """    num_tiles = tile_bounds[0] * tile_bounds[1]
     if num_intersects < num_tiles:
         ids = isect_ids_sorted >> 32
@@ -22,4 +20,10 @@ replacement = """    num_tiles = tile_bounds[0] * tile_bounds[1]
         tile_bins = torch.stack((edges[:-1], edges[1:]), dim=1)
     else:
         tile_bins = get_tile_bin_edges(num_intersects, isect_ids_sorted)"""
-path.write_text(source.replace(original, replacement))
+if replacement not in source:
+    if source.count(original) != 1:
+        raise RuntimeError("Unexpected gsplat binning code")
+    # Replace the installed file without modifying uv's hard-linked wheel cache.
+    patched = path.with_suffix(".tmp")
+    patched.write_text(source.replace(original, replacement))
+    patched.replace(path)

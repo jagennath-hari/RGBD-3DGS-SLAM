@@ -10,7 +10,10 @@ info_topic=
 depth_topic=
 rgb_topic=
 ros=(--ros)
+headless=0
 prior=()
+tracking=()
+stride=1
 build=()
 while (($#)); do
     case "$1" in
@@ -25,9 +28,14 @@ while (($#)); do
             esac
             inputs+=("$1" "$2"); shift 2 ;;
         --fresh-build) build=(--fresh-build); shift ;;
+        --headless) headless=1; shift ;;
+        --tracking-steps|--stride)
+            [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || fail "$1 requires a positive integer"
+            if [[ $1 == --stride ]]; then stride=$2; else tracking=(--tracking-steps "$2"); fi
+            shift 2 ;;
         --motion-prior)
-            [[ ${2:-} == raster ]] || fail 'Validation supports --motion-prior raster'
-            prior=(--motion-prior raster); shift 2 ;;
+            [[ ${2:-} == raster || ${2:-} == orb-pnp ]] || fail 'Choose raster or orb-pnp'
+            prior=(--motion-prior "$2"); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
@@ -42,11 +50,14 @@ Optionally supply --camera-info-topic and/or --depth-topic for registered
 640x480 RGB-D. Use --depth-scale for a custom metres-per-unit multiplier.
 
 Optional settings
-  --sequence NAME      fr1-desk, fr3-office or fr2-xyz
+  --sequence NAME      fr1-desk, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
+  --headless           Skip the viewer and keep the full dataset report
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior raster  Test additional pose hypotheses
+  --motion-prior NAME  Initialize with raster (up to 100 pose updates) or orb-pnp (60)
+  --tracking-steps N   Override the maximum pose updates per tracked frame
+  --stride N           Replay every Nth RGB image (default 1)
 HELP
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
@@ -55,6 +66,7 @@ done
 [[ $gpu =~ ^[0-9]+$ ]] || fail 'Use a numeric GPU index'
 if ((${#inputs[@]})); then
     [[ -n $rgb_topic && -z $sequence && ${#ros[@]} == 1 ]] || fail 'Use --rgb-topic without --sequence or --no-ros for live inputs'
+    [[ $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
     sequence=live
     folder=
 else
@@ -92,7 +104,7 @@ observer=
 viewer=
 live_dir=
 unset SPLATSLAM_LIVE_DIR
-# shellcheck disable=SC2317  # Invoked through the EXIT trap.
+# shellcheck disable=SC2317,SC2329  # Invoked through the EXIT trap.
 cleanup() {
     if [[ -n $live_dir ]]; then
         # The browser server keeps the final scene in memory after the replay.
@@ -113,6 +125,10 @@ cleanup() {
 trap cleanup EXIT
 
 open_dashboard() {
+    if ((headless)); then
+        echo 'Headless mode. Using terminal progress.'
+        return
+    fi
     if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
         echo 'No desktop detected. Using terminal progress.'
         return
@@ -178,7 +194,7 @@ stage_error() {
     tail -n 15 "$1" >&2
     fail "Stage failed. See $1"
 }
-launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu")
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}")
 if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard
@@ -194,7 +210,7 @@ fi
 export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
 echo 'Preparing Docker images and UniDepthV2 ...'
 "${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
-audit=()
+audit=(--stride "$stride")
 if ((${#ros[@]})) || [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     mkdir -p data
     ensure_replay_rgb "$root/data" "$folder"
@@ -210,12 +226,12 @@ if ((${#ros[@]})); then
         --entrypoint bash "$depth_image" ros_entry.sh /observer.py \
         > "$bundle/ros-receipts.csv" &
     observer=$!
-    audit=(--ros-receipts "$bundle/ros-receipts.csv")
+    audit+=(--ros-receipts "$bundle/ros-receipts.csv")
 fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
 echo "Starting $sequence. Initializing the map from the first RGB frames ..."
-"${launcher[@]}" --sequence "$sequence" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"
