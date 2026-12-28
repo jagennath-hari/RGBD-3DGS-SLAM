@@ -17,9 +17,14 @@ Import [kaggle.ipynb](notebooks/kaggle.ipynb) into Kaggle, select a **T4 GPU**,
 enable **Internet** and choose **Run All**. The notebook tracks all 613 FR1 Desk
 frames with ORB + PnP and up to 20 Gaussian pose updates per frame.
 
-The inline preview compares RGB and UniDepthV2 depth with the Gaussian map
-renders and shows the estimated XY path, FPS and losses. It refreshes every
-10 frames. Download `report.json` from the last cell after scoring.
+Interactive Kaggle runs request a temporary **public** Viser link. Click
+**Open live 3D viewer** to orbit the map or follow the camera. Anyone with the
+link can view the scene and download `report.json` and `gaussians.ply` after
+scoring. Stop the session to close the link.
+
+The inline preview refreshes every 10 frames. If Viser cannot connect, or
+you use a batch run, the notebook still shows the preview and provides
+both downloads in the last cell.
 
 ## Run the demo
 
