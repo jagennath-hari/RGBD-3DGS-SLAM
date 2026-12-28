@@ -12,6 +12,7 @@ and refines recent camera poses together with the map.
 | Adjust tracking, mapping and keyframes | [Mapping options](mapping.md) |
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
+| Compare 20 and 60 tracking steps | [ORB + PnP on four TUM sequences](orb-pnp.md) |
 | Compare tracking speed, accuracy and reconstruction | [Three TUM sequences and MonoGS](tum-comparison.md) |
 
 ## Common commands
@@ -20,6 +21,7 @@ Run these from the repository root after the demo has initialized the submodules
 
 ```bash
 # Run another full sequence with the browser viewer and scoring
+./run.sh --sequence fr2-desk --motion-prior orb-pnp
 ./run.sh --sequence fr2-xyz
 ./run.sh --sequence fr3-office
 

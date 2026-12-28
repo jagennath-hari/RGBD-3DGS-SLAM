@@ -7,9 +7,9 @@ keeps its original tracking settings.
 
 For a full FR1 Desk replay with the experimental prior and an offline
 `report.json`, run `./run.sh --headless --motion-prior orb-pnp`. This keeps
-all 613 frames and allows up to 20 tracking steps per frame after the first.
+all 613 frames and allows up to 60 tracking steps per frame after the first.
 The default tracker and raster prior keep their 100-step budgets. To override
-the budget, pass `--tracking-steps N` to `scripts/start-splatslam.sh`.
+the budget, pass `--tracking-steps N` to `./run.sh` or `scripts/start-splatslam.sh`.
 
 For each new pair, the initializer matches ORB descriptors with a Hamming
 distance ratio test. It back-projects features using the previous frame's
@@ -22,7 +22,61 @@ When PnP fails, the tracker uses a coarse raster search for gaps of at least
 1/15 s and the previous pose for shorter gaps. The trajectory records
 `pnp_used` and `pnp_inliers` after the first frame.
 
-## Comparison protocol
+## Tracking budget with dropped frames
+
+To compare both budgets on FR2 Desk, run the commands below on the same GPU.
+Use the same commands with `fr1-desk`, `fr2-xyz` or `fr3-office` for the other sequences.
+
+```bash
+./run.sh --headless --no-ros --sequence fr2-desk --motion-prior orb-pnp --stride 8 --tracking-steps 20
+./run.sh --headless --no-ros --sequence fr2-desk --motion-prior orb-pnp --stride 8
+```
+
+Both runs take every eighth RGB frame starting at row zero and continue to the
+end of the index. Omit `--stride 8` to process every frame. The second run
+uses the 60-step limit. Refinement can stop early when the pose converges.
+
+### Benchmark
+
+One run per setting at [`ee502e9`](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/ee502e9580257412a32494194ec3e7843af750bc)
+on two RTX A6000s, with each pair on the same GPU. Runs used the same RGB
+timestamps, UniDepthV2 TensorRT engine, fixed predicted intrinsics, mapping
+settings and seed (42). ROS and the viewer were off. Both budgets used the
+entire stride-8 selection. Small differences can reflect run-to-run variation.
+
+| Sequence | Limit | Poses scored / frames mapped | ATE (cm) | ARE (°) | PSNR (dB) | Loop FPS | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fr1-desk | 20 | 77 / 77 | 3.75 | 1.77 | 19.13 | 1.85 | 2517 |
+| fr1-desk | 60 | 77 / 77 | 3.79 | 1.90 | 19.09 | 1.53 | 2517 |
+| fr2-desk | 20 | 284 / 371 | 18.91 | 6.41 | 17.65 | 3.46 | 2944 |
+| fr2-desk | 60 | 284 / 371 | 1.99 | 1.29 | 20.61 | 2.85 | 2944 |
+| fr2-xyz | 20 | 459 / 459 | 2.15 | 1.48 | 16.12 | 5.04 | 2517 |
+| fr2-xyz | 60 | 459 / 459 | 2.05 | 1.40 | 15.95 | 3.88 | 2521 |
+| fr3-office | 20 | 323 / 324 | 11.10 | 2.17 | 18.56 | 2.98 | 2944 |
+| fr3-office | 60 | 323 / 324 | 11.63 | 2.31 | 18.04 | 2.44 | 2936 |
+
+ATE and ARE are RMSE on the final trajectory after rigid SE(3) alignment,
+with scale fixed. The evaluator excluded 87 FR2 Desk poses spanning reference
+gaps over 100 ms and one FR3 Office pose outside the reference interval.
+PSNR covers every selected RGB image, including keyframes. Loop FPS includes
+initialization and input wait, excluding builds and offline scoring. Peak
+memory is sampled device usage during mapping, including display processes.
+FR1 Desk and FR2 XYZ ran on GPU 0. FR2 Desk and FR3 Office ran on GPU 1.
+
+On FR2 Desk, the 60-step limit reduced final ATE by **89.5%** and raised
+PSNR by 2.96 dB. PnP succeeded on all 370 pairs at both limits, so match
+failure alone would not have identified this case. The median number of
+updates rose from 20 to 57. The higher limit reduced throughput on all
+four sequences. FR1 Desk and FR3 Office had slightly higher final ATE
+at 60 steps. Use the 20-step override when throughput is the priority.
+
+For a separate check at stride 1, the 60-step configuration mapped and
+scored all 613 FR1 Desk frames on GPU 0. Final ATE was 3.70 cm, ARE 2.52°,
+PSNR 17.84 dB, throughput 3.63 FPS and sampled peak memory 2,523 MiB.
+This was a Docker run on the A6000. The Kaggle notebook uses the same
+tracking budget and still needs a T4 run at this revision.
+
+## Earlier comparison with the raster prior
 
 Use the same GPU for both methods on each sequence, with the `splatslam-rgbd`
 profile, UniDepthV2 depth and intrinsics, and a budget of 20 tracking steps.
@@ -46,8 +100,8 @@ Stride 8 describes sample spacing, not the measured processing speed.
 
 For trajectory scoring, set `run` to the saved run directory on the host.
 Use the corresponding reference file for FR3 Office. These commands require
-NumPy and SciPy. The sparse runs use trajectory scoring separately from the
-full-frame validation report.
+NumPy and SciPy. These commands score just the trajectory. The launcher now also
+supports complete reports at stride 8.
 
 ```bash
 gt=data/rgbd_dataset_freiburg1_desk/groundtruth.txt
@@ -55,7 +109,7 @@ python3 -m evaluation.trajectory "$run" "$gt" --lags 8 32
 python3 -m evaluation.trajectory "$run" "$gt" --lags 8 32 --final
 ```
 
-## Stride 8 results
+### Earlier stride 8 results
 
 Two complete trials per row on RTX A6000 GPUs, with a matched GPU for
 each pair. Both methods used the TensorRT encoder and SplatSLAM

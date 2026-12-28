@@ -71,8 +71,8 @@ the following steps.
    test keep the whole downloaded TUM directory, including the references.
 
 FR1 Desk is the default and shortest supported sequence with **613 RGB frames**.
-The other options are `--sequence fr3-office` and
-`--sequence fr2-xyz`. Validation includes ROS 2 and a separate CPU subscriber.
+The other options are `--sequence fr2-desk`, `--sequence fr2-xyz` and
+`--sequence fr3-office`. Validation includes ROS 2 and a separate CPU subscriber.
 Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
 rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
@@ -81,7 +81,10 @@ See [TUM results](tum-comparison.md) for the separate MonoGS comparison. The opt
 `--motion-prior raster` tests pose hypotheses with downsampled RGB-D
 renders when successive timestamps are at least 1/15 second apart.
 The experimental [`--motion-prior orb-pnp`](orb-pnp.md) uses matched
-features and predicted depth to initialize Gaussian tracking.
+features and predicted depth to initialize Gaussian tracking. Its maximum
+is 60 pose updates per tracked frame. Override it with `--tracking-steps N`.
+Use `--stride 8` to test dropped frames. The audit checks every selected
+timestamp, starting at RGB row zero. Coverage refers to the selected rows.
 The standard benchmark leaves the motion prior off.
 
 ## Stop early and keep the metrics

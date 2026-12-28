@@ -25,9 +25,12 @@ depth or poses for tracking or mapping.
 | Notebook | Accelerator | What to do |
 |---|---|---|
 | [View FR1 Desk results](notebooks/kaggle-results.ipynb) | None | Open the notebook to see the recorded renders, trajectory and metrics. Download the [3D replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/FR1-Desk-77d1039.html), [report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/report.json) or [map](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/gaussians.ply) without running a cell. |
-| [Run SLAM end to end](notebooks/kaggle.ipynb) | T4 GPU | Enable **Internet** and choose **Run All** to track all 613 frames with ORB + PnP and up to 20 Gaussian pose updates per frame. |
+| [Run SLAM end to end](notebooks/kaggle.ipynb) | T4 GPU | Enable **Internet** and choose **Run All** to track all 613 frames with ORB + PnP and up to 60 Gaussian pose updates per frame. |
 
-The GPU notebook requests a temporary **public** Viser link in interactive sessions. Click
+The recorded FR1 Desk run used 20 tracking steps. Import the GPU notebook
+above to run the current 60-step configuration.
+
+Interactive sessions request a temporary **public** Viser link. Click
 **Open live 3D viewer** to orbit the map or follow the camera. Anyone with the
 link can view the scene and download `report.json` and `gaussians.ply` after
 scoring. Stop the session to close the link.
@@ -60,7 +63,10 @@ to explore the map. Use `./run.sh --headless` to skip the viewer and get
 the same evaluation. The terminal prints the path to `report.json`.
 
 The default demo processes all 613 frames of FR1 Desk. To run the sequence
-shown above, use `./run.sh --sequence fr3-office`.
+shown above, use `./run.sh --sequence fr3-office`. Try FR2 Desk with
+[`./run.sh --sequence fr2-desk --motion-prior orb-pnp`](docs/orb-pnp.md).
+This prior allows up to 60 pose updates per tracked frame. Use
+`--tracking-steps 20` to reproduce the previous budget.
 
 Maps, trajectories and scores are saved under `output/validation/`. Press
 **Ctrl+C once** during mapping or scoring to save a partial report.

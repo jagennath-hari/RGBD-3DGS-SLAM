@@ -308,7 +308,7 @@ class TrackingChecks(unittest.TestCase):
             self.assertEqual(prior.update(frame, depth, self.intrinsics), (None, 0))
 
     def test_orb_prior_always_refines_and_falls_back_by_interval(self):
-        tracker = MapTracker(20, keyframe_mode=True, motion_prior="orb-pnp")
+        tracker = MapTracker(60, keyframe_mode=True, motion_prior="orb-pnp")
         delta = np.eye(4)
         delta[0, 3] = 0.1
         fallback = self.pose.clone()
@@ -327,7 +327,7 @@ class TrackingChecks(unittest.TestCase):
             seeds = (self.pose.new_tensor(delta), self.pose, fallback)
             for call, expected in zip(refine.call_args_list, seeds):
                 torch.testing.assert_close(call.args[1], expected)
-                self.assertEqual(call.args[4], 20)
+                self.assertEqual(call.args[4], 60)
 
     def test_joint_update_matches_sum_of_view_gradients(self):
         mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=2, joint_window=True)

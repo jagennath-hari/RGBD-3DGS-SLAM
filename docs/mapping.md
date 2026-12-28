@@ -4,7 +4,8 @@
 
 The demo (`./run.sh`) defaults to FR1 Desk with 613 frames. The standalone
 launcher (`./scripts/start-splatslam.sh`) defaults to FR3 Office with 2,585 frames.
-Both process the full sequence unless you select a subset in the standalone launcher.
+Both process every frame by default and accept `--stride` and `--tracking-steps`.
+Use the standalone launcher for `--start` and `--frames`.
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
@@ -23,7 +24,7 @@ Both process the full sequence unless you select a subset in the standalone laun
 | `--densify` | Off | Use accumulated RGB-D screen gradients to clone small Gaussians and split large ones. |
 | `--raster-overlap` | Off | Use per-Gaussian contributions to decide keyframe overlap and eviction. |
 | `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
-| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 20 with `orb-pnp` and 100 otherwise. |
+| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` and 100 otherwise. |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In all three keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
 | `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for either joint profile or 150 for `splatslam-keyframes`. Must cover `--mapping-steps`. |

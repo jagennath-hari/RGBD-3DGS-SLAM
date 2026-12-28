@@ -152,6 +152,7 @@ JSON
         done
         read -r frame
         [[ $frame == frame ]]
+        echo "$*" > mapper-args
         touch mapping
         read -r end
         [[ $end == interrupted || $end == complete ]]
@@ -284,6 +285,28 @@ esac
             self.assertIn("Saved live map", log)
             self.assertFalse((root / "UniDepth").exists())
             self.assertFalse((root / "data").exists())
+
+    def test_orb_step_limit_and_sparse_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout(root)
+            (root / "complete").touch()
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
+            cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
+            for extra, steps, stride in (
+                ([], 60, 1),
+                (["--tracking-steps", "20", "--stride", "8"], 20, 8),
+            ):
+                subprocess.run(
+                    cmd + extra, cwd=root, env=env, check=True, capture_output=True, timeout=8
+                )
+                args = (root / "mapper-args").read_text().split()
+                for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
+                    self.assertEqual(args[args.index(flag) + 1], str(expected))
+            for flag in ("--stride", "--tracking-steps"):
+                invalid = subprocess.run(cmd + [flag, "0"], cwd=root, env=env, capture_output=True)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn(b"positive integer", invalid.stderr)
 
     def test_report_and_viewer_lifetime(self):
         master, terminal = pty.openpty()
