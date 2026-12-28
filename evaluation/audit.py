@@ -298,7 +298,7 @@ def verify(run, index, receipts=None):
     require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
     enabled = report.get("motion_prior", not reference)
     mode = report.get("motion_mode", "last" if enabled else None)
-    require(mode in (None, "last", "smooth", "regularized", "raster"), "Unknown motion mode")
+    require(mode in (None, "last", "smooth", "regularized", "raster", "orb-pnp"), "Unknown motion mode")
     require(enabled is bool(mode) and (reference or mode == "last"), "Invalid motion mode")
     weight = report.get("motion_weight", 0.0)
     require(weight == (10.0 if mode == "regularized" else 0.0), "Unexpected motion penalty")

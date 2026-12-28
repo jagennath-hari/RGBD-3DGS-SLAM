@@ -114,9 +114,13 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freibu
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
-: > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior raster
-grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq raster
+for prior in raster orb-pnp; do
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior" --stride 8 --tracking-steps 20
+    grep -Fx -A1 -- --motion-prior "$DOCKER_LOG" | grep -Fxq "$prior"
+    grep -Fx -A1 -- --tracking-steps "$DOCKER_LOG" | grep -Fxq 20
+    grep -Fx -A1 -- --stride "$DOCKER_LOG" | grep -Fxq 8
+done
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd

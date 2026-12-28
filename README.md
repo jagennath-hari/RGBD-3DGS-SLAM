@@ -31,7 +31,8 @@ Desk dataset, and prepares TensorRT for your GPU. Later runs reuse the cache.
 
 On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
 Drag to orbit or select **Follow camera**. Keep the tab open after the run
-to explore the map. Headless runs show progress in the terminal.
+to explore the map. Use `./run.sh --headless` to skip the viewer and get
+the same evaluation. The terminal prints the path to `report.json`.
 
 The default demo processes all 613 frames of FR1 Desk. To run the sequence
 shown above, use `./run.sh --sequence fr3-office`.

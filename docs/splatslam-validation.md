@@ -26,6 +26,11 @@ A recursive clone checks out SplatSLAM and UniDepth at their pinned
 commits. If you skipped that option, `./run.sh` initializes missing
 submodules automatically.
 
+For a metrics-only run on any supported machine, use `./run.sh --headless`.
+This skips the viewer build, live map updates and browser launch. ROS 2,
+map export and offline evaluation stay enabled. Share the `evaluation/report.json`
+file printed at the end. Check that the run completed all 613 frames for FR1 Desk.
+
 The first run downloads build dependencies, UniDepthV2 weights and missing
 TUM data, compiles the CUDA extensions and builds a local TensorRT engine.
 The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
@@ -75,6 +80,8 @@ publishing and observation. The mapping input stays RGB-only.
 See [TUM results](tum-comparison.md) for the separate MonoGS comparison. The optional
 `--motion-prior raster` tests pose hypotheses with downsampled RGB-D
 renders when successive timestamps are at least 1/15 second apart.
+The experimental [`--motion-prior orb-pnp`](orb-pnp.md) uses matched
+features and predicted depth to initialize Gaussian tracking.
 The standard benchmark leaves the motion prior off.
 
 ## Stop early and keep the metrics

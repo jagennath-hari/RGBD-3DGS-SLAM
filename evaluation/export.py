@@ -143,6 +143,9 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
             "depth_backend",
             "motion_mode",
             "tracking_steps",
+            "revision",
+            "start",
+            "stride",
             "splatslam",
             "unidepth",
         )

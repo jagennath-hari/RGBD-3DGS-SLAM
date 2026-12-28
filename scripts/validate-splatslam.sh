@@ -10,6 +10,7 @@ info_topic=
 depth_topic=
 rgb_topic=
 ros=(--ros)
+headless=0
 prior=()
 build=()
 while (($#)); do
@@ -25,9 +26,10 @@ while (($#)); do
             esac
             inputs+=("$1" "$2"); shift 2 ;;
         --fresh-build) build=(--fresh-build); shift ;;
+        --headless) headless=1; shift ;;
         --motion-prior)
-            [[ ${2:-} == raster ]] || fail 'Validation supports --motion-prior raster'
-            prior=(--motion-prior raster); shift 2 ;;
+            [[ ${2:-} == raster || ${2:-} == orb-pnp ]] || fail 'Choose raster or orb-pnp'
+            prior=(--motion-prior "$2"); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
@@ -44,9 +46,10 @@ Optionally supply --camera-info-topic and/or --depth-topic for registered
 Optional settings
   --sequence NAME      fr1-desk, fr3-office or fr2-xyz
   --gpu N              Select another GPU
+  --headless           Skip the viewer and keep the full dataset report
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior raster  Test additional pose hypotheses
+  --motion-prior NAME  Initialize tracking with raster or orb-pnp
 HELP
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
@@ -113,6 +116,10 @@ cleanup() {
 trap cleanup EXIT
 
 open_dashboard() {
+    if ((headless)); then
+        echo 'Headless mode. Using terminal progress.'
+        return
+    fi
     if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
         echo 'No desktop detected. Using terminal progress.'
         return

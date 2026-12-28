@@ -1,0 +1,85 @@
+"""Optional frame-to-frame initialization in OpenCV camera coordinates."""
+
+import cv2
+import numpy as np
+
+
+MIN_INLIERS = 12
+
+
+def solve_motion(points, pixels, intrinsics):
+    """Estimate previous_from_current from previous 3D points and current pixels."""
+    fx, fy, cx, cy = intrinsics
+    camera = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
+    try:
+        ok, rotation, translation, indices = cv2.solvePnPRansac(
+            points,
+            pixels,
+            camera,
+            None,
+            iterationsCount=150,
+            reprojectionError=3.0,
+            confidence=0.999,
+            flags=cv2.SOLVEPNP_EPNP,
+        )
+        if not ok or indices is None:
+            return None, 0
+        count = len(indices)
+        if count < max(MIN_INLIERS, 0.25 * len(points)):
+            return None, count
+        keep = indices.ravel()
+        rotation, translation = cv2.solvePnPRefineLM(
+            points[keep], pixels[keep], camera, None, rotation, translation
+        )
+        matrix, _ = cv2.Rodrigues(rotation)
+    except cv2.error:
+        return None, 0
+
+    # PnP maps previous camera points into the current camera. Invert that
+    # transform before composing it with the last world_from_cv estimate.
+    delta = np.eye(4)
+    delta[:3, :3] = matrix.T
+    delta[:3, 3] = -matrix.T @ translation.ravel()
+    z = points[keep] @ matrix[2] + translation[2, 0]
+    if not np.isfinite(delta).all() or np.median(z) <= 0:
+        return None, count
+    return delta, count
+
+
+class OrbPnP:
+    def __init__(self, near_plane):
+        self.near_plane = near_plane
+        self.detector = cv2.ORB_create(nfeatures=2000, fastThreshold=10)
+        self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+        self.previous = None
+
+    def update(self, rgb, depth, intrinsics):
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        features, descriptors = self.detector.detectAndCompute(gray, None)
+        previous = self.previous
+        self.previous = None
+        if descriptors is None or len(features) < MIN_INLIERS:
+            return None, 0
+        pixels = cv2.KeyPoint_convert(features)
+        x, y = np.rint(pixels).astype(int).T
+        z = depth[y, x]
+        valid = np.isfinite(z) & (z > self.near_plane)
+        fx, fy, cx, cy = intrinsics
+        rays = (pixels[valid] - [cx, cy]) / [fx, fy]
+        points = np.column_stack((rays * z[valid, None], z[valid]))
+        # Cache only sparse observations, even if this pair fails to match.
+        if len(points) >= MIN_INLIERS:
+            self.previous = points, descriptors[valid]
+        if previous is None:
+            return None, 0
+
+        points, old_descriptors = previous
+        pairs = self.matcher.knnMatch(old_descriptors, descriptors, k=2)
+        matches = [a for a, b in pairs if a.distance < 0.75 * b.distance]
+        # Each current keypoint can contribute at most one inlier.
+        unique = {}
+        for match in sorted(matches, key=lambda m: m.distance):
+            unique.setdefault(match.trainIdx, match.queryIdx)
+        if len(unique) < MIN_INLIERS:
+            return None, 0
+        return solve_motion(points[list(unique.values())], pixels[list(unique)], intrinsics)

@@ -16,6 +16,7 @@ from gaussian_splatting_slam.raster_tracking import (
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from scipy.spatial.transform import Rotation
 
+from orb_pnp import OrbPnP, solve_motion
 from scene import MapTracker, make_view, predict_motion, raster_seed
 
 
@@ -280,6 +281,53 @@ class TrackingChecks(unittest.TestCase):
             self.assertEqual(seed.call_count, 2)
             self.assertIsNone(seed.call_args_list[0].args[2])
             self.assertAlmostEqual(seed.call_args_list[1].args[2][1], 0.1)
+
+    def test_pnp_inverts_relative_motion_with_outliers(self):
+        rng = np.random.default_rng(42)
+        points = rng.uniform([-0.5, -0.4, 1.5], [0.5, 0.4, 3.0], (100, 3))
+        rotation = Rotation.from_rotvec([0.05, -0.08, 0.03]).as_matrix()
+        translation = np.array([0.1, -0.02, 0.05])
+        current = points @ rotation.T + translation
+        pixels = current[:, :2] / current[:, 2:] * self.intrinsics[:2] + self.intrinsics[2:]
+        pixels[:20] += 50
+        delta, count = solve_motion(points, pixels, self.intrinsics)
+        self.assertGreaterEqual(count, 75)
+        np.testing.assert_allclose(delta[:3, :3], rotation.T, atol=1e-5)
+        np.testing.assert_allclose(delta[:3, 3], -rotation.T @ translation, atol=1e-5)
+
+    def test_orb_uses_previous_depth_and_clears_stale_features(self):
+        prior = OrbPnP(0.2)
+        rgb = self.batch["image"].cpu().numpy()
+        depth = self.batch["depth_image"][..., 0].cpu().numpy()
+        self.assertEqual(prior.update(rgb, depth, self.intrinsics), (None, 0))
+        shifted = np.roll(rgb, 8, axis=1)
+        delta, count = prior.update(shifted, np.zeros_like(depth), self.intrinsics)
+        self.assertGreater(count, 20)
+        self.assertAlmostEqual(delta[0, 3], -8 * 2 / self.intrinsics[0], delta=0.02)
+        for frame in (rgb, np.zeros_like(rgb), rgb):
+            self.assertEqual(prior.update(frame, depth, self.intrinsics), (None, 0))
+
+    def test_orb_prior_always_refines_and_falls_back_by_interval(self):
+        tracker = MapTracker(20, keyframe_mode=True, motion_prior="orb-pnp")
+        delta = np.eye(4)
+        delta[0, 3] = 0.1
+        fallback = self.pose.clone()
+        fallback[1, 3] = 0.2
+        guesses = [(None, 0), (delta, 50), (None, 0), (None, 0)]
+        with (
+            patch.object(tracker.orb, "update", side_effect=guesses),
+            patch("scene.raster_seed", return_value=fallback) as seed,
+            patch("scene.track_keyframe_rgbd", side_effect=lambda *a, **kw: (self.pose, {})) as refine,
+        ):
+            for stamp, used in ((0, None), (0.03, True), (0.06, False), (0.3, False)):
+                _, stats = tracker.update(None, stamp, self.intrinsics, self.batch)
+                self.assertIs(stats.get("pnp_used"), used)
+            self.assertEqual(seed.call_count, 1)
+            self.assertEqual(refine.call_count, 3)
+            seeds = (self.pose.new_tensor(delta), self.pose, fallback)
+            for call, expected in zip(refine.call_args_list, seeds):
+                torch.testing.assert_close(call.args[1], expected)
+                self.assertEqual(call.args[4], 20)
 
     def test_joint_update_matches_sum_of_view_gradients(self):
         mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=2, joint_window=True)

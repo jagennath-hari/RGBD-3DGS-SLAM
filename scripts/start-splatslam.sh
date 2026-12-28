@@ -27,7 +27,7 @@ Usage: scripts/start-splatslam.sh [options]
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  raster for wide RGB-D frame intervals. Keyframe/window profiles
+  --motion-prior NAME  raster or orb-pnp for RGB-D. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
@@ -128,7 +128,7 @@ while (($#)); do
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
-                        last|smooth|regularized|raster) prior=(--motion-prior "$2") ;;
+                        last|smooth|regularized|raster|orb-pnp) prior=(--motion-prior "$2") ;;
                         *) fail 'Unknown motion prior (see --help)' ;;
                     esac ;;
                 --profile) profile="$2" ;;
@@ -188,7 +188,7 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} == raster ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} == raster || ${prior[1]:-} == orb-pnp ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
@@ -285,7 +285,8 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
     fi
     # Capture both runtime streams in the validation log, after native Docker progress.
     exec 2>&1
-    map_rgbd+=(-e SPLATSLAM_VALIDATION=1)
+    read -r project_revision < "$SPLATSLAM_VALIDATION_DIR/revision.txt"
+    map_rgbd+=(-e SPLATSLAM_VALIDATION=1 -e "RGBD_SLAM_REVISION=$project_revision")
 elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     exec 2>&1
     if [[ $target != sensor ]]; then echo "Preparing UniDepthV2 weights ..."; fi
