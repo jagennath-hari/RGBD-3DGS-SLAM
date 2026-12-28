@@ -48,7 +48,7 @@ stage_error() {
 # Build TensorRT before the mapper occupies device memory.
 echo 'Preparing UniDepthV2 weights and the TensorRT engine ...'
 camera --check 2>&1 | progress check || stage_error check
-echo 'Mapping FR1 Desk with ORB + PnP and up to 20 Gaussian pose updates per frame ...'
+echo 'Mapping FR1 Desk with ORB + PnP and up to 60 Gaussian pose updates per frame ...'
 trap ':' INT
 {
     camera | SPLATSLAM_OUTPUT_DIR="$bundle" mapper src/mapper/experiment.py \

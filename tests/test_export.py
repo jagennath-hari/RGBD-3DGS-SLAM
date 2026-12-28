@@ -95,6 +95,7 @@ class ExportTest(unittest.TestCase):
 
         for sequence, folder in [
             ("fr1-desk", "freiburg1_desk"),
+            ("fr2-desk", "freiburg2_desk"),
             ("fr2-xyz", "freiburg2_xyz"),
             ("fr3-office", "freiburg3_long_office_household"),
             ("custom", "example"),

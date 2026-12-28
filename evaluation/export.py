@@ -182,7 +182,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     if stop():
         stamps = np.loadtxt(data / "rgb.txt", usecols=0, ndmin=1).tolist()
         rows = [{"timestamp": t} for t in paths["online"][1].tolist()]
-        audit.matching_prefix(rows, report, stamps)
+        stamps = audit.validated_stamps(rows, report, stamps)
         total = len(stamps)
         skipped["images"] = "Evaluation interrupted before image scoring"
     else:

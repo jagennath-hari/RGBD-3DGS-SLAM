@@ -21,7 +21,7 @@ Usage: scripts/start-splatslam.sh [options]
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
-  --tracking-steps N  Maximum pose updates (20 with orb-pnp, 100 for other
+  --tracking-steps N  Maximum pose updates (60 with orb-pnp, 100 for other
                       keyframe runs, 12 for the original splatslam profile)
   --profile NAME splatslam-rgbd (ROS default), splatslam (legacy replay default), splatslam-keyframes or splatslam-window
   --exposure     Fit per-camera RGB gain and bias in splatslam-window
@@ -43,7 +43,7 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk or fr2-xyz
+  --sequence NAME   fr3-office (default), fr1-desk, fr2-desk or fr2-xyz
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
@@ -198,7 +198,7 @@ case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
         camera=(--fixed-camera)
         if [[ ${prior[1]:-} == orb-pnp ]]; then
-            tracking_steps=${tracking_steps:-20}
+            tracking_steps=${tracking_steps:-60}
         else
             tracking_steps=${tracking_steps:-100}
         fi
@@ -317,7 +317,7 @@ if [[ $sequence != live ]]; then
     fi
     dataset=$(realpath -- "$sequence_dir")
     if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
-        total=$(awk 'NF && $1 !~ /^#/ {n++} END {print n+0}' "$dataset/rgb.txt")
+        total=$(awk -v stride="$stride" 'NF && $1 !~ /^#/ {n++} END {print int((n + stride - 1) / stride)}' "$dataset/rgb.txt")
         map_rgbd+=(-e "SPLATSLAM_TOTAL_FRAMES=$total")
     fi
     predict+=(-v "$dataset/rgb:/data/rgb:ro" -v "$dataset/rgb.txt:/data/rgb.txt:ro")

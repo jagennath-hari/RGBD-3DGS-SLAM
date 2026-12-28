@@ -154,7 +154,7 @@ def evaluate(run, groundtruth, max_gap=0.1, lags=(1, 30), *, final=False):
     if interrupted:
         stamps = np.loadtxt(Path(groundtruth).with_name("rgb.txt"), usecols=0, ndmin=1).tolist()
         rows = [{"timestamp": t} for t in record[1].tolist()]
-        audit.matching_prefix(rows, metrics, stamps)
+        stamps = audit.validated_stamps(rows, metrics, stamps)
         status = audit.coverage_status(len(rows), len(stamps), True)
     if interrupted and not Path(groundtruth).is_file():
         report, arrays = (

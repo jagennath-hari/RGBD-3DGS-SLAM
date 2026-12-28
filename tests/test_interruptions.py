@@ -41,7 +41,9 @@ class InterruptedEvaluationTest(unittest.TestCase):
     def test_rgb_index_only_accepts_an_exact_prefix_after_interruption(self):
         read = images.rgb_index
         self.assertEqual(len(read(self.folder, self.rows, self.report)), 4)
-        for change in ({"start": 1}, {"stride": 2}, {"interrupted": False}, {"interrupted": 1}):
+        selected = read(self.folder, self.rows, self.report | {"stride": 2})
+        self.assertEqual(selected, {0.0: "rgb/a.png", 2.0: "rgb/c.png"})
+        for change in ({"start": 1}, {"stride": 0}, {"interrupted": False}, {"interrupted": 1}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 read(self.folder, self.rows, self.report | change)
         with self.assertRaises(ValueError):

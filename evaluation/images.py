@@ -23,8 +23,8 @@ def rgb_index(dataset, rows, report):
             if stamp in images:
                 raise ValueError("Duplicate RGB timestamp")
             images[stamp] = name
-    audit.matching_prefix(rows, report, list(images))
-    return images
+    selected = audit.validated_stamps(rows, report, list(images))
+    return {stamp: images[stamp] for stamp in selected}
 
 
 def load_map(run, dataset):
