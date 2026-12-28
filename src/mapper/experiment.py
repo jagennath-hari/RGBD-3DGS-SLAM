@@ -182,6 +182,7 @@ def train(args, run, report, output):
     timings = []
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
+    preview = os.environ.get("SPLATSLAM_PREVIEW")
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -241,7 +242,8 @@ def train(args, run, report, output):
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
             report["unidepth_peak_allocated_mib"] = allocated / 2**20
-            if live_view:
+            progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
+            if live_view or (preview and progress_due):
                 try:
                     from live_map import publish
 
@@ -254,20 +256,22 @@ def train(args, run, report, output):
                         total_frames,
                         (i + 1) / (time.perf_counter() - start),
                         tracker.near_plane,
+                        preview=preview,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)
                     live_view = False
+                    preview = None
             if output:
                 from ros_output import write_update
 
                 write_update(output, entry, tracker.pose, mapper.model, total - free, before)
             i += 1
-            if total_frames and (i == 1 or i % 10 == 0):
+            if progress_due:
                 mapping_progress(i, total_frames, entry["gaussians"], start)
     if not valid_count(i, args.frames, interrupted):
         raise RuntimeError(f"Unexpected frame count {i}")
-    if total_frames and i > 1 and i % 10:
+    if total_frames and i > 1 and i % 10 and i != total_frames:
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)

@@ -1,6 +1,7 @@
 """Check geometry and live scene updates without a GPU or open browser."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -10,6 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/viewer"))
 from gaussian_viewer import Dashboard, depth_colors, gaussians
+from notebook_preview import NotebookPreview
 
 
 class ViewerTests(unittest.TestCase):
@@ -32,6 +34,27 @@ class ViewerTests(unittest.TestCase):
         self.assertFalse(colors[:3].any())
         self.assertTrue(colors[3].any())
         np.testing.assert_array_equal(colors[4], colors[5])
+
+    def test_inline_preview_uses_latest_camera_views_once(self):
+        rgb = np.zeros((240, 320, 3), dtype=np.uint8)
+        depth = np.ones(rgb.shape[:2])
+        pose = np.eye(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp) / "preview.npz"
+            preview = NotebookPreview(snapshot)
+            for frame in (1, 10, 613):
+                pose[0, 3] = frame / 1000
+                np.savez(
+                    snapshot, frame=frame, total=613, pose=pose, gaussians=100,
+                    rgb=rgb, rendered=rgb + 80, depth=depth, rendered_depth=2 * depth,
+                    loss=0.01, depth_loss=0.002, fps=3.1,
+                )
+                panel = preview.read()
+                self.assertIsNone(preview.read())
+                self.assertEqual(panel.getpixel((100, 100)), (0, 0, 0))
+                self.assertEqual(panel.getpixel((400, 100)), (80, 80, 80))
+                self.assertNotEqual(panel.getpixel((100, 400)), panel.getpixel((400, 400)))
+            np.testing.assert_allclose(np.array(preview.path)[:, 0], [0.001, 0.01, 0.613])
 
     def test_growing_map_and_free_orbit(self):
         server = MagicMock()
