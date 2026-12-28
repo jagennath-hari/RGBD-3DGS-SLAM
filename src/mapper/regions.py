@@ -1,0 +1,130 @@
+"""Class-agnostic surface regions. Only visible Gaussians vote on keyframes."""
+
+import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+
+
+def components(rgb, depth, grid):
+    """Connect neighboring patches across compatible features and continuous surfaces."""
+    h, w = grid.shape[:2]
+    y, x = np.indices((h, w))
+    v = ((y + 0.5) * depth.shape[0] / h).astype(int)
+    u = ((x + 0.5) * depth.shape[1] / w).astype(int)
+    z = depth[v, u].ravel()
+    color = rgb[v, u].reshape(-1, 3).astype(np.float32) / 255
+    patches = grid.reshape(h * w, -1).astype(np.float32)
+    indices = np.arange(h * w).reshape(h, w)
+    a = np.concatenate((indices[:-1].ravel(), indices[:, :-1].ravel()))
+    b = np.concatenate((indices[1:].ravel(), indices[:, 1:].ravel()))
+    similarity = np.sum(patches[a] * patches[b], axis=1)
+    contrast = np.abs(color[a] - color[b]).mean(axis=1)
+    front = np.minimum(z[a], z[b])
+    adjacent = (front > 0) & (np.abs(z[a] - z[b]) < 0.025 + 0.05 * front)
+    join = adjacent & (similarity - 0.25 * contrast > 0.83)
+    edges = csr_matrix((join[join], (a[join], b[join])), shape=(h * w, h * w))
+    count, labels = connected_components(edges, directed=False)
+    sums = np.zeros((count, patches.shape[1]), np.float32)
+    np.add.at(sums, labels, patches)
+    norms = np.linalg.norm(sums, axis=1, keepdims=True)
+    descriptors = sums / np.maximum(norms, 1e-8)
+    # Isolated patches have too little support for a new region.
+    labels[np.bincount(labels)[labels] < 3] = -1
+    return labels.reshape(h, w), descriptors
+
+
+def project_visible(means, visible, pose, intrinsics, depth, labels):
+    """Project contributing Gaussian centers with the refined world-from-CV pose."""
+    fx, fy, cx, cy = intrinsics
+    h, w = depth.shape
+    rows = np.flatnonzero(visible.reshape(-1))
+    xyz = (means[rows] - pose[:3, 3]) @ pose[:3, :3]
+    valid = np.isfinite(xyz).all(axis=1) & (xyz[:, 2] > 0)
+    rows = rows[valid]
+    x, y, z = xyz[valid].T
+    u = np.floor(fx * x / z + cx).astype(int)
+    v = np.floor(fy * y / z + cy).astype(int)
+    inside = (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    u, v = u[inside], v[inside]
+    observed = depth[v, u]
+    match = labels[v * labels.shape[0] // h, u * labels.shape[1] // w]
+    valid = (match >= 0) & (observed > 0) & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
+    return rows[inside][valid], match[valid]
+
+
+class RegionMap:
+    """One compact ID and evidence counter per Gaussian, one descriptor per region."""
+
+    def __init__(self, count):
+        self.ids = np.zeros(count, np.int32)
+        self.support = np.zeros(count, np.uint8)
+        self.prototypes = {}
+        self.next_id = 1
+        self.updates = 0
+        self.reobserved = 0
+        self.agreed = 0
+
+    def resize(self, keep, added):
+        # Gaussian rows are compacted even when the overall count stays constant.
+        # New and densified rows must collect their own evidence.
+        self.ids = np.concatenate((self.ids[keep], np.zeros(added, np.int32)))
+        self.support = np.concatenate((self.support[keep], np.zeros(added, np.uint8)))
+        self._compact()
+
+    def _compact(self):
+        self.prototypes = {i: self.prototypes[i] for i in np.unique(self.ids) if i}
+
+    def observe(self, means, visible, pose, intrinsics, rgb, depth, grid):
+        labels, descriptors = components(rgb, depth, grid)
+        rows, groups = project_visible(means, visible, pose, intrinsics, depth, labels)
+        self.updates += 1
+        if not len(rows):
+            return
+        order = np.argsort(groups)
+        cuts = np.flatnonzero(np.diff(groups[order])) + 1
+        for block in np.split(order, cuts):
+            if len(block) < 3:
+                continue
+            indices = rows[block]
+            feature = descriptors[groups[block[0]]]
+            if not feature.any():
+                continue
+            old = self.ids[indices]
+            known = old[old > 0]
+            if known.size:
+                # Require both actual 3D overlap and a compatible descriptor.
+                # Similar looking disconnected objects cannot match by appearance alone.
+                candidates, counts = np.unique(known, return_counts=True)
+                winner = counts.argmax()
+                region = int(candidates[winner])
+                prototype = self.prototypes[region]
+                if counts[winner] < max(3, 0.60 * len(known)) or prototype @ feature < 0.65:
+                    continue
+                feature = 0.85 * prototype + 0.15 * feature
+                feature /= np.linalg.norm(feature)
+                self.reobserved += len(known)
+                self.agreed += int(counts[winner])
+            else:
+                region = self.next_id
+                self.next_id += 1
+            self.prototypes[region] = feature
+            # Repeated disagreement retires the assignment before a new ID
+            # can claim the surface. Never weld two persistent regions together.
+            agree = (old == 0) | (old == region)
+            positive, negative = indices[agree], indices[~agree]
+            self.ids[positive] = region
+            self.support[positive] = np.minimum(8, self.support[positive] + 1)
+            self.support[negative] -= 1
+            self.ids[negative[self.support[negative] == 0]] = 0
+        self._compact()
+
+    def summary(self):
+        return dict(
+            encoder="UniDepthV2 ViT-L/14 layer 18",
+            updates=self.updates,
+            regions=len(self.prototypes),
+            assigned=int(np.count_nonzero(self.ids)),
+            confirmed=int(np.count_nonzero(self.support >= 2)),
+            matched_votes=self.reobserved,
+            agreement=self.agreed / self.reobserved if self.reobserved else None,
+        )

@@ -73,6 +73,11 @@ def export(run, dest, report):
         raise ValueError("Map and trajectory do not match")
     fields = ("means", "features_dc", "features_rest", "opacities", "scales", "quats")
     write_ply(dest / "gaussians.ply", {k: state["model"][k].numpy() for k in fields})
+    if "regions" in state:
+        regions = {name: value.numpy() for name, value in state["regions"].items()}
+        if regions["region_id"].shape != (report["gaussians"],):
+            raise ValueError("Region IDs and Gaussian map do not match")
+        np.savez(dest / "regions.npz", **regions)
     return paths
 
 
@@ -151,6 +156,8 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         )
     }
     result["ros2"] = report.get("ros2", False)
+    if "semantics" in report:
+        result["semantics"] = report["semantics"]
     result["profile"] = audit.replay_profile(report)
     if report["frames"] > 1:
         result.update(audit.replay_timing(paths["online"][1], report["mapping_seconds"]))

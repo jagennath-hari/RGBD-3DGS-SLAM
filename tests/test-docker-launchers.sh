@@ -26,6 +26,8 @@ cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
+    '--semantics --profile splatslam' '--semantics --depth-backend pytorch' \
+    '--semantics --rgb-topic /rgb --depth-topic /depth' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
     '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--rgb-topic /rgb --depth-scale 1' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
@@ -67,7 +69,12 @@ scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
+"$launcher" "${paths[@]}" --semantics
+[[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
+check_launcher_option --profile splatslam-rgbd
+: > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --depth-cache "$work/ud"
+if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 grep -Fxq -- DEPTH_BACKEND=trt-tuned-graph "$DOCKER_LOG"
 if grep -Eq '^(--fixed-camera|FIXED_CAMERA=1)$' "$DOCKER_LOG"; then exit 1; fi

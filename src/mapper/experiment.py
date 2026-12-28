@@ -52,6 +52,7 @@ def save_map(mapper, entry, run):
     torch.save(
         {
             "model": mapper.model.state_dict(),
+            **({"regions": mapper.region_state()} if hasattr(mapper, "regions") else {}),
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
             "timestamp": entry["timestamp"],
@@ -97,12 +98,18 @@ def mapping_progress(processed, total, gaussians, start):
 def train(args, run, report, output):
     from gaussian_splatting_slam.online import OnlineMapper
 
+    mapper_class = OnlineMapper
+    if args.semantics:
+        from region_mapper import RegionMapper
+
+        mapper_class = RegionMapper
+    region_times = []
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
     keyframe_mode = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
-    mapper = OnlineMapper(
+    mapper = mapper_class(
         keyframe_mode=keyframe_mode,
         keyframe_steps=extra,
         joint_window=args.joint_window,
@@ -188,13 +195,13 @@ def train(args, run, report, output):
         while True:
             before = time.perf_counter()
             try:
-                packet = read_frame(sys.stdin.buffer)
+                packet = read_frame(sys.stdin.buffer, semantics=args.semantics)
             except ReplayInterrupted:
                 interrupted = True
                 break
             if packet is None:
                 break
-            stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms = packet
+            stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms, *grids = packet
             received = time.perf_counter()
             batch = dict(
                 image=torch.from_numpy(rgb).cuda(),
@@ -222,6 +229,11 @@ def train(args, run, report, output):
                 # current camera to the next track, including motion history.
                 axes = tracker.pose.new_tensor([1, -1, -1, 1])
                 tracker.pose[:3].copy_(camera.camera_to_worlds[0] * axes)
+            if args.semantics and entry["keyframe"]:
+                begin_regions = time.perf_counter()
+                mapper.observe_regions(camera, tracker.pose, intrinsics, rgb, depth, grids[0])
+                entry["region_ms"] = (time.perf_counter() - begin_regions) * 1000
+                region_times.append(entry["region_ms"])
             mapped = time.perf_counter()
             if i % 50 == 0:
                 save_map(mapper, entry, run)
@@ -259,6 +271,7 @@ def train(args, run, report, output):
                         tracker.near_plane,
                         preview=preview,
                         preview_splats=preview_splats,
+                        region_ids=mapper.regions.ids if args.semantics else None,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)
@@ -287,6 +300,9 @@ def train(args, run, report, output):
     )
     if keyframe_mode:
         report["keyframes"] = mapper.keyframes
+    if args.semantics:
+        report["semantics"] = mapper.regions.summary()
+        report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
     report["median_ms"] = dict(
         zip(
             ["inference", "wait", "tracking", "mapping"],
@@ -301,6 +317,7 @@ def train(args, run, report, output):
 def main(output=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--semantics", action="store_true")
     parser.add_argument(
         "--profile",
         choices=["splatslam", "splatslam-keyframes", "splatslam-window", "splatslam-rgbd"],
@@ -327,6 +344,8 @@ def main(output=None):
     args = parser.parse_args()
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
+    if args.semantics and not args.rgbd_preset:
+        parser.error("Semantic regions require splatslam-rgbd")
     if (args.exposure or args.local_ba) and not args.joint_window:
         parser.error("Camera adjustment requires the joint keyframe window")
     if args.rgbd_preset and not all(

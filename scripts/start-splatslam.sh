@@ -52,6 +52,7 @@ Usage: scripts/start-splatslam.sh [options]
   --depth-topic TOPIC  Optional live aligned 16UC1 (mm) or 32FC1 (m) depth
   --depth-scale N  Override metres per raw depth unit
   --headless     Run without a display (default)
+  --semantics    Experimental feature regions with splatslam-rgbd and trt-tuned-graph
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -72,6 +73,7 @@ info_topic=
 depth_topic=
 depth_scale=
 prior=()
+semantics=()
 rotation=()
 seed_spacing=8
 refinements=()
@@ -94,6 +96,7 @@ while (($#)); do
         --fresh-build) build_flags=(--pull --no-cache); shift ;;
         --ros) ros=1; shift ;;
         --headless) shift ;;
+        --semantics) semantics=(--semantics); shift ;;
         --camera-info-topic|--depth-topic|--depth-scale)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
@@ -181,6 +184,7 @@ if ((ros)); then
     [[ $ROS_DOMAIN_ID =~ ^(0|[1-9][0-9]?)$ || $ROS_DOMAIN_ID =~ ^(1[0-9]{2}|2[0-2][0-9]|23[0-2])$ ]] || fail 'ROS_DOMAIN_ID must be 0 to 232'
     profile=${profile:-splatslam-rgbd}
 fi
+if ((${#semantics[@]})); then profile=${profile:-splatslam-rgbd}; fi
 profile=${profile:-splatslam}
 # Normalize historical CLI spellings before building either container command.
 case "$profile" in
@@ -247,6 +251,12 @@ case "$backend" in
     trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
     *) fail 'Unknown depth backend (see --help)' ;;
 esac
+if ((${#semantics[@]})); then
+    [[ $profile == splatslam-rgbd && $backend == trt-tuned-graph && -z $depth_topic ]] \
+        || fail 'Semantic regions require the splatslam-rgbd profile and UniDepthV2 predicted depth with trt-tuned-graph'
+    camera+=("--semantics")
+    profile_args+=("--semantics")
+fi
 depth_revision=
 if [[ -n $info_topic && -n $depth_topic ]]; then
     target=sensor

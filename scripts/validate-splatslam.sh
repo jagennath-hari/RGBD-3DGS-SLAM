@@ -13,6 +13,7 @@ ros=(--ros)
 headless=0
 prior=()
 tracking=()
+semantics=()
 stride=1
 build=()
 while (($#)); do
@@ -29,6 +30,7 @@ while (($#)); do
             inputs+=("$1" "$2"); shift 2 ;;
         --fresh-build) build=(--fresh-build); shift ;;
         --headless) headless=1; shift ;;
+        --semantics) semantics=(--semantics); shift ;;
         --tracking-steps|--stride)
             [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || fail "$1 requires a positive integer"
             if [[ $1 == --stride ]]; then stride=$2; else tracking=(--tracking-steps "$2"); fi
@@ -53,6 +55,7 @@ Optional settings
   --sequence NAME      fr1-desk, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
+  --semantics          Color persistent regions using UniDepthV2 features (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  Initialize with raster (up to 100 pose updates) or orb-pnp (60)
@@ -194,7 +197,7 @@ stage_error() {
     tail -n 15 "$1" >&2
     fail "Stage failed. See $1"
 }
-launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}")
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}")
 if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard

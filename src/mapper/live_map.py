@@ -10,7 +10,18 @@ from gaussian_splatting_slam.raster_tracking import FrozenMap
 
 @torch.no_grad()
 def publish(
-    model, pose, entry, rgb, depth, total, fps, near_plane, *, preview=None, preview_splats=False
+    model,
+    pose,
+    entry,
+    rgb,
+    depth,
+    total,
+    fps,
+    near_plane,
+    *,
+    preview=None,
+    preview_splats=False,
+    region_ids=None,
 ):
     # Use the tracking renderer for the two sensor-view previews. No optimizer,
     # exposure fitting or changes to the model's projection buffers.
@@ -58,5 +69,7 @@ def publish(
             dim=1,
         )
         data["splats"] = splats.cpu().numpy()
+        if region_ids is not None:
+            data["region_id"] = region_ids
     np.savez(tmp, **data)
     tmp.replace(target)

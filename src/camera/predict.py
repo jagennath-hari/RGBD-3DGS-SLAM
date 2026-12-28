@@ -86,7 +86,12 @@ def main(pipe):
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--backend", default="pytorch")
     parser.add_argument("--fixed-camera", action="store_true")
+    parser.add_argument("--semantics", action="store_true")
     args = parser.parse_args()
+    if args.semantics and (
+        args.backend != "trt-tuned-graph" or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+    ):
+        parser.error("Semantic regions require predicted depth with trt-tuned-graph")
     interrupted = False
 
     def request_stop(*_):
@@ -106,7 +111,7 @@ def predictions(stream, args, camera):
     if camera and camera.live and camera.info_topic and camera.depth_topic:
         # Calibrated RGB-D uses the CPU-only ROS image, which has no Torch.
         for stamp, rgb, depth in stream:
-            yield stamp, rgb, depth, camera.intrinsics, 0, 0, 0.0
+            yield stamp, rgb, depth, camera.intrinsics, 0, 0, 0.0, None
         return
 
     import torch
@@ -150,11 +155,12 @@ def predictions(stream, args, camera):
         if use_graph:
             from cuda_graph import SlamGraph
 
-            infer = SlamGraph(model, fixed_k)
+            infer = SlamGraph(model, fixed_k, semantics=args.semantics)
             torch.cuda.empty_cache()
         for stamp, rgb, depth in stream:
             start = time.perf_counter()
             k = fixed_k
+            features = None
             if depth is None or k is None:
                 image = torch.from_numpy(rgb).permute(2, 0, 1)
                 result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
@@ -162,6 +168,8 @@ def predictions(stream, args, camera):
                     depth = result["depth"][0, 0].float().cpu().numpy()
                 if k is None:
                     k = result["intrinsics"]
+                if args.semantics:
+                    features = result["features"].cpu().numpy()
                 del result
             k = k[0].float().cpu().numpy()
             intrinsics = (k[0, 0], k[1, 1], k[0, 2], k[1, 2])
@@ -175,6 +183,7 @@ def predictions(stream, args, camera):
                 torch.cuda.max_memory_allocated(),
                 total - free,
                 elapsed,
+                features,
             )
 
 
@@ -199,7 +208,9 @@ def predict(pipe, args, interrupted):
             stream = camera.frames()
         else:
             stream = ((stamp, rgb, None) for stamp, rgb in images(args))
-        for stamp, rgb, depth, intrinsics, peak, used, elapsed in predictions(stream, args, camera):
+        for stamp, rgb, depth, intrinsics, peak, used, elapsed, features in predictions(
+            stream, args, camera
+        ):
             validate_intrinsics(intrinsics)
             valid = np.isfinite(depth) & (depth > 0)
             if not valid.any() or (args.check and not valid.all()):
@@ -213,7 +224,7 @@ def predict(pipe, args, interrupted):
                 # Replay can overlap one inference with tracking. Release the
                 # previous image and depth alongside the corresponding pose.
                 sync.drain(camera)
-            write_frame(pipe, stamp, rgb, depth, peak, used, intrinsics, elapsed)
+            write_frame(pipe, stamp, rgb, depth, peak, used, intrinsics, elapsed, features)
             if camera:
                 sync.submitted(count, stamp, rgb, depth, intrinsics)
                 if camera.live:

@@ -2,13 +2,13 @@
 
 import torch
 import torch.nn.functional as F
-from stream import HEIGHT, WIDTH
+from stream import FEATURE_SHAPE, HEIGHT, WIDTH
 
 
 class SlamGraph:
     """Own the graph, static inputs, constants and buffers until the last replay."""
 
-    def __init__(self, model, fixed_k=None):
+    def __init__(self, model, fixed_k=None, *, semantics=False):
         from unidepth.models.unidepthv2.unidepthv2 import get_paddings, get_resize_factor
         from unidepth.utils.constants import IMAGENET_DATASET_MEAN, IMAGENET_DATASET_STD
 
@@ -18,6 +18,15 @@ class SlamGraph:
         if any(padding) or scale != 1.0 or model.training:
             raise ValueError("CUDA replay requires unpadded batch-one FR3 inference")
         self.model = model
+        self.projection = None
+        if semantics:
+            # A fixed random projection keeps patch descriptors comparable across
+            # frames without fitting a basis or perturbing the model's RNG.
+            self.projection = torch.randn(
+                model.pixel_encoder.encoder.embed_dim,
+                FEATURE_SHAPE[-1],
+                generator=torch.Generator().manual_seed(42),
+            ).cuda()
         self.fixed_k = fixed_k
         if fixed_k is not None:
             from unidepth.utils.camera import Pinhole
@@ -80,6 +89,11 @@ class SlamGraph:
         image = (self.rgb.permute(2, 0, 1).unsqueeze(0).float() / 255.0 - self.mean) / self.std
         image = F.interpolate(image, self.shape, mode="bilinear", align_corners=False)
         features, tokens = self.model.pixel_encoder(image)
+        result = {}
+        if self.projection is not None:
+            # The tapped encoder returns layers 6, 12, 18, 24 in spatial order.
+            patches = features[2][0].float() @ self.projection
+            result["features"] = F.normalize(patches, dim=-1).half()
         decoder = self.model.pixel_decoder
         features = decoder.input_adapter([x.contiguous() for x in features])
         if self.fixed_k is None:
@@ -108,7 +122,7 @@ class SlamGraph:
         depth = F.interpolate(
             axial, (HEIGHT, WIDTH), mode=self.model.interpolation_mode, align_corners=False
         )
-        return {"depth": depth, "intrinsics": k}
+        return dict(result, depth=depth, intrinsics=k)
 
     def __call__(self, image):
         self.rgb.copy_(image.permute(1, 2, 0))
