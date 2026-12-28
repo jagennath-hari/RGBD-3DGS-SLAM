@@ -317,7 +317,9 @@ class TrackingChecks(unittest.TestCase):
         with (
             patch.object(tracker.orb, "update", side_effect=guesses),
             patch("scene.raster_seed", return_value=fallback) as seed,
-            patch("scene.track_keyframe_rgbd", side_effect=lambda *a, **kw: (self.pose, {})) as refine,
+            patch(
+                "scene.track_keyframe_rgbd", side_effect=lambda *a, **kw: (self.pose, {})
+            ) as refine,
         ):
             for stamp, used in ((0, None), (0.03, True), (0.06, False), (0.3, False)):
                 _, stats = tracker.update(None, stamp, self.intrinsics, self.batch)

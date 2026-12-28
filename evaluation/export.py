@@ -268,7 +268,9 @@ def main():
         paths = export(args.run, dest, report)
         if args.all:
             data = Path(os.environ.get("SPLATSLAM_DATA_DIR", "/data"))
-            summary = evaluate(args.run, dest, data, report, paths, args.stride, stop=lambda: stopped)
+            summary = evaluate(
+                args.run, dest, data, report, paths, args.stride, stop=lambda: stopped
+            )
         else:
             summary = json.dumps(dict(frames=report["frames"], gaussians=report["gaussians"]))
         publish(dest, target)

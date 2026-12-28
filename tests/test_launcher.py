@@ -313,7 +313,12 @@ esac
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, terminal)
         no_display = ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]
-        for options, interrupt in (([], False), ([], True), (no_display, True), (["--headless"], False)):
+        for options, interrupt in (
+            ([], False),
+            ([], True),
+            (no_display, True),
+            (["--headless"], False),
+        ):
             with (
                 self.subTest(options=options, interrupt=interrupt),
                 tempfile.TemporaryDirectory() as directory,
@@ -381,7 +386,9 @@ esac
                 self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
                 self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
-                self.assertEqual(["--pull --no-cache" in b for b in builds], ["--fresh-build" in options] * 2)
+                self.assertEqual(
+                    ["--pull --no-cache" in b for b in builds], ["--fresh-build" in options] * 2
+                )
                 arch = env.get("TORCH_CUDA_ARCH_LIST", "8.6")
                 self.assertIn(f"TORCH_CUDA_ARCH_LIST={arch} ", builds[1])
                 for expected in (
