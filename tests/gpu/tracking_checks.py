@@ -336,6 +336,29 @@ class TrackingChecks(unittest.TestCase):
                     torch.testing.assert_close(call.args[1], expected)
                     self.assertEqual(call.args[4], 60)
 
+    def test_pnp_pose_is_kept_where_the_map_is_empty(self):
+        delta = np.eye(4)
+        delta[0, 3] = 0.1
+        lost = RuntimeError("Insufficient map coverage for RGB-D tracking")
+        for inliers, error in ((40, lost), (39, lost), (40, RuntimeError("Non-finite objective"))):
+            tracker = MapTracker(60, keyframe_mode=True, motion_prior="orb-pnp", exposure=True)
+            guesses = [(None, 0), (delta, inliers)]
+            with (
+                patch.object(tracker.orb, "update", side_effect=guesses),
+                patch("scene.track_keyframe_rgbd", side_effect=error),
+            ):
+                tracker.update(None, 0, self.intrinsics, self.batch)
+                if inliers < 40 or error is not lost:
+                    with self.assertRaises(RuntimeError):
+                        tracker.update(None, 0.1, self.intrinsics, self.batch)
+                    continue
+                _, stats = tracker.update(None, 0.1, self.intrinsics, self.batch)
+            torch.testing.assert_close(tracker.pose, self.pose.new_tensor(delta))
+            self.assertTrue(stats["tracking_skipped"])
+            self.assertEqual(stats["exposure"], [0.0, 0.0])
+            depth = self.batch["depth_image"]
+            self.assertEqual(stats["rendered_median_m"], depth.median().item())
+
     def test_xfeat_runs_only_on_weak_pairs(self):
         prior = OrbXFeat(0.2)
         height, width = 192, 256

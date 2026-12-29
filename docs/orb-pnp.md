@@ -22,6 +22,11 @@ When PnP fails, the tracker uses a coarse raster search for gaps of at least
 1/15 s and the previous pose for shorter gaps. The trajectory records
 `pnp_used` and `pnp_inliers` after the first frame.
 
+A fast turn can point the camera at surfaces the map does not cover yet. There
+is nothing to refine against, so a PnP pose with at least 40 inliers is kept as
+it is and the mapper adds the new view. The trajectory marks these frames with
+`tracking_skipped`. Without such a pose the run still stops.
+
 ## Learned matching for large motion
 
 `--motion-prior orb-xfeat` keeps ORB + PnP and adds a second attempt. When ORB

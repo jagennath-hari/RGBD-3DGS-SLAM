@@ -186,18 +186,30 @@ class MapTracker:
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
             if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
-                pose, stats = track_keyframe_rgbd(
-                    model,
-                    initial,
-                    intrinsics,
-                    batch,
-                    self.iterations,
-                    motion_weight=weight,
-                    near_plane=self.near_plane,
-                    stable_projection=self.stable_projection,
-                    exposure=self.exposure,
-                    rgbd_preset=self.rgbd_preset,
-                )
+                try:
+                    pose, stats = track_keyframe_rgbd(
+                        model,
+                        initial,
+                        intrinsics,
+                        batch,
+                        self.iterations,
+                        motion_weight=weight,
+                        near_plane=self.near_plane,
+                        stable_projection=self.stable_projection,
+                        exposure=self.exposure,
+                        rgbd_preset=self.rgbd_preset,
+                    )
+                except RuntimeError as error:
+                    # A fast turn can point at surfaces the map does not cover yet.
+                    # Keep a well supported PnP pose so the mapper can add them.
+                    if delta is None or inliers < 40 or "coverage" not in str(error):
+                        raise
+                    pose = initial
+                    depth = batch["depth_image"]
+                    median = depth[torch.isfinite(depth) & (depth > 0)].median().item()
+                    stats = dict(tracking_skipped=True, rendered_median_m=median)
+                    if self.exposure:
+                        stats["exposure"] = [0.0, 0.0]
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
             if self.orb is not None:
