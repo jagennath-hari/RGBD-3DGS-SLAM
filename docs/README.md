@@ -56,7 +56,9 @@ and links to the [archived comparison tools](https://github.com/jagennath-hari/R
 See the [SplatSLAM citation](../README.md#citation) and the
 [UniDepthV2 paper](https://arxiv.org/abs/2502.20110). The integration uses
 [Nerfstudio](https://github.com/nerfstudio-project/nerfstudio),
-[gsplat](https://github.com/nerfstudio-project/gsplat) and
-[Viser](https://github.com/nerfstudio-project/viser).
+[gsplat](https://github.com/nerfstudio-project/gsplat),
+[Viser](https://github.com/nerfstudio-project/viser),
+[XFeat](https://github.com/verlab/accelerated_features) and
+[Kornia](https://github.com/kornia/kornia).
 The [project license](../LICENSE) covers this repository. Dependencies and
 model weights have their own licenses.

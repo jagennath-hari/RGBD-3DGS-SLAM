@@ -5,9 +5,11 @@ import numpy as np
 
 
 MIN_INLIERS = 12
+# Below this support OrbXFeat matches the pair again with the network.
+WEAK_INLIERS = 100
 
 
-def solve_motion(points, pixels, intrinsics):
+def solve_motion(points, pixels, intrinsics, *, fewest=MIN_INLIERS, ratio=0.25, trials=150):
     """Estimate previous_from_current from previous 3D points and current pixels."""
     fx, fy, cx, cy = intrinsics
     camera = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
@@ -17,7 +19,7 @@ def solve_motion(points, pixels, intrinsics):
             pixels,
             camera,
             None,
-            iterationsCount=150,
+            iterationsCount=trials,
             reprojectionError=3.0,
             confidence=0.999,
             flags=cv2.SOLVEPNP_EPNP,
@@ -25,7 +27,7 @@ def solve_motion(points, pixels, intrinsics):
         if not ok or indices is None:
             return None, 0
         count = len(indices)
-        if count < max(MIN_INLIERS, 0.25 * len(points)):
+        if count < max(fewest, ratio * len(points)):
             return None, count
         keep = indices.ravel()
         rotation, translation = cv2.solvePnPRefineLM(
@@ -83,3 +85,34 @@ class OrbPnP:
         if len(unique) < MIN_INLIERS:
             return None, 0
         return solve_motion(points[list(unique.values())], pixels[list(unique)], intrinsics)
+
+
+class OrbXFeat:
+    """Run ORB first and match the pair again with XFeat when few points agree."""
+
+    def __init__(self, near_plane):
+        from xfeat_match import XFeatMatcher
+
+        self.orb = OrbPnP(near_plane)
+        self.matcher = XFeatMatcher()
+        self.previous = None
+
+    def update(self, rgb, depth, intrinsics):
+        delta, count = self.orb.update(rgb, depth, intrinsics)
+        previous, self.previous = self.previous, (rgb, depth, intrinsics)
+        self.used_xfeat = previous is not None and (delta is None or count < WEAK_INLIERS)
+        if not self.used_xfeat:
+            return delta, count
+        old_rgb, old_depth, (fx, fy, cx, cy) = previous
+        old, new = self.matcher(old_rgb, rgb)
+        x, y = np.rint(old).astype(int).T
+        z = old_depth[y, x]
+        valid = np.isfinite(z) & (z > self.orb.near_plane)
+        rays = (old[valid] - [cx, cy]) / [fx, fy]
+        points = np.column_stack((rays * z[valid, None], z[valid]))
+        # Blurred frames keep a smaller share of correct matches, so allow a low
+        # ratio. Unrelated images can still agree on about 30 points. Require more.
+        learned, support = solve_motion(
+            points, new[valid], intrinsics, fewest=40, ratio=0.1, trials=300
+        )
+        return (delta, count) if learned is None else (learned, support)
