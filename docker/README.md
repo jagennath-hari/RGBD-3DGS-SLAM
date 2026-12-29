@@ -9,7 +9,7 @@ A compatible NVIDIA driver is required to run SLAM.
 
 | Build | Runtime code | Purpose |
 | --- | --- | --- |
-| [Camera](camera/Dockerfile) | [src/camera](../src/camera) | ROS 2 Humble with a calibrated RGB-D sensor, UniDepthV2 or FoundationGeo |
+| [Camera](camera/Dockerfile) | [src/camera](../src/camera) | ROS 2 Humble with a calibrated RGB-D sensor, UniDepthV2, FoundationGeo or DepthMaster |
 | [Mapper](mapper/Dockerfile) | [src/mapper](../src/mapper) | SplatSLAM, Nerfstudio and compiled CUDA 11.8 extensions |
 | [Viewer](viewer/Dockerfile) | [src/viewer](../src/viewer) | Viser and a prebuilt WebGL client |
 
@@ -31,7 +31,8 @@ and [developer checks](../tests/README.md). For standalone scripts, initialize
 the submodules first with `git submodule update --init --recursive`.
 
 For RGB input the launcher builds the selected camera image (UniDepthV2 by default,
-or [FoundationGeo](../docs/semantic-regions.md#foundationgeo-v11)) and a mapper image containing
+[FoundationGeo](../docs/semantic-regions.md#foundationgeo-v11) or
+[DepthMaster](../docs/semantic-regions.md#depthmaster)) and a mapper image containing
 the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
 Both run on the same GPU with your UID/GID and dropped capabilities.
 A pipe carries timestamped RGB, predicted depth and estimated camera intrinsics.
