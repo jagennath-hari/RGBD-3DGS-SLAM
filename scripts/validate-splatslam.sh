@@ -37,7 +37,8 @@ while (($#)); do
             case "${2:-}" in
                 trt-tuned-graph) depth_name=UniDepthV2 ;;
                 foundationgeo) depth_name=FoundationGeo ;;
-                *) fail 'Choose trt-tuned-graph or foundationgeo' ;;
+                depthmaster) depth_name=DepthMaster ;;
+                *) fail 'Choose trt-tuned-graph, foundationgeo or depthmaster' ;;
             esac
             backend=(--depth-backend "$2"); shift 2 ;;
         --tracking-steps|--stride)
@@ -64,7 +65,7 @@ Optional settings
   --sequence NAME      fr1-desk, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
-  --depth-backend NAME trt-tuned-graph (UniDepthV2, default) or foundationgeo (experimental)
+  --depth-backend NAME trt-tuned-graph (UniDepthV2, default), foundationgeo or depthmaster (experimental)
   --semantics          Color persistent regions using the depth encoder (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
@@ -87,13 +88,13 @@ else
     folder=$(sequence_folder "$sequence") || fail 'Unknown validation sequence'
 fi
 cd "$root"
-[[ $depth_name != FoundationGeo || -z $depth_topic ]] || fail 'FoundationGeo requires RGB input without a depth topic'
+[[ $depth_name == UniDepthV2 || -z $depth_topic ]] || fail "$depth_name requires RGB input without a depth topic"
 check_docker
 command -v setsid >/dev/null || fail 'Install util-linux for setsid'
 command -v python3 >/dev/null || fail 'Install Python 3 for progress reporting and replay checks'
 missing=()
 [[ -f SplatSLAM/gaussian_splatting_slam/online.py ]] || missing+=(SplatSLAM)
-[[ $depth_name == FoundationGeo || -f UniDepth/hubconf.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(UniDepth)
+[[ $depth_name != UniDepthV2 || -f UniDepth/hubconf.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(UniDepth)
 if ((${#missing[@]})); then
     git submodule update --init -- "${missing[@]}"
 fi

@@ -11,7 +11,7 @@ Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the camera and SplatSLAM images and exit
   --fresh-build  Pull base images and rebuild both images without cached layers
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
-  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, pytorch, fp32, trt-fp32, trt-linear,
+  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, depthmaster, pytorch, fp32, trt-fp32, trt-linear,
                         trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
                         trt-half, trt-tuned-base or trt-tuned
   --benchmark-depth  Compare TensorRT profiles and PyTorch against FP32 on identical RGB frames
@@ -52,7 +52,7 @@ Usage: scripts/start-splatslam.sh [options]
   --depth-topic TOPIC  Optional live aligned 16UC1 (mm) or 32FC1 (m) depth
   --depth-scale N  Override metres per raw depth unit
   --headless     Run without a display (default)
-  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph or foundationgeo
+  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph, foundationgeo or depthmaster
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -249,16 +249,16 @@ else
 fi
 case "$backend" in
     ""|pytorch|fp32) ;;
-    foundationgeo)
-        [[ -z $depth_topic ]] || fail 'FoundationGeo requires RGB input without a depth topic'
-        target=foundationgeo
-        depth_name=FoundationGeo ;;
+    foundationgeo|depthmaster)
+        target=$backend
+        if [[ $backend == depthmaster ]]; then depth_name=DepthMaster; else depth_name=FoundationGeo; fi
+        [[ -z $depth_topic ]] || fail "$depth_name requires RGB input without a depth topic" ;;
     trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
     *) fail 'Unknown depth backend (see --help)' ;;
 esac
 if ((${#semantics[@]})); then
-    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo ) && -z $depth_topic ]] \
-        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph or foundationgeo'
+    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo || $backend == depthmaster ) && -z $depth_topic ]] \
+        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph, foundationgeo or depthmaster'
     camera+=("--semantics")
     profile_args+=("--semantics")
 fi
@@ -266,7 +266,7 @@ depth_revision=
 if [[ -n $info_topic && -n $depth_topic ]]; then
     target=sensor
     backend=sensor
-elif [[ $target != foundationgeo ]]; then
+elif [[ $target == unidepth* ]]; then
     [[ -f "$ROOT_DIR/UniDepth/hubconf.py" ]] || fail 'Run git submodule update --init -- UniDepth'
     depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
 fi

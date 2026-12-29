@@ -8,7 +8,7 @@ from contextlib import ExitStack, nullcontext
 from itertools import chain, islice
 from pathlib import Path
 
-from stream import HEIGHT, WEIGHTS, WIDTH, finish, valid_count, validate_intrinsics, write_frame
+from stream import GEOMETRY_MODELS, HEIGHT, WEIGHTS, WIDTH, finish, valid_count, validate_intrinsics, write_frame
 
 
 def images(args):
@@ -89,9 +89,9 @@ def main(pipe):
     parser.add_argument("--semantics", action="store_true")
     args = parser.parse_args()
     if args.semantics and (
-        args.backend not in ("trt-tuned-graph", "foundationgeo") or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+        args.backend not in ("trt-tuned-graph", *GEOMETRY_MODELS) or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
     ):
-        parser.error("Semantic regions require predicted depth with trt-tuned-graph or foundationgeo")
+        parser.error("Semantic regions require predicted depth with trt-tuned-graph, foundationgeo or depthmaster")
     interrupted = False
 
     def request_stop(*_):
@@ -119,10 +119,10 @@ def predictions(stream, args, camera):
     if args.backend.startswith("trt-"):
         torch.cuda.set_stream(torch.cuda.Stream())
     use_graph = args.backend == "trt-tuned-graph"
-    if args.backend == "foundationgeo":
-        from foundation_camera import FoundationCamera
+    if args.backend in GEOMETRY_MODELS:
+        from geometry_camera import GeometryCamera
 
-        model = FoundationCamera(args.semantics)
+        model = GeometryCamera(args.backend, args.semantics)
     else:
         model = load_model()
         configure(model, "trt-tuned" if use_graph else args.backend)
@@ -221,14 +221,14 @@ def predict(pipe, args, interrupted):
             if not valid.any():
                 raise RuntimeError("Invalid depth image")
             if args.check:
-                masked = args.backend == "foundationgeo"
+                masked = args.backend in GEOMETRY_MODELS
                 if masked:
                     valid |= depth == 0
                 if not valid.all():
                     raise RuntimeError("Invalid depth image")
                 if args.semantics and (features is None or not np.isfinite(features).all()):
                     raise RuntimeError("Missing or invalid region features")
-                name = "FoundationGeo" if masked else "UniDepthV2"
+                name = GEOMETRY_MODELS[args.backend].name if masked else "UniDepthV2"
                 print(f"{name} inference passed, depth {depth.shape}, estimated camera {intrinsics}")
                 return
             if camera:

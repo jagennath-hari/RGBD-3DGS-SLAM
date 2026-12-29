@@ -47,11 +47,33 @@ FROM unidepth-base AS unidepth
 COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
 USER 1000:1000
 
-# The experimental camera uses the same PyTorch environment without UniDepth or TRT.
-FROM base AS foundationgeo
+# Both geometry models require a different revision of utils3d.
+FROM base AS geometry-base
 WORKDIR /opt/inference
 ENV PYTHONPATH=/opt/geo:/opt/geometry HOME=/tmp XDG_CACHE_HOME=/cache HF_HOME=/cache/huggingface \
     TORCH_HOME=/cache/torch OMP_NUM_THREADS=4 NVIDIA_DRIVER_CAPABILITIES=compute,utility
+ENTRYPOINT ["python", "-u", "predict.py"]
+
+FROM geometry-base AS depthmaster
+# Use upstream's PyTorch SDPA path for all dtypes. Avoid a separate flash-attn
+# extension and skip the nested BF16 autocast on pre-Ampere cards.
+RUN mkdir /opt/geo /opt/geometry \
+    && curl -fsSL --retry 3 https://codeload.github.com/PolyU-VCLab/DepthMaster/tar.gz/b6a80836343438f63c1b55883a8e7da94e29e6bc -o /tmp/geo.tgz \
+    && echo '0b0060d2d47544445d90f30f6ea6fd9d249373d55033ae0f0d981f358e2fd6e1  /tmp/geo.tgz' | sha256sum -c - \
+    && tar -xzf /tmp/geo.tgz -C /opt/geo --strip-components=1 --wildcards '*/depthmaster' '*/LICENSE' \
+    && curl -fsSL --retry 3 https://codeload.github.com/EasternJournalist/utils3d/tar.gz/3fab839f0be9931dac7c8488eb0e1600c236e183 -o /tmp/geometry.tgz \
+    && echo 'f1f167b1f68809bea391a66dd0d2ad0e14f7382cbddf087b655181c31a285abb  /tmp/geometry.tgz' | sha256sum -c - \
+    && tar -xzf /tmp/geometry.tgz -C /opt/geometry --strip-components=1 --wildcards '*/utils3d' '*/LICENSE' \
+    && rm /tmp/geo.tgz /tmp/geometry.tgz \
+    && cd /opt/geo/depthmaster/model/mirror_vgt \
+    && sed -i -e '/^from flash_attn/d' -e '/^        if q.dtype == torch.bfloat16/,/^        else:$/d' \
+        -e 's/^            x = F.scaled_dot_product_attention/        x = F.scaled_dot_product_attention/' layers/attention.py \
+    && sed -i 's/enabled=(not enable_bf16)/enabled=(not enable_bf16 and torch.cuda.is_bf16_supported())/g' visual_transformer_lite.py \
+    && python -c "from depthmaster.model import DepthMasterModel"
+COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
+USER 1000:1000
+
+FROM geometry-base AS foundationgeo
 RUN mkdir /opt/geo /opt/geometry \
     && curl -fsSL --retry 3 https://codeload.github.com/mx-liu6/FoundationGeo/tar.gz/66cf25886b34808405049a8b4579ed9c583a22e9 -o /tmp/geo.tgz \
     && echo 'a17366a75ac918ae6f95898844f1b73db204c406cfd64c7aadd369037f21933d  /tmp/geo.tgz' | sha256sum -c - \
@@ -64,7 +86,6 @@ RUN mkdir /opt/geo /opt/geometry \
     && rm /tmp/geo.tgz /tmp/geometry.tgz \
     && python -c "from foundationgeo.model.v1 import FoundationGeo"
 COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
-ENTRYPOINT ["python", "-u", "predict.py"]
 USER 1000:1000
 
 # Optional mixed-precision ViT engine. Keep TensorRT out of the PyTorch image.

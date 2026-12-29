@@ -20,10 +20,18 @@ FOUNDATION_WEIGHTS = Path(
     ".cache/docker/huggingface/hub/models--mxliu-hku--FoundationGeo-1.1/blobs/"
     "029f04f3afeafc223886ae92d136f0257d8e341ec31883351123890947301ea5"
 )
+DEPTHMASTER_WEIGHTS = Path(
+    ".cache/docker/huggingface/hub/models--VCLab-PolyU--DepthMaster/blobs/"
+    "e61e617acdd0b40bd2c217def5d60b0bd05352e6ae61d940a49c2374c6c75982"
+)
+CHECKPOINTS = {
+    "UniDepthV2": (WEIGHTS, WEIGHT_BYTES),
+    "FoundationGeo": (FOUNDATION_WEIGHTS, 1_252_454_886),
+    "DepthMaster": (DEPTHMASTER_WEIGHTS, 1_541_004_203),
+}
 COUNTS = re.compile(r"^(Mapping|Images scored|Depth pairs scored) (\d+)/(\d+)")
 STAGES = {
-    "Preparing UniDepthV2 weights": "Preparing UniDepthV2 weights",
-    "Preparing FoundationGeo weights": "Preparing FoundationGeo weights",
+    **{f"Preparing {name} weights": f"Preparing {name} weights" for name in CHECKPOINTS},
     "Building mixed-precision": "Building TensorRT engine on this GPU",
     "Loading TensorRT": "Loading TensorRT engine",
     "Fixed camera estimated": "Verifying depth inference",
@@ -40,7 +48,7 @@ def bar(done, total):
 
 
 def weights_status(name):
-    path, total = (FOUNDATION_WEIGHTS, 1_252_454_886) if name == "FoundationGeo" else (WEIGHTS, WEIGHT_BYTES)
+    path, total = CHECKPOINTS[name]
     if path.is_file():
         return f"Loading {name} weights"
     try:
@@ -98,7 +106,7 @@ def main():
                 stage = ""
                 done, total = int(match[2]), int(match[3])
                 text = f"{bar(done, total)} {line}" if terminal and total else line
-            elif line.startswith(("UniDepthV2 inference passed", "FoundationGeo inference passed")):
+            elif line.startswith(tuple(f"{name} inference passed" for name in CHECKPOINTS)):
                 stage, text = "", f"{line.split()[0]} ready"
             elif line.startswith(
                 (
@@ -119,7 +127,7 @@ def main():
         elif not stage or not terminal:
             continue
 
-        if stage in ("Preparing UniDepthV2 weights", "Preparing FoundationGeo weights"):
+        if stage.startswith("Preparing ") and stage.endswith(" weights"):
             text = weights_status(stage.split()[1])
         if terminal:
             status = text

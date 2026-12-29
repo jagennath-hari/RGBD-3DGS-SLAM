@@ -266,7 +266,7 @@ def verify(run, index, receipts=None, *, stride=1):
     losses = []
     tracking_ms = []
     fixed_camera = report.get("intrinsics_source", "").startswith(
-        ("UniDepthV2 fixed", "FoundationGeo fixed")
+        ("UniDepthV2 fixed", "FoundationGeo fixed", "DepthMaster fixed")
     )
     _, revisions = final_rows(rows, report)
     profile = revisions["profile"]

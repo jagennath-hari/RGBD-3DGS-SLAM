@@ -1,6 +1,7 @@
 """Fixed-size RGB and metric depth packets for the two Docker environments."""
 
 import struct
+from typing import NamedTuple
 
 import numpy as np
 
@@ -8,9 +9,24 @@ HEIGHT, WIDTH = 480, 640
 # UniDepthV2 ViT-L/14 rounds each image dimension up to a whole patch.
 FEATURE_SHAPE = ((HEIGHT + 13) // 14, (WIDTH + 13) // 14, 64)
 WEIGHTS = "52b349b514bd8b47642f67ac78cb7b5dc5c51dd9"
-FOUNDATION_WEIGHTS = "d2d95d9e8c1c7484b3097292138e4354aee340e2"
-# At 640x480 this produces 35x46 ViT-L/16 patches, matching FEATURE_SHAPE.
-FOUNDATION_TOKENS = 1640
+
+
+class GeometryModel(NamedTuple):
+    name: str
+    encoder: str
+    revision: str
+    tokens: int
+
+
+# Each upstream resize rule produces a 35 x 46 patch grid at 640 x 480.
+GEOMETRY_MODELS = {
+    "foundationgeo": GeometryModel(
+        "FoundationGeo", "v1.1 DINOv3 ViT-L/16", "d2d95d9e8c1c7484b3097292138e4354aee340e2", 1640
+    ),
+    "depthmaster": GeometryModel(
+        "DepthMaster", "MirrorLite ViT-L/14", "add341b64ae9f90372b6483b334ac496a18fe081", 1610
+    ),
+}
 HEADER = struct.Struct("<4sdQQ5d")
 
 
