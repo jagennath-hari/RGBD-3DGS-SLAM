@@ -21,14 +21,14 @@ Usage: scripts/start-splatslam.sh [options]
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
-  --tracking-steps N  Maximum pose updates (60 with orb-pnp, 100 for other
+  --tracking-steps N  Maximum pose updates (60 with orb-pnp or orb-xfeat, 100 for other
                       keyframe runs, 12 for the original splatslam profile)
   --profile NAME splatslam-rgbd (ROS default), splatslam (legacy replay default), splatslam-keyframes or splatslam-window
   --exposure     Fit per-camera RGB gain and bias in splatslam-window
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  raster or orb-pnp for RGB-D. Keyframe/window profiles
+  --motion-prior NAME  raster, orb-pnp or orb-xfeat for RGB-D. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
@@ -39,6 +39,7 @@ Usage: scripts/start-splatslam.sh [options]
   --near-plane M Tracking near plane for keyframe profiles (0.01 or 0.2 metres)
   --seed-spacing N  Gaussian seed grid interval in pixels (default 8)
   --fixed-camera  Estimate one camera from the first five selected RGB images
+  --intrinsics FX,FY,CX,CY  Use this pinhole calibration, in pixels, for a replay
   --mapping-steps N   RGB-D updates per ordinary frame (1 for keyframe profiles, otherwise 4)
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  Depth model cache (default .cache/docker/)
@@ -80,6 +81,7 @@ refinements=()
 adjustments=()
 keyframe_steps=
 camera=()
+intrinsics=
 mapping_steps=
 build_flags=()
 mode=rgbd
@@ -123,16 +125,17 @@ while (($#)); do
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --intrinsics) intrinsics="$2" ;;
                 --near-plane)
                     [[ $2 == 0.01 || $2 == 0.2 ]] || fail "Use --near-plane 0.01 or 0.2"
                     refinements+=("$1" "$2") ;;
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
-                        last|smooth|regularized|raster|orb-pnp) prior=(--motion-prior "$2") ;;
+                        last|smooth|regularized|raster|orb-pnp|orb-xfeat) prior=(--motion-prior "$2") ;;
                         *) fail 'Unknown motion prior (see --help)' ;;
                     esac ;;
                 --profile) profile="$2" ;;
@@ -167,6 +170,12 @@ if [[ -n $depth_scale ]]; then
     [[ -n $depth_topic && $depth_scale =~ ^[0-9]*[.]?[0-9]+$ && $depth_scale =~ [1-9] ]] \
         || fail 'Use --depth-scale with --depth-topic and a positive decimal multiplier'
 fi
+if [[ -n $intrinsics ]]; then
+    check_intrinsics "$intrinsics"
+    [[ $sequence != live ]] || fail 'Live RGB takes its calibration from --camera-info-topic'
+    ((${#camera[@]} == 0)) || fail 'Select either --fixed-camera or --intrinsics'
+    camera=(--intrinsics "$intrinsics")
+fi
 if [[ $sequence == custom ]]; then
     tum_ready "$sequence_dir" || fail 'Custom sequence requires rgb/ and rgb.txt'
 elif [[ $sequence == live ]]; then
@@ -193,15 +202,15 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} == raster || ${prior[1]:-} == orb-pnp ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
-        camera=(--fixed-camera)
-        if [[ ${prior[1]:-} == orb-pnp ]]; then
+        [[ -n $intrinsics ]] || camera=(--fixed-camera)
+        if [[ ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]]; then
             tracking_steps=${tracking_steps:-60}
         else
             tracking_steps=${tracking_steps:-100}
@@ -237,7 +246,7 @@ target=unidepth
 depth_name=UniDepthV2
 comparison=()
 if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
-    ((${#camera[@]} == 0)) || fail 'Fixed camera requires replay or --check'
+    ((${#camera[@]} == 0)) || fail 'Camera options require replay or --check'
     [[ $action == --probe-depth ]] || target=unidepth-trt
     comparison=("$action")
     if [[ -n $backend ]]; then
@@ -311,7 +320,7 @@ elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     exec 2>&1
     if [[ $target != sensor ]]; then echo "Preparing $depth_name weights ..."; fi
 fi
-if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
+if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1 -e "SPLATSLAM_INTRINSICS=$intrinsics"); fi
 if [[ $action == --check ]]; then
     if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing $depth_name weights ..."; fi
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check

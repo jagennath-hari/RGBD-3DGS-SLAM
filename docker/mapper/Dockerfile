@@ -27,6 +27,9 @@ RUN python /tmp/build_gsplat.py && nvcc --version > /opt/venv/nvcc-version \
 COPY SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu docker/mapper/build_tracking.py /tmp/
 RUN python /tmp/build_tracking.py
 
+FROM scratch AS xfeat
+ADD https://github.com/verlab/accelerated_features.git#e92685f57f8318b18725c5c8c0bd28c7fe188d9a /
+
 FROM nvidia/cuda:11.8.0-base-ubuntu22.04@sha256:f895871972c1c91eb6a896eee68468f40289395a1e58c492e1be7929d0f8703b AS runtime
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -48,6 +51,11 @@ RUN pip install --no-deps --no-build-isolation . && pip check \
     && python -c "import torch, gsplat.csrc, _splatslam_rgbd"
 RUN --mount=type=bind,source=docker/mapper/fix_sparse_bins.py,target=/tmp/fix_sparse_bins.py \
     python /tmp/fix_sparse_bins.py
+# XFeat and LighterGlue code and weights (Apache-2.0), used by --motion-prior orb-xfeat.
+COPY --from=xfeat /modules/__init__.py /modules/model.py /modules/interpolator.py \
+    /modules/xfeat.py /modules/lighterglue.py /opt/xfeat/modules/
+COPY --from=xfeat /weights /opt/xfeat/weights
+COPY --from=xfeat /LICENSE /opt/xfeat/
 WORKDIR /opt/experiment
 COPY src/mapper/*.py src/shared/*.py ./
 ARG SPLATSLAM_REVISION=unknown

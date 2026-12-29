@@ -96,6 +96,8 @@ jupyterlab-pygments==0.3.0
 jupyterlab-server==2.27.3
 jupyterlab-widgets==3.0.11
 kiwisolver==1.4.5
+kornia==0.7.3
+kornia-rs==0.1.5
 lazy-loader==0.4
 lightning-utilities==0.11.6
 lxml==5.2.2

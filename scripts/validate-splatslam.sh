@@ -12,6 +12,7 @@ rgb_topic=
 ros=(--ros)
 headless=0
 prior=()
+camera=()
 tracking=()
 semantics=()
 backend=()
@@ -45,8 +46,11 @@ while (($#)); do
             [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || fail "$1 requires a positive integer"
             if [[ $1 == --stride ]]; then stride=$2; else tracking=(--tracking-steps "$2"); fi
             shift 2 ;;
+        --intrinsics)
+            check_intrinsics "${2:-}"
+            camera=("$1" "$2"); shift 2 ;;
         --motion-prior)
-            [[ ${2:-} == raster || ${2:-} == orb-pnp ]] || fail 'Choose raster or orb-pnp'
+            [[ ${2:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose raster, orb-pnp or orb-xfeat'
             prior=(--motion-prior "$2"); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
@@ -69,8 +73,10 @@ Optional settings
   --semantics          Color persistent regions using the depth encoder (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior NAME  Initialize with raster (up to 100 pose updates) or orb-pnp (60)
+  --motion-prior NAME  Initialize with raster (up to 100 pose updates), orb-pnp or orb-xfeat (60)
   --tracking-steps N   Override the maximum pose updates per tracked frame
+  --intrinsics FX,FY,CX,CY
+                       Use this calibration instead of estimating it from RGB
   --stride N           Replay every Nth RGB image (default 1)
 HELP
             exit 0 ;;
@@ -209,7 +215,7 @@ stage_error() {
     tail -n 15 "$1" >&2
     fail "Stage failed. See $1"
 }
-launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}" "${backend[@]}")
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}" "${backend[@]}" "${camera[@]}")
 if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard

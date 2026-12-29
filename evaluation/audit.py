@@ -266,7 +266,7 @@ def verify(run, index, receipts=None, *, stride=1):
     losses = []
     tracking_ms = []
     fixed_camera = report.get("intrinsics_source", "").startswith(
-        ("UniDepthV2 fixed", "FoundationGeo fixed", "DepthMaster fixed")
+        ("UniDepthV2 fixed", "FoundationGeo fixed", "DepthMaster fixed", "Supplied fixed")
     )
     _, revisions = final_rows(rows, report)
     profile = revisions["profile"]
@@ -303,7 +303,8 @@ def verify(run, index, receipts=None, *, stride=1):
     require(type(spacing) is int and spacing > 0, "Invalid Gaussian seed spacing")
     enabled = report.get("motion_prior", not reference)
     mode = report.get("motion_mode", "last" if enabled else None)
-    require(mode in (None, "last", "smooth", "regularized", "raster", "orb-pnp"), "Unknown motion mode")
+    modes = (None, "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat")
+    require(mode in modes, "Unknown motion mode")
     require(enabled is bool(mode) and (reference or mode == "last"), "Invalid motion mode")
     weight = report.get("motion_weight", 0.0)
     require(weight == (10.0 if mode == "regularized" else 0.0), "Unexpected motion penalty")
@@ -361,7 +362,7 @@ def verify(run, index, receipts=None, *, stride=1):
                 require(row.get("mapping_views", budget) == budget, f"Invalid replay at {i}")
             renders += row.get("mapping_views", budget)
             updates += budget
-            if i:
+            if i and not row.get("tracking_skipped"):
                 n = row["tracking_iterations"]
                 require(
                     type(n) is int and 1 <= n <= report["tracking_steps"],
@@ -383,21 +384,24 @@ def verify(run, index, receipts=None, *, stride=1):
                 f"Invalid stage timings at {i}",
             )
             tracking_ms.append(timing[2])
-            require(
-                math.isfinite(row["tracking_initial"])
-                and row["tracking_initial"] >= 0
-                and math.isfinite(row["tracking_loss"])
-                and row["tracking_loss"] >= 0
-                and (rgbd or row["tracking_loss"] <= row["tracking_initial"])
-                and row["tracking_support"] >= 0.025,
-                f"Invalid tracking result at {i}",
-            )
-            if rgbd:
+            if row.get("tracking_skipped"):
+                require(row["pnp_inliers"] >= 40, f"Unsupported pose at {i}")
+            else:
                 require(
-                    math.isfinite(row["rendered_median_m"]) and row["rendered_median_m"] > 0,
-                    f"Invalid rendered depth at {i}",
+                    math.isfinite(row["tracking_initial"])
+                    and row["tracking_initial"] >= 0
+                    and math.isfinite(row["tracking_loss"])
+                    and row["tracking_loss"] >= 0
+                    and (rgbd or row["tracking_loss"] <= row["tracking_initial"])
+                    and row["tracking_support"] >= 0.025,
+                    f"Invalid tracking result at {i}",
                 )
-            losses.append(row["tracking_loss"])
+                if rgbd:
+                    require(
+                        math.isfinite(row["rendered_median_m"]) and row["rendered_median_m"] > 0,
+                        f"Invalid rendered depth at {i}",
+                    )
+                losses.append(row["tracking_loss"])
         if options["densify"] or options["scheduled_pruning"]:
             for key in operations:
                 enabled = options["densify" if key in ("cloned", "split") else "scheduled_pruning"]

@@ -142,6 +142,12 @@ class ReplayTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "RGB mismatch"):
                 self.audit(2, interrupted=True)
 
+    def test_fixed_calibration_must_not_change(self):
+        self.audit(3, intrinsics_source="Supplied fixed calibration")
+        self.rows[1]["intrinsics"] = [517, 516, 318, 255]
+        with self.assertRaisesRegex(ValueError, "Fixed camera"):
+            self.audit(3, intrinsics_source="Supplied fixed calibration")
+
     def test_legacy_full_archive_without_indices(self):
         rows = [dict(timestamp=t) for t in self.stamps]
         match = audit.validated_stamps

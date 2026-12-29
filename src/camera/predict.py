@@ -78,6 +78,18 @@ def configure(model, backend):
         enable_tensorrt(model, backend.removeprefix("trt-"))
 
 
+def calibration(text):
+    """Parse FX,FY,CX,CY in pixels before loading the model."""
+    try:
+        intrinsics = tuple(float(x) for x in text.split(","))
+        validate_intrinsics(intrinsics)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected positive FX,FY and a principal point inside {WIDTH}x{HEIGHT}, got {text}"
+        ) from None
+    return intrinsics
+
+
 def main(pipe):
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
@@ -85,7 +97,9 @@ def main(pipe):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--backend", default="pytorch")
-    parser.add_argument("--fixed-camera", action="store_true")
+    camera = parser.add_mutually_exclusive_group()
+    camera.add_argument("--fixed-camera", action="store_true")
+    camera.add_argument("--intrinsics", type=calibration, metavar="FX,FY,CX,CY")
     parser.add_argument("--semantics", action="store_true")
     args = parser.parse_args()
     if args.semantics and (
@@ -131,13 +145,16 @@ def predictions(stream, args, camera):
     torch.cuda.reset_peak_memory_stats()
     with torch.inference_mode():
         fixed_k = None
+        supplied = args.intrinsics
         if camera and camera.live and camera.info_topic:
             # frames() waits for valid calibration before returning the first image.
             first = next(stream, None)
             if first is None:
                 return
             stream = chain((first,), stream)
-            fx, fy, cx, cy = camera.intrinsics
+            supplied = camera.intrinsics
+        if supplied:
+            fx, fy, cx, cy = supplied
             fixed_k = torch.tensor(
                 [[[fx, 0, cx], [0, fy, cy], [0, 0, 1]]], dtype=torch.float32, device="cuda"
             )
@@ -229,7 +246,7 @@ def predict(pipe, args, interrupted):
                 if args.semantics and (features is None or not np.isfinite(features).all()):
                     raise RuntimeError("Missing or invalid region features")
                 name = GEOMETRY_MODELS[args.backend].name if masked else "UniDepthV2"
-                print(f"{name} inference passed, depth {depth.shape}, estimated camera {intrinsics}")
+                print(f"{name} inference passed, depth {depth.shape}, camera {intrinsics}")
                 return
             if camera:
                 # Replay can overlap one inference with tracking. Release the
