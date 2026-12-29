@@ -8,10 +8,10 @@ source "$ROOT_DIR/scripts/docker-common.sh"
 usage() {
     cat <<'HELP'
 Usage: scripts/start-splatslam.sh [options]
-  --build-only   Build the UniDepthV2 and SplatSLAM images and exit
+  --build-only   Build the camera and SplatSLAM images and exit
   --fresh-build  Pull base images and rebuild both images without cached layers
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
-  --depth-backend NAME  trt-tuned-graph (default), pytorch, fp32, trt-fp32, trt-linear,
+  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, pytorch, fp32, trt-fp32, trt-linear,
                         trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
                         trt-half, trt-tuned-base or trt-tuned
   --benchmark-depth  Compare TensorRT profiles and PyTorch against FP32 on identical RGB frames
@@ -41,7 +41,7 @@ Usage: scripts/start-splatslam.sh [options]
   --fixed-camera  Estimate one camera from the first five selected RGB images
   --mapping-steps N   RGB-D updates per ordinary frame (1 for keyframe profiles, otherwise 4)
   --steps N      Legacy total mapping budget for a limited --frames run
-  --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
+  --depth-cache DIR  Depth model cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
   --sequence NAME   fr3-office (default), fr1-desk, fr2-desk or fr2-xyz
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
@@ -52,7 +52,7 @@ Usage: scripts/start-splatslam.sh [options]
   --depth-topic TOPIC  Optional live aligned 16UC1 (mm) or 32FC1 (m) depth
   --depth-scale N  Override metres per raw depth unit
   --headless     Run without a display (default)
-  --semantics    Experimental feature regions with splatslam-rgbd and trt-tuned-graph
+  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph or foundationgeo
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -234,6 +234,7 @@ fi
 [[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" ]] \
     || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
 target=unidepth
+depth_name=UniDepthV2
 comparison=()
 if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
     ((${#camera[@]} == 0)) || fail 'Fixed camera requires replay or --check'
@@ -248,12 +249,16 @@ else
 fi
 case "$backend" in
     ""|pytorch|fp32) ;;
+    foundationgeo)
+        [[ -z $depth_topic ]] || fail 'FoundationGeo requires RGB input without a depth topic'
+        target=foundationgeo
+        depth_name=FoundationGeo ;;
     trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
     *) fail 'Unknown depth backend (see --help)' ;;
 esac
 if ((${#semantics[@]})); then
-    [[ $profile == splatslam-rgbd && $backend == trt-tuned-graph && -z $depth_topic ]] \
-        || fail 'Semantic regions require the splatslam-rgbd profile and UniDepthV2 predicted depth with trt-tuned-graph'
+    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo ) && -z $depth_topic ]] \
+        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph or foundationgeo'
     camera+=("--semantics")
     profile_args+=("--semantics")
 fi
@@ -261,7 +266,7 @@ depth_revision=
 if [[ -n $info_topic && -n $depth_topic ]]; then
     target=sensor
     backend=sensor
-else
+elif [[ $target != foundationgeo ]]; then
     [[ -f "$ROOT_DIR/UniDepth/hubconf.py" ]] || fail 'Run git submodule update --init -- UniDepth'
     depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
 fi
@@ -304,11 +309,11 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_VALIDATION=1 -e "RGBD_SLAM_REVISION=$project_revision")
 elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     exec 2>&1
-    if [[ $target != sensor ]]; then echo "Preparing UniDepthV2 weights ..."; fi
+    if [[ $target != sensor ]]; then echo "Preparing $depth_name weights ..."; fi
 fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
 if [[ $action == --check ]]; then
-    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing UniDepthV2 weights ..."; fi
+    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing $depth_name weights ..."; fi
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
     # The demo prepares TensorRT before the mapper occupies GPU memory. Keep
     # the full CUDA test suite for explicit validation and developer checks.

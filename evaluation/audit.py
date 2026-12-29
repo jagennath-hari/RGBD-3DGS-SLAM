@@ -265,7 +265,9 @@ def verify(run, index, receipts=None, *, stride=1):
     count = added = removed = unsupported = 0
     losses = []
     tracking_ms = []
-    fixed_camera = report.get("intrinsics_source", "").startswith("UniDepthV2 fixed")
+    fixed_camera = report.get("intrinsics_source", "").startswith(
+        ("UniDepthV2 fixed", "FoundationGeo fixed")
+    )
     _, revisions = final_rows(rows, report)
     profile = revisions["profile"]
     reference = profile != "splatslam"

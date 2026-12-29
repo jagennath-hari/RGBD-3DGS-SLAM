@@ -16,9 +16,14 @@ WEIGHTS = Path(
     "101d4a941854e7f7ec6839a5a39bfe35bd5cc59ed65d8c5994a55607d8481541"
 )
 WEIGHT_BYTES = 1_415_494_210
+FOUNDATION_WEIGHTS = Path(
+    ".cache/docker/huggingface/hub/models--mxliu-hku--FoundationGeo-1.1/blobs/"
+    "029f04f3afeafc223886ae92d136f0257d8e341ec31883351123890947301ea5"
+)
 COUNTS = re.compile(r"^(Mapping|Images scored|Depth pairs scored) (\d+)/(\d+)")
 STAGES = {
     "Preparing UniDepthV2 weights": "Preparing UniDepthV2 weights",
+    "Preparing FoundationGeo weights": "Preparing FoundationGeo weights",
     "Building mixed-precision": "Building TensorRT engine on this GPU",
     "Loading TensorRT": "Loading TensorRT engine",
     "Fixed camera estimated": "Verifying depth inference",
@@ -34,17 +39,18 @@ def bar(done, total):
     return "[" + "#" * filled + "-" * (16 - filled) + "]"
 
 
-def weights_status():
-    if WEIGHTS.is_file():
-        return "Loading UniDepthV2 weights"
+def weights_status(name):
+    path, total = (FOUNDATION_WEIGHTS, 1_252_454_886) if name == "FoundationGeo" else (WEIGHTS, WEIGHT_BYTES)
+    if path.is_file():
+        return f"Loading {name} weights"
     try:
-        size = WEIGHTS.with_suffix(".incomplete").stat().st_size
+        size = path.with_suffix(".incomplete").stat().st_size
     except OSError:
-        return "Preparing UniDepthV2 weights"
-    percent = min(99, 100 * size // WEIGHT_BYTES)
+        return f"Preparing {name} weights"
+    percent = min(99, 100 * size // total)
     return (
-        f"Downloading UniDepthV2 {bar(size, WEIGHT_BYTES)} {percent:3d}% "
-        f"{size / 1e6:.0f}/{WEIGHT_BYTES / 1e6:.0f} MB"
+        f"Downloading {name} {bar(size, total)} {percent:3d}% "
+        f"{size / 1e6:.0f}/{total / 1e6:.0f} MB"
     )
 
 
@@ -92,8 +98,8 @@ def main():
                 stage = ""
                 done, total = int(match[2]), int(match[3])
                 text = f"{bar(done, total)} {line}" if terminal and total else line
-            elif line.startswith("UniDepthV2 inference passed"):
-                stage, text = "", "UniDepthV2 ready"
+            elif line.startswith(("UniDepthV2 inference passed", "FoundationGeo inference passed")):
+                stage, text = "", f"{line.split()[0]} ready"
             elif line.startswith(
                 (
                     "During mapping,",
@@ -113,8 +119,8 @@ def main():
         elif not stage or not terminal:
             continue
 
-        if stage == "Preparing UniDepthV2 weights":
-            text = weights_status()
+        if stage in ("Preparing UniDepthV2 weights", "Preparing FoundationGeo weights"):
+            text = weights_status(stage.split()[1])
         if terminal:
             status = text
             if stage:

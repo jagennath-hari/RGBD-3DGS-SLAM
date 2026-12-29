@@ -89,9 +89,9 @@ def main(pipe):
     parser.add_argument("--semantics", action="store_true")
     args = parser.parse_args()
     if args.semantics and (
-        args.backend != "trt-tuned-graph" or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+        args.backend not in ("trt-tuned-graph", "foundationgeo") or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
     ):
-        parser.error("Semantic regions require predicted depth with trt-tuned-graph")
+        parser.error("Semantic regions require predicted depth with trt-tuned-graph or foundationgeo")
     interrupted = False
 
     def request_stop(*_):
@@ -118,10 +118,15 @@ def predictions(stream, args, camera):
 
     if args.backend.startswith("trt-"):
         torch.cuda.set_stream(torch.cuda.Stream())
-    model = load_model()
     use_graph = args.backend == "trt-tuned-graph"
-    configure(model, "trt-tuned" if use_graph else args.backend)
-    model.cuda()
+    if args.backend == "foundationgeo":
+        from foundation_camera import FoundationCamera
+
+        model = FoundationCamera(args.semantics)
+    else:
+        model = load_model()
+        configure(model, "trt-tuned" if use_graph else args.backend)
+        model.cuda()
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     with torch.inference_mode():
@@ -213,12 +218,12 @@ def predict(pipe, args, interrupted):
         ):
             validate_intrinsics(intrinsics)
             valid = np.isfinite(depth) & (depth > 0)
-            if not valid.any() or (args.check and not valid.all()):
+            masked = args.backend == "foundationgeo"
+            if not valid.any() or (args.check and not (valid | (masked & (depth == 0))).all()):
                 raise RuntimeError("Invalid depth image")
             if args.check:
-                print(
-                    f"UniDepthV2 inference passed, depth {depth.shape}, estimated camera {intrinsics}"
-                )
+                name = "FoundationGeo" if masked else "UniDepthV2"
+                print(f"{name} inference passed, depth {depth.shape}, estimated camera {intrinsics}")
                 return
             if camera:
                 # Replay can overlap one inference with tracking. Release the

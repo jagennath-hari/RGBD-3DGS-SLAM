@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 
 from scene import MapTracker
-from stream import WEIGHTS, ReplayInterrupted, read_frame, valid_count
+from stream import FOUNDATION_TOKENS, FOUNDATION_WEIGHTS, WEIGHTS, ReplayInterrupted, read_frame, valid_count
 
 
 def evaluate_depth(outputs, batch, run):
@@ -37,7 +37,9 @@ def evaluate_depth(outputs, batch, run):
     Image.fromarray((pair[..., 0].clamp(0, 5) * 51).byte().cpu().numpy()).save(
         run / "last-frame-depth.png"
     )
-    source = "sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else "unidepth"
+    source = "foundationgeo" if os.environ.get("DEPTH_BACKEND") == "foundationgeo" else "unidepth"
+    if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
+        source = "sensor"
     return {
         f"{source}_agreement_rmse_m": residual.square().mean().sqrt().item(),
         f"{source}_agreement_mae_m": residual.abs().mean().item(),
@@ -96,6 +98,8 @@ def mapping_progress(processed, total, gaussians, start):
 
 
 def train(args, run, report, output):
+    foundation = os.environ.get("DEPTH_BACKEND") == "foundationgeo"
+    depth_name = "FoundationGeo" if foundation else "UniDepthV2"
     from gaussian_splatting_slam.online import OnlineMapper
 
     mapper_class = OnlineMapper
@@ -161,14 +165,16 @@ def train(args, run, report, output):
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
         stride=args.stride,
-        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or "UniDepthV2 vitl14",
+        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or (
+            "FoundationGeo v1.1 ViT-L/16" if foundation else "UniDepthV2 vitl14"
+        ),
         depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
         weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
         or (
-            "UniDepthV2 fixed from first up to 5 frames"
+            f"{depth_name} fixed from first up to 5 frames"
             if os.environ.get("FIXED_CAMERA") == "1"
-            else "UniDepthV2 per-frame"
+            else f"{depth_name} per-frame"
         ),
         pose_source="3DGS RGB-D raster tracking",
         tracking_renderer="gsplat projection + SplatSLAM RGB-D CUDA",
@@ -176,6 +182,8 @@ def train(args, run, report, output):
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
     )
+    if foundation:
+        report.update(weights=FOUNDATION_WEIGHTS, depth_token_budget=FOUNDATION_TOKENS)
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         report["depth_backend"] = "sensor"
         report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
@@ -256,7 +264,8 @@ def train(args, run, report, output):
             log.flush()
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
-            report["unidepth_peak_allocated_mib"] = allocated / 2**20
+            peak_key = "foundationgeo_peak_allocated_mib" if foundation else "unidepth_peak_allocated_mib"
+            report[peak_key] = allocated / 2**20
             progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
             if live_view or (preview and progress_due):
                 try:
@@ -304,6 +313,8 @@ def train(args, run, report, output):
         report["keyframes"] = mapper.keyframes
     if args.semantics:
         report["semantics"] = mapper.regions.summary()
+        if foundation:
+            report["semantics"]["encoder"] = "FoundationGeo v1.1 DINOv3 ViT-L/16 layer 18"
         report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
         report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
     report["median_ms"] = dict(

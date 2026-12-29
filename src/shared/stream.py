@@ -8,6 +8,9 @@ HEIGHT, WIDTH = 480, 640
 # UniDepthV2 ViT-L/14 rounds each image dimension up to a whole patch.
 FEATURE_SHAPE = ((HEIGHT + 13) // 14, (WIDTH + 13) // 14, 64)
 WEIGHTS = "52b349b514bd8b47642f67ac78cb7b5dc5c51dd9"
+FOUNDATION_WEIGHTS = "d2d95d9e8c1c7484b3097292138e4354aee340e2"
+# At 640x480 this produces 35x46 ViT-L/16 patches, matching FEATURE_SHAPE.
+FOUNDATION_TOKENS = 1640
 HEADER = struct.Struct("<4sdQQ5d")
 
 

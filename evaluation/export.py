@@ -152,6 +152,9 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
             "sampled_device_peak_mib",
             "median_ms",
             "depth_backend",
+            "depth_source",
+            "intrinsics_source",
+            "weights",
             "motion_mode",
             "tracking_steps",
             "revision",
@@ -162,6 +165,9 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         )
     }
     result["ros2"] = report.get("ros2", False)
+    for key in ("depth_token_budget", "foundationgeo_peak_allocated_mib", "unidepth_peak_allocated_mib"):
+        if key in report:
+            result[key] = report[key]
     if "semantics" in report:
         result["semantics"] = report["semantics"]
     result["profile"] = audit.replay_profile(report)
