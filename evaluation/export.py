@@ -75,8 +75,14 @@ def export(run, dest, report):
     write_ply(dest / "gaussians.ply", {k: state["model"][k].numpy() for k in fields})
     if "regions" in state:
         regions = {name: value.numpy() for name, value in state["regions"].items()}
-        if regions["region_id"].shape != (report["gaussians"],):
+        count = report["gaussians"]
+        if any(regions[key].shape != (count,) for key in ("region_id", "support")):
             raise ValueError("Region IDs and Gaussian map do not match")
+        # Older snapshots have only IDs, support and region prototypes.
+        if "embedding" in regions or "feature_weight" in regions:
+            if (regions["embedding"].shape != (count, 64)
+                    or regions["feature_weight"].shape != (count,)):
+                raise ValueError("Feature memory and Gaussian map do not match")
         np.savez(dest / "regions.npz", **regions)
     return paths
 

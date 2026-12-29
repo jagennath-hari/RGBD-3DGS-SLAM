@@ -24,9 +24,20 @@ class RegionTests(unittest.TestCase):
         self.regions = RegionMap(len(self.means))
 
     def observe(self):
-        self.regions.observe(
-            self.means, self.visible, self.pose, self.camera, self.rgb, self.depth, self.grid
+        labels, features = components(self.rgb, self.depth, self.grid)
+        rows, groups = project_visible(
+            self.means, self.visible, self.pose, self.camera, self.depth, labels
         )
+        self.regions.associate(rows, groups, features)
+
+    def test_split_and_clone_keep_parent_identity_and_discount_split_votes(self):
+        for _ in range(3):
+            self.observe()
+        left, right = self.regions.ids[[0, -1]]
+        self.regions.resize(self.means[:, 0] < 3, 3, np.array([23, 23, 0]), split_count=1)
+        np.testing.assert_array_equal(self.regions.ids[-3:], [right, right, left])
+        np.testing.assert_array_equal(self.regions.support[-3:], [2, 2, 3])
+        self.assertEqual(set(self.regions.prototypes), {left, right})
 
     def test_depth_and_descriptor_boundaries(self):
         self.observe()

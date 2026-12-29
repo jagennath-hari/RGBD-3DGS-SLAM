@@ -231,7 +231,9 @@ def train(args, run, report, output):
                 tracker.pose[:3].copy_(camera.camera_to_worlds[0] * axes)
             if args.semantics and entry["keyframe"]:
                 begin_regions = time.perf_counter()
-                mapper.observe_regions(camera, tracker.pose, intrinsics, rgb, depth, grids[0])
+                mapper.observe_regions(
+                    camera, tracker.pose, intrinsics, rgb, depth, grids[0], batch["depth_image"][..., 0]
+                )
                 entry["region_ms"] = (time.perf_counter() - begin_regions) * 1000
                 region_times.append(entry["region_ms"])
             mapped = time.perf_counter()
@@ -302,6 +304,7 @@ def train(args, run, report, output):
         report["keyframes"] = mapper.keyframes
     if args.semantics:
         report["semantics"] = mapper.regions.summary()
+        report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
         report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
     report["median_ms"] = dict(
         zip(

@@ -50,7 +50,9 @@ def project_visible(means, visible, pose, intrinsics, depth, labels):
     inside = (u >= 0) & (u < w) & (v >= 0) & (v < h)
     u, v = u[inside], v[inside]
     observed = depth[v, u]
-    match = labels[v * labels.shape[0] // h, u * labels.shape[1] // w]
+    # Match the pixel-center lookup in the CUDA footprint accumulator.
+    match = labels[(2 * v + 1) * labels.shape[0] // (2 * h),
+                   (2 * u + 1) * labels.shape[1] // (2 * w)]
     valid = (match >= 0) & (observed > 0) & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
     return rows[inside][valid], match[valid]
 
@@ -67,19 +69,23 @@ class RegionMap:
         self.reobserved = 0
         self.agreed = 0
 
-    def resize(self, keep, added):
-        # Gaussian rows are compacted even when the overall count stays constant.
-        # New and densified rows must collect their own evidence.
-        self.ids = np.concatenate((self.ids[keep], np.zeros(added, np.int32)))
-        self.support = np.concatenate((self.support[keep], np.zeros(added, np.uint8)))
+    def resize(self, keep, added, parents=None, split_count=0):
+        # Parent indices refer to the old table, including retired split rows.
+        if parents is None:
+            ids, votes = np.zeros(added, np.int32), np.zeros(added, np.uint8)
+        else:
+            ids, votes = self.ids[parents], self.support[parents]
+            children = votes[:2 * split_count]
+            children[:] = (children + 1) // 2
+        self.ids = np.concatenate((self.ids[keep], ids))
+        self.support = np.concatenate((self.support[keep], votes))
         self._compact()
 
     def _compact(self):
         self.prototypes = {i: self.prototypes[i] for i in np.unique(self.ids) if i}
 
-    def observe(self, means, visible, pose, intrinsics, rgb, depth, grid):
-        labels, descriptors = components(rgb, depth, grid)
-        rows, groups = project_visible(means, visible, pose, intrinsics, depth, labels)
+    def associate(self, rows, groups, descriptors):
+        """Vote on spatial overlap using the fused descriptor of each component."""
         self.updates += 1
         if not len(rows):
             return
