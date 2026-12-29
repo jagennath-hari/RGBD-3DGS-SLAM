@@ -158,6 +158,7 @@ def train(args, run, report, output):
         depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
         weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
+        or (os.environ.get("SPLATSLAM_INTRINSICS") and "Supplied fixed calibration")
         or (
             "UniDepthV2 fixed from first up to 5 frames"
             if os.environ.get("FIXED_CAMERA") == "1"
