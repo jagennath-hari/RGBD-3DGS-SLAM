@@ -40,6 +40,7 @@ Usage: scripts/start-splatslam.sh [options]
   --near-plane M Tracking near plane for keyframe profiles (0.01 or 0.2 metres)
   --seed-spacing N  Gaussian seed grid interval in pixels (default 8)
   --fixed-camera  Estimate one camera from the first five selected RGB images
+  --intrinsics FX,FY,CX,CY  Use this pinhole calibration, in pixels, for a replay
   --mapping-steps N   RGB-D updates per ordinary frame (1 for keyframe profiles, otherwise 4)
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
@@ -80,6 +81,7 @@ refinements=()
 adjustments=()
 keyframe_steps=
 camera=()
+intrinsics=
 mapping_steps=
 build_flags=()
 mode=rgbd
@@ -123,9 +125,10 @@ while (($#)); do
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --intrinsics) intrinsics="$2" ;;
                 --near-plane)
                     [[ $2 == 0.01 || $2 == 0.2 ]] || fail "Use --near-plane 0.01 or 0.2"
                     refinements+=("$1" "$2") ;;
@@ -167,6 +170,12 @@ if [[ -n $depth_scale ]]; then
     [[ -n $depth_topic && $depth_scale =~ ^[0-9]*[.]?[0-9]+$ && $depth_scale =~ [1-9] ]] \
         || fail 'Use --depth-scale with --depth-topic and a positive decimal multiplier'
 fi
+if [[ -n $intrinsics ]]; then
+    check_intrinsics "$intrinsics"
+    [[ $sequence != live ]] || fail 'Live RGB takes its calibration from --camera-info-topic'
+    ((${#camera[@]} == 0)) || fail 'Select either --fixed-camera or --intrinsics'
+    camera=(--intrinsics "$intrinsics")
+fi
 if [[ $sequence == custom ]]; then
     tum_ready "$sequence_dir" || fail 'Custom sequence requires rgb/ and rgb.txt'
 elif [[ $sequence == live ]]; then
@@ -201,7 +210,7 @@ fi
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${revisit[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
-        camera=(--fixed-camera)
+        [[ -n $intrinsics ]] || camera=(--fixed-camera)
         if [[ ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]]; then
             tracking_steps=${tracking_steps:-60}
         else
@@ -237,7 +246,7 @@ fi
 target=unidepth
 comparison=()
 if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
-    ((${#camera[@]} == 0)) || fail 'Fixed camera requires replay or --check'
+    ((${#camera[@]} == 0)) || fail 'Camera options require replay or --check'
     [[ $action == --probe-depth ]] || target=unidepth-trt
     comparison=("$action")
     if [[ -n $backend ]]; then
@@ -301,7 +310,7 @@ elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     exec 2>&1
     if [[ $target != sensor ]]; then echo "Preparing UniDepthV2 weights ..."; fi
 fi
-if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1); fi
+if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1 -e "SPLATSLAM_INTRINSICS=$intrinsics"); fi
 if [[ $action == --check ]]; then
     if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing UniDepthV2 weights ..."; fi
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check

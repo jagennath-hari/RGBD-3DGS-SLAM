@@ -40,7 +40,9 @@ for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-
     '--adaptive-seeds' '--densify' '--scheduled-pruning' '--raster-overlap' '--stable-projection' \
     '--seed-spacing 0' '--seed-spacing 1.5' '--seed-spacing -2' '--motion-prior' '--motion-prior last' '--rotation-keyframes' \
     '--profile splatslam-window --motion-prior invalid' '--profile splatslam-keyframes --steps 123 --frames 10' '--profile splatslam-keyframes --keyframe-steps 0' \
-    '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth'; do
+    '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth' \
+    --intrinsics '--intrinsics 500,500,320' '--intrinsics 500,500,320,x' '--intrinsics 500,500,320,240 --fixed-camera' \
+    '--intrinsics 500,500,320,240 --rgb-topic /rgb' '--intrinsics 500,500,320,240 --probe-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -151,6 +153,13 @@ grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
+for profile in splatslam splatslam-rgbd; do
+    "$launcher" "${paths[@]}" --profile "$profile" --intrinsics 517.3,516.5,318.6,255.3
+    check_launcher_option --intrinsics 517.3,516.5,318.6,255.3
+    for arg in FIXED_CAMERA=1 SPLATSLAM_INTRINSICS=517.3,516.5,318.6,255.3; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
+    if grep -Fxq -- --fixed-camera "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+done
 "$launcher" "${paths[@]}" --tracking-steps 22 --profile splatslam-keyframes --keyframe-steps 6
 check_launcher_option --tracking-steps 22
 check_launcher_option --keyframe-steps 6

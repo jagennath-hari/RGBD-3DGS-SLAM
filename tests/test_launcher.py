@@ -317,6 +317,16 @@ esac
                 timeout=8,
             )
             self.assertIn("--revisit", (root / "mapper-args").read_text().split())
+            calibration = "517.3,516.5,318.6,255.3"
+            run = cmd + ["--intrinsics", calibration]
+            subprocess.run(run, cwd=root, env=env, check=True, capture_output=True, timeout=8)
+            args = (root / "mapper-args").read_text().split()
+            self.assertIn(f"SPLATSLAM_INTRINSICS={calibration}", args)
+            for extra in (["--intrinsics", "500,500,320"], ["--rgb-topic", "/rgb", *run[-2:]]):
+                command = ["./run.sh", *extra]
+                invalid = subprocess.run(command, cwd=root, env=env, capture_output=True)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertRegex(invalid.stderr, b"FX,FY,CX,CY|camera-info-topic")
             for flag in ("--stride", "--tracking-steps"):
                 invalid = subprocess.run(cmd + [flag, "0"], cwd=root, env=env, capture_output=True)
                 self.assertNotEqual(invalid.returncode, 0)

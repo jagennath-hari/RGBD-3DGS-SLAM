@@ -13,6 +13,11 @@ sequence_folder() {
     esac
 }
 
+check_intrinsics() {
+    local number='([0-9]+[.]?[0-9]*|[.][0-9]+)'
+    [[ $1 =~ ^$number,$number,$number,$number$ ]] || fail 'Use --intrinsics FX,FY,CX,CY in pixels'
+}
+
 tum_ready() {
     [[ -s "$1/rgb.txt" && -d "$1/rgb" ]]
 }

@@ -28,6 +28,56 @@ Only the RGB folder and index are mounted read-only into the predictor.
 The mapper receives the resulting stream over stdin. A local RGB-only copy
 works even if the TUM archive also contains reference depth and poses.
 
+## Supplied calibration
+
+By default UniDepthV2 estimates the camera of a replay. If you know the
+calibration, pass it in pixels with `--intrinsics FX,FY,CX,CY`:
+
+```bash
+./run.sh --headless --no-ros --sequence fr1-desk --intrinsics 517.3,516.5,318.6,255.3
+./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence-dir DIR \
+  --intrinsics 517.3,516.5,318.6,255.3
+```
+
+UniDepthV2, tracking and mapping then share it, as they do with
+`--camera-info-topic` on a live camera. Distortion is not corrected, so use
+rectified images when you have them. The TUM Freiburg 1 and 2 images below are not.
+
+On TUM the estimated focal length is 9 to 17% too long on Freiburg 1, 6% too
+long on Freiburg 2 and 5% too short on Freiburg 3. All runs below are on a T4
+with `splatslam-rgbd` and the PyTorch depth backend, three seeds per case.
+
+The default demo, all 613 frames of FR1 Desk, mean (min to max):
+
+| | Estimated | Supplied |
+|---|---:|---:|
+| ATE (cm) | 4.0 (3.8 to 4.5) | 2.5 (2.3 to 2.7) |
+| ARE (°) | 2.4 (2.4 to 2.5) | 2.4 (2.2 to 2.6) |
+| PSNR (dB) | 17.8 (17.7 to 18.0) | 18.8 (18.8 to 18.9) |
+| Surface F1 at 10 cm (%) | 74 (73 to 76) | 87 (85 to 91) |
+
+With skipped frames, `orb-xfeat` and 60 tracking steps, ATE in cm:
+
+| Sequence | Stride | Estimated | Supplied |
+|---|---:|---:|---:|
+| fr1-room | 8 | 17.0 (15.8 to 18.0) | 12.4 (8.6 to 17.9) |
+| fr1-room | 16 | 46.9 (42.5 to 51.7) | 31.8 (27.3 to 37.9) |
+| fr1-360 | 8 | 21.3 (18.6 to 23.1) | 15.0 (11.3 to 21.4) |
+| fr1-desk2 | 8 | 5.6 (5.6 to 5.6) | 4.1 (3.7 to 4.6) |
+| fr1-desk2 | 16 | 8.4 (7.9 to 9.1) | 9.0 (7.6 to 11.5) |
+| fr1-desk | 16 | 5.1 (4.8 to 5.3) | 5.0 (4.9 to 5.0) |
+| fr2-desk | 16 | 3.3 (3.2 to 3.4) | 2.7 (2.6 to 2.9) |
+| fr3-office | 8 | 11.5 (10.7 to 12.0) | 11.9 (11.7 to 12.1) |
+
+Room, 360 and Desk2 are other TUM downloads, replayed with `--sequence-dir`.
+Changes under 1 cm are within the noise. A second round of the last three rows
+gave 4.7 and 5.0, 3.2 and 2.7, 11.9 and 12.3.
+
+Not everything improves. Rotation error rises from 1.3° to 1.6° on FR2 Desk and
+from 19.9° to 21.3° on Room at stride 16. On FR2 Desk the rendered depth also
+ends up about 5 cm shorter than the sensor, so the pixels within 10 cm of it drop
+from 83% to 76%. Surface F1 at 10 cm stays at 98%.
+
 ## ROS 2 and camera input
 
 Set `ROS_DOMAIN_ID` to match your camera driver (default 0). Use a fixed

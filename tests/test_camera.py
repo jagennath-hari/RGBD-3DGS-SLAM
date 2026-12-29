@@ -112,6 +112,43 @@ class InterruptTests(unittest.TestCase):
         with self.assertRaises(ReplayInterrupted):
             read_frame(pipe)
 
+    def test_supplied_calibration_replaces_the_estimate(self):
+        image = np.full((HEIGHT, WIDTH, 3), 42, np.uint8)
+        supplied = (517.3, 516.5, 318.6, 255.3)
+        k = [[[517.3, 0, 318.6], [0, 516.5, 255.3], [0, 0, 1]]]
+        replay = MagicMock(live=False)
+        live = MagicMock(live=True, info_topic="/info", depth_topic=None, intrinsics=supplied)
+        for camera, value in ((None, supplied), (replay, supplied), (live, None)):
+            with self.subTest(camera=camera):
+                model, torch = MagicMock(), MagicMock()
+                torch.tensor.return_value[0].float().cpu().numpy.return_value = np.array(k[0])
+                torch.cuda.mem_get_info.return_value = (10, 30)
+                args = MagicMock(backend="pytorch", fixed_camera=False, intrinsics=value)
+                stream = iter([(i, image, None) for i in range(3)])
+                with (
+                    patch.dict(sys.modules, torch=torch),
+                    patch.object(predict, "load_model", return_value=model),
+                ):
+                    packets = list(predict.predictions(stream, args, camera))
+                self.assertEqual([packet[3] for packet in packets], [supplied] * 3)
+                self.assertEqual(torch.tensor.call_args.args[0], k)
+                # One inference per frame, with no extra pass to estimate the camera.
+                self.assertEqual(model.infer.call_count, 3)
+                for call in model.infer.call_args_list:
+                    self.assertIs(call.kwargs["camera"], torch.tensor.return_value)
+
+    def test_invalid_calibration_fails_before_loading_the_model(self):
+        for value in ("500,500,320", "0,500,320,240", "nan,500,320,240", "500,500,700,240"):
+            with (
+                self.subTest(value=value),
+                patch.object(sys, "argv", ["predict.py", "--intrinsics", value]),
+                patch.object(sys, "stderr", io.StringIO()),
+                patch.object(predict, "load_model") as load,
+                self.assertRaises(SystemExit),
+            ):
+                predict.main(io.BytesIO())
+            load.assert_not_called()
+
     def test_check_and_live_use_existing_signal_handlers(self):
         for args, topic in ((["--check"], ""), ([], "/camera/image")):
             with (
