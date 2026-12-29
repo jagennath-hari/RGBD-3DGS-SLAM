@@ -70,6 +70,10 @@ def rigid(pose):
     return math.dist(cross, z) < 1e-4 and all(abs(math.hypot(*v) - 1) < 1e-4 for v in (x, y, z))
 
 
+def compose(a, b):
+    return [[sum(x * y for x, y in zip(row, column)) for column in zip(*b)] for row in a]
+
+
 def valid_exposure(value):
     return (
         isinstance(value, list)
@@ -108,8 +112,16 @@ def final_rows(rows, report):
         not (ba or exposure) or profile in ("splatslam-window", "splatslam-rgbd"),
         "Camera adjustment requires a joint window",
     )
+    revisit = report.get("revisit", False)
+    require(
+        type(revisit) is bool
+        and (not revisit or (rgbd and report.get("motion_mode") == "orb-xfeat")),
+        "Revisits require the RGB-D preset with orb-xfeat",
+    )
     result = []
     active = []
+    owners = []
+    corrections = 0
     pose_updates = exposure_updates = 0
     for i, row in enumerate(rows):
         require(
@@ -171,12 +183,29 @@ def final_rows(rows, report):
                 result[j]["exposure"] = change["exposure"]
                 exposure_updates += 1
         require(seen == poses | exposures, f"Incomplete camera updates at {i}")
+        owners.append((owners[-1] if owners else -1) + int(new))
+        require(
+            ("revisits" in row) == (revisit and new)
+            and ("corrections" not in row or bool(row.get("revisits"))),
+            f"Unexpected revisit at {i}",
+        )
+        if "corrections" in row:
+            deltas = row["corrections"]
+            require(
+                len(deltas) == owners[-1] + 1 and all(rigid(delta) for delta in deltas),
+                f"Invalid corrections at {i}",
+            )
+            # Each frame moves with the last keyframe up to it.
+            for past, owner in zip(result, owners):
+                past["world_from_cv"] = compose(deltas[owner], past["world_from_cv"])
+            corrections += 1
     return result, dict(
         profile=profile,
         bundle_adjustment=ba,
         exposure_adjustment=exposure,
         pose_updates=pose_updates,
         exposure_updates=exposure_updates,
+        map_corrections=corrections,
         revised_poses=sum(r["world_from_cv"] != f["world_from_cv"] for r, f in zip(rows, result)),
         revised_exposures=sum(r.get("exposure") != f.get("exposure") for r, f in zip(rows, result)),
     )
@@ -382,6 +411,10 @@ def verify(run, index, receipts=None, *, stride=1):
                 f"Invalid stage timings at {i}",
             )
             tracking_ms.append(timing[2])
+            if row.get("tracking_rejected"):
+                require(
+                    report.get("revisit") and row["pnp_inliers"] >= 100, f"Unsupported pose at {i}"
+                )
             if row.get("tracking_skipped"):
                 require(row["pnp_inliers"] >= 40, f"Unsupported pose at {i}")
             else:

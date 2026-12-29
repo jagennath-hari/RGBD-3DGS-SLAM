@@ -46,7 +46,7 @@ def evaluate_depth(outputs, batch, run):
     }
 
 
-def save_map(mapper, entry, run):
+def save_map(mapper, entry, run, pose):
     # Publish each completed update atomically so a reader never sees a partial map.
     temporary = run / "map.tmp"
     torch.save(
@@ -55,14 +55,7 @@ def save_map(mapper, entry, run):
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
             "timestamp": entry["timestamp"],
-            "world_from_cv": next(
-                (
-                    update["world_from_cv"]
-                    for update in entry.get("keyframe_updates", ())
-                    if update["index"] == entry["index"] and "world_from_cv" in update
-                ),
-                entry["world_from_cv"],
-            ),
+            "world_from_cv": pose,
         },
         temporary,
     )
@@ -102,7 +95,12 @@ def train(args, run, report, output):
     torch.manual_seed(42)
     keyframe_mode = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
-    mapper = OnlineMapper(
+    mapper_class = OnlineMapper
+    if args.revisit:
+        from places import OwnedMapper, PlaceMemory
+
+        mapper_class = OwnedMapper
+    mapper = mapper_class(
         keyframe_mode=keyframe_mode,
         keyframe_steps=extra,
         joint_window=args.joint_window,
@@ -125,7 +123,9 @@ def train(args, run, report, output):
         stable_projection=args.stable_projection,
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
+        hold_pnp=args.revisit,
     )
+    places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
@@ -139,6 +139,7 @@ def train(args, run, report, output):
         motion_prior=bool(tracker.motion_prior),
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
+        revisit=args.revisit,
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
         adaptive_seeds=mapper.adaptive_seeds,
@@ -222,9 +223,11 @@ def train(args, run, report, output):
                 # current camera to the next track, including motion history.
                 axes = tracker.pose.new_tensor([1, -1, -1, 1])
                 tracker.pose[:3].copy_(camera.camera_to_worlds[0] * axes)
+            if places:
+                entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
             mapped = time.perf_counter()
             if i % 50 == 0:
-                save_map(mapper, entry, run)
+                save_map(mapper, entry, run, tracker.pose.tolist())
             timing = [
                 inference_ms,
                 (received - before) * 1000,
@@ -277,7 +280,7 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
-    save_map(mapper, entry, run)
+    save_map(mapper, entry, run, tracker.pose.tolist())
     report.update(
         frames=i,
         interrupted=interrupted,
@@ -318,6 +321,7 @@ def main(output=None):
         "--motion-prior",
         choices=["last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
     )
+    parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
@@ -345,6 +349,8 @@ def main(output=None):
         )
     ):
         parser.error("Incomplete splatslam-rgbd preset")
+    if args.revisit and not (args.rgbd_preset and args.motion_prior == "orb-xfeat"):
+        parser.error("Revisits require splatslam-rgbd with the orb-xfeat motion prior")
     if args.profile == "splatslam" and (
         args.stable_projection
         or args.near_plane != 0.01

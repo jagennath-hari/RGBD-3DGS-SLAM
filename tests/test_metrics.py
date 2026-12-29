@@ -145,6 +145,30 @@ class AdjustmentTest(unittest.TestCase):
             np.testing.assert_array_equal(load_run(run)[2][:, 0, 3], [0, 1, 2])
             np.testing.assert_array_equal(load_run(run, final=True)[2][:, 0, 3], [0, 0.5, 2])
 
+    def test_corrections_move_every_earlier_frame_with_its_keyframe(self):
+        self.report.update(revisit=True, motion_mode="orb-xfeat")
+        turn = [[0, -1, 0, 2], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        self.rows[0]["revisits"] = []
+        self.rows[1]["revisits"] = [dict(keyframe=0, shift_m=0.5, turn_deg=90)]
+        self.rows[1]["corrections"] = [pose(0), turn]
+        # The next frame reads the corrected keyframe. Its own update comes later.
+        self.rows[2]["keyframe_updates"] = [dict(index=1, world_from_cv=turn, exposure=[0.1, -0.1])]
+        final, counts = final_rows(self.rows[:2], self.report | dict(frames=2))
+        self.assertEqual(final[0]["world_from_cv"], pose(0))
+        self.assertEqual(final[1]["world_from_cv"], [[0, -1, 0, 2], [1, 0, 0, 0.25], *turn[2:]])
+        self.assertEqual(counts["map_corrections"], 1)
+        final, _ = final_rows(self.rows, self.report)
+        self.assertEqual([r["world_from_cv"] for r in final], [pose(0), turn, pose(2)])
+        for change in (
+            dict(corrections=[turn]),
+            dict(corrections=[pose(0), pose(float("nan"))]),
+            dict(revisits=[]),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows([self.rows[0], self.rows[1] | change, self.rows[2]], self.report)
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report | dict(revisit=False))
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

@@ -1,0 +1,175 @@
+"""Recognize places seen before and move the keyframes and the map to agree with them."""
+
+import numpy as np
+import torch
+from gaussian_splatting_slam.online import OnlineMapper
+from scipy.spatial.transform import Rotation
+
+from orb_pnp import solve_motion
+from pose_graph import inverse, optimize
+
+# A revisit needs far more support than two consecutive frames do.
+MIN_INLIERS = 100
+CANDIDATES = 3
+# Two matched images give a noisier pose than tracking on the map. Below this
+# disagreement a revisit confirms the current pose instead of correcting it.
+# The error of a match grows with the distance between the two views.
+MAX_SHIFT_M, MAX_SHIFT_RATIO, MAX_TURN_DEG = 0.10, 0.2, 5.0
+
+
+class OwnedMapper(OnlineMapper):
+    """Remember which keyframe created each Gaussian. Clones and splits keep the parent's."""
+
+    owner = None
+
+    @torch.no_grad()
+    def _resize(self, keep, additions, *, parents=None, split_count=0):
+        super()._resize(keep, additions, parents=parents, split_count=split_count)
+        if self.owner is None:
+            self.owner = torch.zeros(len(keep), dtype=torch.long, device=keep.device)
+        if parents is None:
+            added = self.owner.new_full((len(additions["means"]),), self.keyframes - 1)
+        else:
+            added = self.owner[parents]
+        self.owner = torch.cat((self.owner[keep], added))
+
+
+class PlaceMemory:
+    """Keep the features of every keyframe and the relative poses measured between them."""
+
+    def __init__(self, matcher, near_plane):
+        self.near_plane = near_plane
+        self.matcher = matcher
+        self.views = []
+        self.features = []
+        self.steps = []
+        self.revisits = []
+        self.uncertain = False
+
+    def update(self, mapper, tracker, view, rgb, depth, entry):
+        """Process one mapped frame. Return what to add to its log entry."""
+        # A step across a pose without PnP or refinement is less certain.
+        self.uncertain |= entry.get("tracking_skipped", False) or not entry.get("pnp_used", True)
+        if not entry["keyframe"]:
+            return {}
+        deltas, revisits = self.observe(view, rgb, depth, entry["intrinsics"], mapper.window)
+        if deltas is None:
+            return dict(revisits=revisits)
+        move_map(mapper.model, mapper.owner, deltas)
+        self.move_cameras(deltas, tracker, mapper.adjustment)
+        return dict(revisits=revisits, corrections=deltas.tolist())
+
+    def observe(self, view, rgb, depth, intrinsics, window):
+        """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""
+        features = self.matcher.extract(rgb)
+        pixels = features["keypoints"].double().cpu().numpy()
+        x, y = features["keypoints"].round().long().cpu().numpy().T
+        z = depth[y, x]
+        fx, fy, cx, cy = intrinsics
+        features["points"] = np.column_stack(((pixels - [cx, cy]) / [fx, fy] * z[:, None], z))
+        features["valid"] = np.isfinite(z) & (z > self.near_plane)
+        self.views.append(view)
+        self.features.append(features)
+        k = len(self.views) - 1
+        poses = np.array([self.pose(i) for i in range(k + 1)])
+        if k:
+            self.steps.append([k - 1, k, None, 0.05 if self.uncertain else 1.0])
+        self.uncertain = False
+        # Local adjustment moved the last three keyframes since the previous call.
+        for step in self.steps[-4:]:
+            step[2] = inverse(poses[step[0]]) @ poses[step[1]]
+
+        revisits = []
+        drifted = []
+        # Recent views and the mapping window already constrain each other.
+        active = {id(camera) for camera, _ in window}
+        older = [i for i in range(k + 1 - len(window)) if id(self.views[i]) not in active]
+        for old in self.similar(features, older):
+            measured = self.match(old, features, pixels, intrinsics, rgb.shape)
+            if measured is None:
+                continue
+            current = inverse(poses[old]) @ poses[k]
+            error = inverse(measured) @ current
+            shift = float(np.linalg.norm(error[:3, 3]))
+            turn = float(np.degrees(Rotation.from_matrix(error[:3, :3]).magnitude()))
+            revisits.append(dict(keyframe=old, shift_m=shift, turn_deg=turn))
+            tolerance = max(MAX_SHIFT_M, MAX_SHIFT_RATIO * np.linalg.norm(measured[:3, 3]))
+            agrees = shift < tolerance and turn < MAX_TURN_DEG
+            drifted.append(not agrees)
+            self.revisits.append([old, k, current if agrees else measured, 1.0])
+        # One disagreeing match can be a wrong match. Most of them have to agree on the drift.
+        if not drifted or np.mean(drifted) <= 0.5:
+            return None, revisits
+        return optimize(poses, self.steps + self.revisits) @ inverse(poses), revisits
+
+    def pose(self, k):
+        matrix = np.eye(4)
+        matrix[:3] = self.views[k].camera_to_worlds[0].double().cpu().numpy() * [1, -1, -1, 1]
+        # The mapper stores float32 axes. Project them back onto rotations.
+        matrix[:3, :3] = Rotation.from_matrix(matrix[:3, :3]).as_matrix()
+        return matrix
+
+    @torch.inference_mode()
+    def similar(self, current, older):
+        """Return the older keyframes that share most mutual nearest descriptors."""
+        # A plain wall can have no features at all.
+        older = [i for i in older if len(self.features[i]["descriptors"])]
+        if not older or not len(current["descriptors"]):
+            return []
+        scores = []
+        for i in older:
+            table = self.features[i]["descriptors"] @ current["descriptors"].T
+            score, forward = table.max(1)
+            mutual = table.argmax(0)[forward] == torch.arange(len(forward), device=table.device)
+            scores.append((mutual & (score > 0.82)).sum())
+        best = torch.stack(scores).argsort(descending=True)[:CANDIDATES].tolist()
+        return [older[i] for i in best]
+
+    def match(self, old, features, pixels, intrinsics, shape):
+        """Measure old_from_current with PnP on the depth of the old keyframe."""
+        old = self.features[old]
+        first, second = self.matcher.match(old, features, shape)
+        keep = old["valid"][first]
+        if keep.sum() < MIN_INLIERS:
+            return None
+        delta, _ = solve_motion(
+            old["points"][first[keep]],
+            pixels[second[keep]],
+            intrinsics,
+            fewest=MIN_INLIERS,
+            ratio=0.1,
+            trials=300,
+        )
+        return delta
+
+    @torch.no_grad()
+    def move_cameras(self, deltas, tracker, adjustment):
+        """Correct every camera that the next frame will read."""
+        deltas = tracker.pose.new_tensor(deltas)
+        axes = tracker.pose.new_tensor([1, -1, -1, 1])
+        for view, delta in zip(self.views, deltas):
+            pose = torch.eye(4, dtype=delta.dtype, device=delta.device)
+            pose[:3] = view.camera_to_worlds[0] * axes
+            view.camera_to_worlds[0].copy_((delta @ pose)[:3] * axes)
+        for local in adjustment.poses.values() if adjustment else ():
+            local.pose[:3].copy_(local.view.camera_to_worlds[0] * axes)
+        tracker.pose = deltas[-1] @ tracker.pose
+        if tracker.previous is not None:
+            tracker.previous = deltas[-1] @ tracker.previous
+
+
+@torch.no_grad()
+def move_map(model, owner, deltas):
+    """Move every Gaussian rigidly with the keyframe that created it."""
+    matrices = torch.as_tensor(deltas, dtype=model.means.dtype, device=model.means.device)
+    own = matrices[owner]
+    model.means.copy_(torch.einsum("nij,nj->ni", own[:, :3, :3], model.means) + own[:, :3, 3])
+    turns = Rotation.from_matrix(deltas[:, :3, :3]).as_quat()[:, [3, 0, 1, 2]]
+    w, v = torch.as_tensor(turns).to(matrices)[owner].split((1, 3), dim=1)
+    qw, qv = model.quats.split((1, 3), dim=1)
+    model.quats.copy_(
+        torch.cat(
+            (w * qw - (v * qv).sum(1, keepdim=True), w * qv + qw * v + torch.cross(v, qv, dim=1)),
+            dim=1,
+        )
+    )

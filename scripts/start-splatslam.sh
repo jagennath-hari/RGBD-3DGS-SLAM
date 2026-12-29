@@ -30,6 +30,7 @@ Usage: scripts/start-splatslam.sh [options]
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
   --motion-prior NAME  raster, orb-pnp or orb-xfeat for RGB-D. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
+  --revisit      Correct drift at places seen before (splatslam-rgbd with orb-xfeat)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -43,7 +44,7 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  UniDepthV2 cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk, fr2-desk or fr2-xyz
+  --sequence NAME   fr3-office (default), fr1-desk, fr1-room, fr2-desk or fr2-xyz
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
@@ -72,6 +73,7 @@ info_topic=
 depth_topic=
 depth_scale=
 prior=()
+revisit=()
 rotation=()
 seed_spacing=8
 refinements=()
@@ -115,6 +117,7 @@ while (($#)); do
             shift 2 ;;
         --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
+        --revisit) revisit=(--revisit); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
         --build-only|--check|--benchmark-depth|--probe-depth|--probe-trt)
@@ -192,8 +195,10 @@ if [[ $profile == splatslam-rgbd ]]; then
     [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
+((${#revisit[@]} == 0)) || [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat ]] \
+    || fail 'Use --revisit with splatslam-rgbd and --motion-prior orb-xfeat'
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
-profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
+profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${revisit[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
         camera=(--fixed-camera)
