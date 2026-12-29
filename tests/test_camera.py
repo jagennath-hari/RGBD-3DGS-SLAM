@@ -149,6 +149,72 @@ class InterruptTests(unittest.TestCase):
                 predict.main(io.BytesIO())
             load.assert_not_called()
 
+    def test_scale_multiplies_predictions_and_not_the_sensor(self):
+        image = np.full((HEIGHT, WIDTH, 3), 42, np.uint8)
+        raw = np.full((HEIGHT, WIDTH), 2, np.float32)
+        raw[0] = 0
+        k = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        for sensor, expected in ((None, raw * np.float32(1.25)), (raw, raw)):
+            with self.subTest(sensor=sensor is not None):
+                model, torch = MagicMock(), MagicMock()
+                prediction = model.infer.return_value["depth"][0, 0]
+                prediction.float.return_value.cpu.return_value.numpy.return_value = raw
+                torch.tensor.return_value[0].float().cpu().numpy.return_value = k
+                torch.cuda.mem_get_info.return_value = (10, 30)
+                args = MagicMock(
+                    backend="pytorch",
+                    fixed_camera=False,
+                    semantics=False,
+                    intrinsics=(500, 500, 320, 240),
+                    depth_scale=1.25,
+                )
+                with (
+                    patch.dict(sys.modules, torch=torch),
+                    patch.object(predict, "load_model", return_value=model),
+                ):
+                    packet = next(predict.predictions(iter([(0, image, sensor)]), args, None))
+                self.assertEqual(packet[2].dtype, np.float32)
+                np.testing.assert_array_equal(packet[2], expected)
+
+    def test_depth_calibration_uses_matching_reliable_pixels(self):
+        # Factors 1.2, 1.3 and 1.4, then too few pixels, a depth image 50 ms away
+        # and an image beyond --frames.
+        predicted = np.full((HEIGHT, WIDTH), 2, np.float32)
+        measured, rows = {}, "# stamp name\n  # indented\n"
+        for i, factor in enumerate((1.2, 1.3, 1.4, 2, 2, 2)):
+            depth = np.full((HEIGHT, WIDTH), round(2 * factor * 5000), np.uint16)
+            if i < 3:
+                depth[:300], depth[300:460] = 0, 40000  # missing, then beyond 6 metres
+            elif i == 3:
+                depth[7:] = 0
+            measured[f"depth/{i}.png"] = depth
+            rows += f"{i + (0.05 if i == 4 else 0.02)} depth/{i}.png # inline\n"
+        cv2, torch, model = MagicMock(IMREAD_UNCHANGED=-1), MagicMock(), MagicMock()
+        cv2.imread.side_effect = lambda path, _: measured["/".join(Path(path).parts[-2:])]
+        prediction = model.infer.return_value["depth"][0, 0]
+        prediction.float.return_value.cpu.return_value.numpy.return_value = predicted
+        k = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        torch.tensor.return_value[0].float().cpu().numpy.return_value = k
+        torch.cuda.mem_get_info.return_value = (10, 30)
+        image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        command = ["predict.py", "--calibrate-depth", "--frames", "5"]
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "depth.txt").write_text(rows)
+            output, pipe = io.StringIO(), io.BytesIO()
+            with (
+                patch.dict(sys.modules, cv2=cv2, torch=torch),
+                patch.dict(os.environ, SPLATSLAM_RGB_DIR=directory),
+                patch.object(predict, "images", return_value=((float(i), image) for i in range(6))),
+                patch.object(predict, "load_model", return_value=model),
+                patch.object(sys, "argv", [*command, "--intrinsics", "500,500,320,240"]),
+                patch.object(sys, "stdout", output),
+            ):
+                predict.main(pipe)
+        self.assertEqual(pipe.getvalue(), b"")
+        self.assertEqual(
+            output.getvalue(), "--depth-scale 1.300 from 3 images, 1.200 to 1.400\n"
+        )
+
     def test_check_and_live_use_existing_signal_handlers(self):
         for args, topic in ((["--check"], ""), ([], "/camera/image")):
             with (

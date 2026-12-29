@@ -337,6 +337,12 @@ esac
             subprocess.run(run, cwd=root, env=env, check=True, capture_output=True, timeout=8)
             args = (root / "mapper-args").read_text().split()
             self.assertIn(f"SPLATSLAM_INTRINSICS={calibration}", args)
+            # A replay scales its predictions without selecting the live camera.
+            scaled = run + ["--depth-scale", "1.261"]
+            subprocess.run(scaled, cwd=root, env=env, check=True, capture_output=True, timeout=8)
+            args = (root / "mapper-args").read_text().split()
+            self.assertIn("SPLATSLAM_DEPTH_SCALE=1.261", args)
+            self.assertNotIn("SPLATSLAM_SEQUENCE=live", args)
             for extra in (["--intrinsics", "500,500,320"], ["--rgb-topic", "/rgb", *run[-2:]]):
                 command = ["./run.sh", *extra]
                 invalid = subprocess.run(command, cwd=root, env=env, capture_output=True)

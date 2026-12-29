@@ -13,6 +13,7 @@ ros=(--ros)
 headless=0
 prior=()
 camera=()
+scaling=()
 tracking=()
 semantics=()
 backend=()
@@ -23,7 +24,10 @@ while (($#)); do
     case "$1" in
         --gpu) gpu=${2:?Missing GPU index}; shift 2 ;;
         --sequence) sequence=${2:?Missing sequence}; shift 2 ;;
-        --rgb-topic|--camera-info-topic|--depth-topic|--depth-scale)
+        --depth-scale)
+            [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
+            scaling=("$1" "$2"); shift 2 ;;
+        --rgb-topic|--camera-info-topic|--depth-topic)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --rgb-topic) rgb_topic=$2 ;;
@@ -63,7 +67,7 @@ Press Ctrl+C once during mapping or scoring to save a partial report.
 
 For live ROS 2 use ./run.sh --rgb-topic /camera/image_raw
 Optionally supply --camera-info-topic and/or --depth-topic for registered
-640x480 RGB-D. Use --depth-scale for a custom metres-per-unit multiplier.
+640x480 RGB-D. With --depth-topic, --depth-scale sets the metres per raw unit.
 
 Optional settings
   --sequence NAME      fr1-desk, fr2-desk, fr2-xyz or fr3-office
@@ -77,6 +81,7 @@ Optional settings
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
+  --depth-scale N      Multiply predicted depth to correct its metric scale
   --stride N           Replay every Nth RGB image (default 1)
 HELP
             exit 0 ;;
@@ -215,7 +220,7 @@ stage_error() {
     tail -n 15 "$1" >&2
     fail "Stage failed. See $1"
 }
-launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}" "${backend[@]}" "${camera[@]}")
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}" "${backend[@]}" "${camera[@]}" "${scaling[@]}")
 if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard

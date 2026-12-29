@@ -30,7 +30,7 @@ for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-
     '--semantics --rgb-topic /rgb --depth-topic /depth' \
     '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend foundationgeo --rgb-topic /rgb --depth-topic /depth' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
-    '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--rgb-topic /rgb --depth-scale 1' \
+    '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--depth-scale 0' '--depth-scale 1.2x' '--rgb-topic /rgb --depth-scale 0.001' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
     '--sequence fr2-xyz --rgb-topic /camera/rgb' '--rgb-topic /rgb --stride 2' '--ros --check' '--ros --motion-prior smooth' \
     '--sequence-dir /missing' '--ros --benchmark-depth' '--depth-backend unknown'  '--probe-depth --check' '--benchmark-depth --probe-depth' \
@@ -45,7 +45,9 @@ for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-
     '--profile splatslam-window --motion-prior invalid' '--profile splatslam-keyframes --steps 123 --frames 10' '--profile splatslam-keyframes --keyframe-steps 0' \
     '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth' \
     --intrinsics '--intrinsics 500,500,320' '--intrinsics 500,500,320,x' '--intrinsics 500,500,320,240 --fixed-camera' \
-    '--intrinsics 500,500,320,240 --rgb-topic /rgb' '--intrinsics 500,500,320,240 --probe-depth'; do
+    '--intrinsics 500,500,320,240 --rgb-topic /rgb' '--intrinsics 500,500,320,240 --probe-depth' \
+    '--depth-scale 1.2 --probe-depth' '--calibrate-depth --rgb-topic /rgb' '--calibrate-depth' \
+    '--calibrate-depth --intrinsics 500,500,320,240 --depth-scale 1.2'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -86,6 +88,13 @@ for backend in foundationgeo depthmaster; do
     if grep -Eq 'unidepth-trt|trt-tuned-graph|groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
     : > "$DOCKER_LOG"
 done
+"$launcher" "${paths[@]}" --depth-backend foundationgeo --depth-scale 1.261
+check_launcher_option --depth-scale 1.261
+grep -Fxq SPLATSLAM_DEPTH_SCALE=1.261 "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --rgb-topic /rgb --depth-scale 1.261
+check_launcher_option --depth-scale 1.261
+: > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --depth-cache "$work/ud"
 if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
@@ -119,7 +128,7 @@ for arg in sensor SPLATSLAM_INFO_TOPIC=/info SPLATSLAM_DEPTH_TOPIC=/depth SPLATS
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc -- --gpus "$DOCKER_LOG") == 1 ]]
-if grep -Eq ':/data|groundtruth|unidepth|trt-tuned' "$DOCKER_LOG"; then exit 1; fi
+if grep -Eq ':/data|groundtruth|unidepth|trt-tuned|--depth-scale' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
@@ -230,6 +239,21 @@ grep -Fxq -- --candidate "$DOCKER_LOG"
 grep -Fxq trt-mixed-depth "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
+calibrate=(--calibrate-depth --intrinsics "500,500,320,240")
+if "$launcher" "${paths[@]}" "${calibrate[@]}" 2>/dev/null; then exit 1; fi
+: > "$DOCKER_LOG"
+echo index > "$scene/depth.txt"
+"$launcher" "${paths[@]}" "${calibrate[@]}" --depth-backend foundationgeo --stride 16
+check_launcher_option --intrinsics 500,500,320,240
+for arg in --calibrate-depth "$scene/depth:/data/depth:ro" "$scene/depth.txt:/data/depth.txt:ro"; do
+    grep -Fxq -- "$arg" "$DOCKER_LOG"
+done
+check_launcher_option --frames 10
+check_launcher_option --stride 16
+[[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
+if grep -Eq 'experiment.py|groundtruth' "$DOCKER_LOG"; then exit 1; fi
+rm -- "$scene/depth.txt"
+: > "$DOCKER_LOG"
 run="$work/out/saved"
 mkdir -p "$run"
 echo '{}' > "$run/metrics.json"

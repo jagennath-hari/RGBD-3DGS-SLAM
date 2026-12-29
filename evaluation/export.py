@@ -165,7 +165,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         )
     }
     result["ros2"] = report.get("ros2", False)
-    for key in ("depth_token_budget", "depthmaster_peak_allocated_mib", "foundationgeo_peak_allocated_mib", "unidepth_peak_allocated_mib"):
+    for key in ("depth_scale", "depth_token_budget", "depthmaster_peak_allocated_mib", "foundationgeo_peak_allocated_mib", "unidepth_peak_allocated_mib"):
         if key in report:
             result[key] = report[key]
     if "semantics" in report:

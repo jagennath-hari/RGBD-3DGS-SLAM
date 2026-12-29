@@ -191,6 +191,8 @@ def train(args, run, report, output):
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         report["depth_backend"] = "sensor"
         report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
+    elif os.environ.get("SPLATSLAM_DEPTH_SCALE"):
+        report["depth_scale"] = float(os.environ["SPLATSLAM_DEPTH_SCALE"])
     total_frames = 0
     if os.environ.get("SPLATSLAM_VALIDATION") == "1":
         total_frames = int(os.environ.get("SPLATSLAM_TOTAL_FRAMES", "0"))

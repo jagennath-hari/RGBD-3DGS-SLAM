@@ -42,6 +42,8 @@ with centered principal point and equal focal lengths in pixels. With ROS
 CameraInfo, the depth model uses the horizontal field of view derived from
 the supplied focal length. The mapper keeps the full supplied calibration.
 
+Its metric scale needs one correction per camera. See [Depth scale](inputs.md#depth-scale).
+
 The [checkpoint card](https://huggingface.co/mxliu-hku/FoundationGeo-1.1)
 lists MIT. The DINOv3 backbone has [separate terms](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md).
 The image includes a copy at `/opt/geo/DINOV3-LICENSE.md`.
