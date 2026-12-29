@@ -65,6 +65,8 @@ the same evaluation. The terminal prints the path to `report.json`.
 Try [experimental feature regions](docs/semantic-regions.md) with
 `./run.sh --semantics`. Toggle **Feature regions** in the viewer to switch
 between persistent region colors and the original RGB map.
+To try [FoundationGeo v1.1](docs/semantic-regions.md#foundationgeo-v11) for
+both depth and regions, run `./run.sh --depth-backend foundationgeo --semantics`.
 
 The default demo processes all 613 frames of FR1 Desk. To run the sequence
 shown above, use `./run.sh --sequence fr3-office`. Try FR2 Desk with

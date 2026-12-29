@@ -13,7 +13,7 @@ For a paired experiment on one GPU, run the following commands sequentially.
 ```
 
 The experiment uses the Docker RGB-D profile with predicted depth and the
-default TensorRT CUDA graph. A supplied camera calibration is supported.
+default UniDepthV2 TensorRT CUDA graph. A supplied camera calibration is supported.
 Omit `--semantics` when using an external depth topic. The existing sensor
 path can skip the encoder completely. The Kaggle notebooks keep their pinned
 runner and recorded results.
@@ -22,9 +22,34 @@ If you already have a checkout, run `git submodule update --init --recursive`
 after updating this branch. The feature pass requires the pinned SplatSLAM
 CUDA extension. The launcher rebuilds it when the source changes.
 
+## FoundationGeo v1.1
+
+```bash
+./run.sh --depth-backend foundationgeo --semantics
+```
+
+This selects a separate PyTorch camera image. The first run downloads the
+[pinned model](https://huggingface.co/mxliu-hku/FoundationGeo-1.1/tree/d2d95d9e8c1c7484b3097292138e4354aee340e2)
+to the Docker cache. It skips UniDepthV2 and TensorRT. Omit `--semantics` for
+depth and camera estimation alone. For a sensor depth topic, leave out both
+options to use the existing RGB-D path.
+
+The adapter uses the [FoundationGeo inference code](https://github.com/mx-liu6/FoundationGeo/blob/66cf25886b34808405049a8b4579ed9c583a22e9/foundationgeo/model/v1.py)
+with FP16 autocast and a 1,640-token budget. It reads axial Z in metres from
+`depth_metric` and marks invalid pixels with zero. The model's `depth` field
+is relative. For replay, the first five RGB frames determine a fixed camera
+with centered principal point and equal focal lengths in pixels. With ROS
+CameraInfo, the depth model uses the horizontal field of view derived from
+the supplied focal length. The mapper keeps the full supplied calibration.
+
+The [checkpoint card](https://huggingface.co/mxliu-hku/FoundationGeo-1.1)
+lists MIT. The DINOv3 backbone has [separate terms](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md).
+The image includes a copy at `/opt/geo/DINOV3-LICENSE.md`.
+
 ## How IDs persist
 
-1. Reuse layer 18 of the UniDepthV2 ViT-L/14 encoder. Project each patch to
+1. Reuse layer 18 of UniDepthV2 ViT-L/14 or FoundationGeo DINOv3 ViT-L/16
+   during depth prediction. Project each patch to
    64 dimensions with a fixed random matrix, normalize it and transmit a
    35 × 46 FP16 grid with each RGB-D frame. The mapper decides which frames
    are keyframes downstream, so the extra 206,080 bytes travel on every frame.
@@ -86,6 +111,45 @@ comparison with per-Gaussian memory. To evaluate stability, compare IDs on
 the same surviving Gaussian rows before and after each keyframe. Count lost
 assignments separately from changes caused by pruning. Coverage alone can
 increase when unrelated objects merge.
+
+### Depth backend comparison
+
+```bash
+./run.sh --headless --no-ros --motion-prior orb-pnp --semantics
+./run.sh --headless --no-ros --motion-prior orb-pnp --semantics --depth-backend foundationgeo
+```
+
+One run per backend on the same RTX A6000 with all 613 RGB frames,
+per-Gaussian feature memory and up to 60 tracking steps. The UniDepthV2
+run was recorded earlier. Both used the same mapper revision. Timing
+includes the different runtime optimizations available for each backend.
+
+| Measure | UniDepthV2 TensorRT (`61fd7e0`) | FoundationGeo PyTorch (`9bbbfed`) |
+| --- | ---: | ---: |
+| Model parameters (millions) | 353.83 | 313.00 |
+| Median camera inference including transfer (ms) | 42.46 | 94.39 |
+| Loop FPS | 3.54 | 3.24 |
+| Sampled device peak during mapping (MiB) | 2,661 | 3,621 |
+| Final SE(3) ATE RMSE (cm) | 3.36 | 16.71 |
+| Final ARE RMSE (degrees) | 2.19 | 1.49 |
+| PSNR (dB) | 17.88 | 18.89 |
+| SSIM | 0.6863 | 0.7328 |
+| LPIPS | 0.3282 | 0.2902 |
+| Assigned Gaussians | 74.1% | 77.4% |
+| Gaussians with support ≥ 2 | 51.4% | 56.4% |
+
+FoundationGeo produced a smaller trajectory. Fitting a single scale of
+1.234 to the final camera positions offline reduced its ATE to 2.38 cm.
+This diagnostic uses reference poses and cannot establish metric accuracy.
+Tracking and the reported SE(3) scores use no scale correction.
+
+In a separate replay, both predictors received only RGB. Offline evaluation
+paired 206 predictions with registered sensor depth using mutual nearest
+timestamps within 10 ms. The median across frames of the per-frame median
+predicted-to-sensor depth ratio was 1.082 for UniDepthV2 and 0.886 for
+FoundationGeo. Mean per-frame depth RMSE was 14.91 cm and 20.10 cm,
+respectively. These measurements use valid pixels in the raw predictions.
+The geometry scores in `report.json` evaluate the rendered map.
 
 ### Original baseline
 

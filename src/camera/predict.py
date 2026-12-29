@@ -1,4 +1,4 @@
-"""Fill missing depth or calibration with UniDepthV2. Stdout carries only packets."""
+"""Predict missing depth or calibration from RGB. Stdout carries only packets."""
 
 import argparse
 import os
@@ -218,10 +218,16 @@ def predict(pipe, args, interrupted):
         ):
             validate_intrinsics(intrinsics)
             valid = np.isfinite(depth) & (depth > 0)
-            masked = args.backend == "foundationgeo"
-            if not valid.any() or (args.check and not (valid | (masked & (depth == 0))).all()):
+            if not valid.any():
                 raise RuntimeError("Invalid depth image")
             if args.check:
+                masked = args.backend == "foundationgeo"
+                if masked:
+                    valid |= depth == 0
+                if not valid.all():
+                    raise RuntimeError("Invalid depth image")
+                if args.semantics and (features is None or not np.isfinite(features).all()):
+                    raise RuntimeError("Missing or invalid region features")
                 name = "FoundationGeo" if masked else "UniDepthV2"
                 print(f"{name} inference passed, depth {depth.shape}, estimated camera {intrinsics}")
                 return
