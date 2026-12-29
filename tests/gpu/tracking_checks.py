@@ -16,7 +16,7 @@ from gaussian_splatting_slam.raster_tracking import (
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from scipy.spatial.transform import Rotation
 
-from orb_pnp import OrbPnP, solve_motion
+from orb_pnp import OrbPnP, OrbXFeat, solve_motion
 from scene import MapTracker, make_view, predict_motion, raster_seed
 
 
@@ -308,26 +308,127 @@ class TrackingChecks(unittest.TestCase):
             self.assertEqual(prior.update(frame, depth, self.intrinsics), (None, 0))
 
     def test_orb_prior_always_refines_and_falls_back_by_interval(self):
-        tracker = MapTracker(60, keyframe_mode=True, motion_prior="orb-pnp")
         delta = np.eye(4)
         delta[0, 3] = 0.1
         fallback = self.pose.clone()
         fallback[1, 3] = 0.2
         guesses = [(None, 0), (delta, 50), (None, 0), (None, 0)]
+        for prior in ("orb-pnp", "orb-xfeat"):
+            tracker = MapTracker(60, keyframe_mode=True, motion_prior=prior)
+            tracker.orb.used_xfeat = True
+            with (
+                self.subTest(prior=prior),
+                patch.object(tracker.orb, "update", side_effect=guesses),
+                patch("scene.raster_seed", return_value=fallback) as seed,
+                patch(
+                    "scene.track_keyframe_rgbd", side_effect=lambda *a, **kw: (self.pose, {})
+                ) as refine,
+            ):
+                for stamp, used in ((0, None), (0.03, True), (0.06, False), (0.3, False)):
+                    _, stats = tracker.update(None, stamp, self.intrinsics, self.batch)
+                    self.assertIs(stats.get("pnp_used"), used)
+                    learned = None if used is None or prior == "orb-pnp" else True
+                    self.assertIs(stats.get("xfeat_used"), learned)
+                self.assertEqual(seed.call_count, 1)
+                self.assertEqual(refine.call_count, 3)
+                seeds = (self.pose.new_tensor(delta), self.pose, fallback)
+                for call, expected in zip(refine.call_args_list, seeds):
+                    torch.testing.assert_close(call.args[1], expected)
+                    self.assertEqual(call.args[4], 60)
+
+    def test_pnp_pose_is_kept_where_the_map_is_empty(self):
+        delta = np.eye(4)
+        delta[0, 3] = 0.1
+        lost = RuntimeError("Insufficient map coverage for RGB-D tracking")
+        for inliers, error in ((40, lost), (39, lost), (40, RuntimeError("Non-finite objective"))):
+            tracker = MapTracker(60, keyframe_mode=True, motion_prior="orb-pnp", exposure=True)
+            guesses = [(None, 0), (delta, inliers)]
+            with (
+                patch.object(tracker.orb, "update", side_effect=guesses),
+                patch("scene.track_keyframe_rgbd", side_effect=error),
+            ):
+                tracker.update(None, 0, self.intrinsics, self.batch)
+                if inliers < 40 or error is not lost:
+                    with self.assertRaises(RuntimeError):
+                        tracker.update(None, 0.1, self.intrinsics, self.batch)
+                    continue
+                _, stats = tracker.update(None, 0.1, self.intrinsics, self.batch)
+            torch.testing.assert_close(tracker.pose, self.pose.new_tensor(delta))
+            self.assertTrue(stats["tracking_skipped"])
+            self.assertEqual(stats["exposure"], [0.0, 0.0])
+            depth = self.batch["depth_image"]
+            self.assertEqual(stats["rendered_median_m"], depth.median().item())
+
+    def test_xfeat_runs_only_on_weak_pairs(self):
+        prior = OrbXFeat(0.2)
+        height, width = 192, 256
+        slope = np.linspace(0, 1, width, dtype=np.float32) + np.ones((height, 1), np.float32)
+        # Every frame has its own image, depth and intrinsics.
+        frames = [
+            (np.full((height, width, 3), i, np.uint8), slope + i / 4, (200 + 5 * i, 210, 128, 96))
+            for i in range(5)
+        ]
+        for _, depth, _ in frames:
+            depth[:60, :60] = 0
+        motion = np.eye(4)
+        motion[:3, :3] = Rotation.from_rotvec([0.02, -0.04, 0.01]).as_matrix()
+        motion[:3, 3] = 0.05, -0.02, 0.03
+        old = np.stack(np.meshgrid(np.arange(10, 250, 10), np.arange(10, 190, 10)), -1)
+        old = old.reshape(-1, 2)
+        measured = (old >= 60).any(axis=1)
+
+        def matches(index, count=None):
+            """Project frame index into the next one, with a third of the matches wrong."""
+            _, depth, (fx, fy, cx, cy) = frames[index]
+            z = depth[old[:, 1], old[:, 0]]
+            points = np.column_stack(((old - [cx, cy]) / [fx, fy] * z[:, None], z))
+            points = (points - motion[:3, 3]) @ motion[:3, :3]
+            fx, fy, cx, cy = frames[index + 1][2]
+            new = points[:, :2] / points[:, 2:] * [fx, fy] + [cx, cy]
+            new[::3] += 40
+            keep = np.arange(len(old)) if count is None else np.flatnonzero(measured)[:count]
+            return old[keep].astype(float), new[keep]
+
+        strong, weak = (np.eye(4), 150), (np.eye(4), 40)
         with (
-            patch.object(tracker.orb, "update", side_effect=guesses),
-            patch("scene.raster_seed", return_value=fallback) as seed,
-            patch("scene.track_keyframe_rgbd", side_effect=lambda *a, **kw: (self.pose, {})) as refine,
+            patch.object(
+                prior.orb, "update", side_effect=[(None, 0), strong, weak, (None, 0), weak]
+            ),
+            patch.object(
+                prior, "matcher", side_effect=[matches(1), matches(2), matches(3, 50)]
+            ) as matcher,
+            patch("orb_pnp.solve_motion", wraps=solve_motion) as solve,
         ):
-            for stamp, used in ((0, None), (0.03, True), (0.06, False), (0.3, False)):
-                _, stats = tracker.update(None, stamp, self.intrinsics, self.batch)
-                self.assertIs(stats.get("pnp_used"), used)
-            self.assertEqual(seed.call_count, 1)
-            self.assertEqual(refine.call_count, 3)
-            seeds = (self.pose.new_tensor(delta), self.pose, fallback)
-            for call, expected in zip(refine.call_args_list, seeds):
-                torch.testing.assert_close(call.args[1], expected)
-                self.assertEqual(call.args[4], 60)
+            self.assertEqual(prior.update(*frames[0]), (None, 0))
+            self.assertIs(prior.update(*frames[1])[0], strong[0])
+            self.assertFalse(prior.used_xfeat)
+            matcher.assert_not_called()
+            for i in (2, 3):
+                delta, count = prior.update(*frames[i])
+                self.assertTrue(prior.used_xfeat)
+                self.assertIs(matcher.call_args.args[0], frames[i - 1][0])
+                self.assertIs(matcher.call_args.args[1], frames[i][0])
+                self.assertEqual(len(solve.call_args.args[0]), measured.sum())
+                self.assertAlmostEqual(count / measured.sum(), 2 / 3, delta=0.03)
+                np.testing.assert_allclose(delta, motion, atol=1e-3)
+            # Fewer than 40 correct matches keep the ORB estimate.
+            self.assertIs(prior.update(*frames[4])[0], weak[0])
+
+    def test_xfeat_matches_a_shifted_image(self):
+        import cv2
+        from xfeat_match import XFeatMatcher
+
+        rng = np.random.default_rng(42)
+        image = cv2.resize(rng.integers(0, 256, (30, 40, 3), np.uint8), (640, 480))
+        matcher = XFeatMatcher()
+        old, new = matcher(image, np.roll(image, 16, axis=1))
+        self.assertGreater(len(old), 100)
+        np.testing.assert_allclose(np.median(new - old, axis=0), [16, 0], atol=1)
+        # Kornia can prune every keypoint of a nearly black frame and then fail.
+        for _ in range(20):
+            dark = rng.integers(0, 2, image.shape, np.uint8)
+            old, new = matcher(image, dark)
+            self.assertEqual(old.shape, new.shape)
 
     def test_joint_update_matches_sum_of_view_gradients(self):
         mapper = OnlineMapper(keyframe_mode=True, keyframe_steps=2, joint_window=True)

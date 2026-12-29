@@ -295,6 +295,7 @@ esac
             cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
             for extra, steps, stride in (
                 ([], 60, 1),
+                (["--motion-prior", "orb-xfeat"], 60, 1),
                 (["--tracking-steps", "20", "--stride", "8"], 20, 8),
             ):
                 subprocess.run(

@@ -34,7 +34,7 @@ while (($#)); do
             if [[ $1 == --stride ]]; then stride=$2; else tracking=(--tracking-steps "$2"); fi
             shift 2 ;;
         --motion-prior)
-            [[ ${2:-} == raster || ${2:-} == orb-pnp ]] || fail 'Choose raster or orb-pnp'
+            [[ ${2:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose raster, orb-pnp or orb-xfeat'
             prior=(--motion-prior "$2"); shift 2 ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
@@ -55,7 +55,7 @@ Optional settings
   --headless           Skip the viewer and keep the full dataset report
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior NAME  Initialize with raster (up to 100 pose updates) or orb-pnp (60)
+  --motion-prior NAME  Initialize with raster (up to 100 pose updates), orb-pnp or orb-xfeat (60)
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --stride N           Replay every Nth RGB image (default 1)
 HELP

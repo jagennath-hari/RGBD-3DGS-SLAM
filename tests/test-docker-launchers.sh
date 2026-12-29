@@ -117,11 +117,11 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-desk freiburg2_desk' 'fr2-xyz freibur
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
-for prior in raster orb-pnp; do
+for prior in raster orb-pnp orb-xfeat; do
     : > "$DOCKER_LOG"
     "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior"
     expected=100
-    if [[ $prior == orb-pnp ]]; then expected=60; fi
+    if [[ $prior == orb-* ]]; then expected=60; fi
     check_launcher_option --tracking-steps "$expected"
     check_launcher_option --stride 1
     : > "$DOCKER_LOG"

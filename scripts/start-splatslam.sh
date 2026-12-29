@@ -21,14 +21,14 @@ Usage: scripts/start-splatslam.sh [options]
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
   --stride N     RGB row interval (default 1, process every frame)
-  --tracking-steps N  Maximum pose updates (60 with orb-pnp, 100 for other
+  --tracking-steps N  Maximum pose updates (60 with orb-pnp or orb-xfeat, 100 for other
                       keyframe runs, 12 for the original splatslam profile)
   --profile NAME splatslam-rgbd (ROS default), splatslam (legacy replay default), splatslam-keyframes or splatslam-window
   --exposure     Fit per-camera RGB gain and bias in splatslam-window
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  raster or orb-pnp for RGB-D. Keyframe/window profiles
+  --motion-prior NAME  raster, orb-pnp or orb-xfeat for RGB-D. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
@@ -129,7 +129,7 @@ while (($#)); do
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
-                        last|smooth|regularized|raster|orb-pnp) prior=(--motion-prior "$2") ;;
+                        last|smooth|regularized|raster|orb-pnp|orb-xfeat) prior=(--motion-prior "$2") ;;
                         *) fail 'Unknown motion prior (see --help)' ;;
                     esac ;;
                 --profile) profile="$2" ;;
@@ -189,7 +189,7 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} == raster || ${prior[1]:-} == orb-pnp ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
@@ -197,7 +197,7 @@ profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" 
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
         camera=(--fixed-camera)
-        if [[ ${prior[1]:-} == orb-pnp ]]; then
+        if [[ ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]]; then
             tracking_steps=${tracking_steps:-60}
         else
             tracking_steps=${tracking_steps:-100}
