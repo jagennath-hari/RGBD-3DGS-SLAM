@@ -66,6 +66,10 @@ RUN mkdir /opt/geo /opt/geometry \
     && tar -xzf /tmp/geometry.tgz -C /opt/geometry --strip-components=1 --wildcards '*/utils3d' '*/LICENSE' \
     && rm /tmp/geo.tgz /tmp/geometry.tgz \
     && cd /opt/geo/depthmaster/model/mirror_vgt \
+    && curl -fsSL --retry 3 https://raw.githubusercontent.com/Tencent-Hunyuan/HunyuanWorld-Mirror/6e2833c76825d69afff6d728a277eb94be1da714/License.txt -o License.txt \
+    && echo '5570ef846e6e560d8a57ed5aad5a6310e04b2f3f435bc9890d2b4f1eafb5ba72  License.txt' | sha256sum -c - \
+    && sed -n 's/^.*following notice: “\(Tencent HunyuanWorld-Mirror.*\)”;.*$/\1/p' License.txt > Notice.txt && test -s Notice.txt \
+    && sed -i '1i# Modified by RGBD-3DGS-SLAM to use native PyTorch SDPA and guard BF16 autocast.' layers/attention.py visual_transformer_lite.py \
     && sed -i -e '/^from flash_attn/d' -e '/^        if q.dtype == torch.bfloat16/,/^        else:$/d' \
         -e 's/^            x = F.scaled_dot_product_attention/        x = F.scaled_dot_product_attention/' layers/attention.py \
     && sed -i 's/enabled=(not enable_bf16)/enabled=(not enable_bf16 and torch.cuda.is_bf16_supported())/g' visual_transformer_lite.py \

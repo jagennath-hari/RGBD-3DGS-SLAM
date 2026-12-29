@@ -44,8 +44,11 @@ class GeometryCamera:
 
     def _depthmaster_features(self, module, inputs, output):
         # One perspective view. Exclude the camera and conditioning tokens.
-        patches = output[0, self.patch_start:]
-        self._project(F.layer_norm(patches.float(), (patches.shape[-1],)))
+        patches = output[0, self.patch_start:].float()
+        # Remove the shared image component before cosine matching. Otherwise
+        # even distant patches in this backbone have nearly parallel features.
+        patches = patches - patches.mean(dim=0)
+        self._project(F.layer_norm(patches, (patches.shape[-1],)))
 
     def _foundation_features(self, module, inputs):
         # The head already receives normalized patch tokens separately from CLS.

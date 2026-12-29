@@ -28,7 +28,7 @@ launcher="$root/scripts/start-splatslam.sh"
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
     '--semantics --profile splatslam' '--semantics --depth-backend pytorch' \
     '--semantics --rgb-topic /rgb --depth-topic /depth' \
-    '--depth-backend foundationgeo --rgb-topic /rgb --depth-topic /depth' \
+    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend foundationgeo --rgb-topic /rgb --depth-topic /depth' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
     '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--rgb-topic /rgb --depth-scale 1' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
@@ -74,14 +74,16 @@ paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --depth-backend foundationgeo --semantics
-check_launcher_option --target foundationgeo
-check_launcher_option --backend foundationgeo
-grep -Fxq DEPTH_BACKEND=foundationgeo "$DOCKER_LOG"
-grep -Fxq FIXED_CAMERA=1 "$DOCKER_LOG"
-[[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
-if grep -Eq 'unidepth-trt|trt-tuned-graph|groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
-: > "$DOCKER_LOG"
+for backend in foundationgeo depthmaster; do
+    "$launcher" "${paths[@]}" --depth-backend "$backend" --semantics
+    check_launcher_option --target "$backend"
+    check_launcher_option --backend "$backend"
+    grep -Fxq "DEPTH_BACKEND=$backend" "$DOCKER_LOG"
+    grep -Fxq FIXED_CAMERA=1 "$DOCKER_LOG"
+    [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
+    if grep -Eq 'unidepth-trt|trt-tuned-graph|groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+done
 "$launcher" "${paths[@]}" --depth-cache "$work/ud"
 if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi

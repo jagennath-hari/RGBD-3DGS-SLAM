@@ -235,16 +235,17 @@ class ValidationLauncher(unittest.TestCase):
             self.assertIn("Loading UniDepthV2 weights", plain)
             self.assertNotIn("Downloading UniDepthV2", plain)
             self.assertNotIn("\x1b", plain)
-            checkpoint = Path(directory) / progress["FOUNDATION_WEIGHTS"]
-            checkpoint.parent.mkdir(parents=True)
-            checkpoint.touch()
-            lines = "Preparing FoundationGeo weights ...\nFoundationGeo inference passed\n"
-            plain = subprocess.check_output(
-                ["python3", script], cwd=directory, input=lines, text=True
-            )
-            self.assertIn("Loading FoundationGeo weights", plain)
-            self.assertIn("FoundationGeo ready", plain)
-            self.assertNotIn("UniDepthV2", plain)
+            for name in ("FoundationGeo", "DepthMaster"):
+                checkpoint = Path(directory) / progress["CHECKPOINTS"][name][0]
+                checkpoint.parent.mkdir(parents=True)
+                checkpoint.touch()
+                lines = f"Preparing {name} weights ...\n{name} inference passed\n"
+                plain = subprocess.check_output(
+                    ["python3", script], cwd=directory, input=lines, text=True
+                )
+                self.assertIn(f"Loading {name} weights", plain)
+                self.assertIn(f"{name} ready", plain)
+                self.assertNotIn("UniDepthV2", plain)
 
     def test_calibrated_camera_starts_without_unidepth_or_dataset(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -296,21 +297,22 @@ esac
             self.assertFalse((root / "UniDepth").exists())
             self.assertFalse((root / "data").exists())
 
-    def test_foundationgeo_replay_without_unidepth(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            checkout(root)
-            (root / "complete").touch()
-            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND="foundationgeo")
-            subprocess.run(
-                ["./run.sh", "--headless", "--no-ros", "--depth-backend", "foundationgeo", "--semantics"],
-                cwd=root, env=env, check=True, capture_output=True, timeout=8,
-            )
-            self.assertFalse((root / "UniDepth").exists())
-            self.assertIn("--target foundationgeo", (root / "builds").read_text())
-            args = (root / "mapper-args").read_text().split()
-            self.assertIn("DEPTH_BACKEND=foundationgeo", args)
-            self.assertIn("--semantics", args)
+    def test_geometry_replay_without_unidepth(self):
+        for backend in ("foundationgeo", "depthmaster"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                checkout(root)
+                (root / "complete").touch()
+                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend)
+                subprocess.run(
+                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
+                    cwd=root, env=env, check=True, capture_output=True, timeout=8,
+                )
+                self.assertFalse((root / "UniDepth").exists())
+                self.assertIn(f"--target {backend}", (root / "builds").read_text())
+                args = (root / "mapper-args").read_text().split()
+                self.assertIn(f"DEPTH_BACKEND={backend}", args)
+                self.assertIn("--semantics", args)
 
     def test_orb_step_limit_and_sparse_selection(self):
         with tempfile.TemporaryDirectory() as directory:
