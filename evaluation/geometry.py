@@ -25,7 +25,7 @@ CAMERAS = {
     ),
     "fr3-office": ((535.4, 539.2, 320.1, 247.6), None),
 }
-CAMERAS["fr1-room"] = CAMERAS["fr1-desk"]
+CAMERAS["fr1-desk2"] = CAMERAS["fr1-room"] = CAMERAS["fr1-desk"]
 CAMERAS["fr2-desk"] = CAMERAS["fr2-xyz"]
 DEPTH_SCALE = 5000.0
 TIME_LIMIT = 0.010

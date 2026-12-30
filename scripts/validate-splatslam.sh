@@ -14,14 +14,21 @@ headless=0
 prior=()
 revisit=()
 camera=()
+scaling=()
 tracking=()
+semantics=()
+backend=()
+depth_name=FoundationGeo
 stride=1
 build=()
 while (($#)); do
     case "$1" in
         --gpu) gpu=${2:?Missing GPU index}; shift 2 ;;
         --sequence) sequence=${2:?Missing sequence}; shift 2 ;;
-        --rgb-topic|--camera-info-topic|--depth-topic|--depth-scale)
+        --depth-scale)
+            [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
+            scaling=("$1" "$2"); shift 2 ;;
+        --rgb-topic|--camera-info-topic|--depth-topic)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --rgb-topic) rgb_topic=$2 ;;
@@ -31,6 +38,13 @@ while (($#)); do
             inputs+=("$1" "$2"); shift 2 ;;
         --fresh-build) build=(--fresh-build); shift ;;
         --headless) headless=1; shift ;;
+        --semantics) semantics=(--semantics); shift ;;
+        --depth-backend)
+            case "${2:-}" in
+                foundationgeo|foundationgeo-trt) ;;
+                *) fail 'Choose foundationgeo-trt or foundationgeo' ;;
+            esac
+            backend=(--depth-backend "$2"); shift 2 ;;
         --tracking-steps|--stride)
             [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || fail "$1 requires a positive integer"
             if [[ $1 == --stride ]]; then stride=$2; else tracking=(--tracking-steps "$2"); fi
@@ -53,12 +67,14 @@ Press Ctrl+C once during mapping or scoring to save a partial report.
 
 For live ROS 2 use ./run.sh --rgb-topic /camera/image_raw
 Optionally supply --camera-info-topic and/or --depth-topic for registered
-640x480 RGB-D. Use --depth-scale for a custom metres-per-unit multiplier.
+640x480 RGB-D. With --depth-topic, --depth-scale sets the metres per raw unit.
 
 Optional settings
-  --sequence NAME      fr1-desk, fr1-room, fr2-desk, fr2-xyz or fr3-office
+  --sequence NAME      fr1-desk, fr1-desk2, fr1-room, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
+  --depth-backend NAME foundationgeo-trt (default) or foundationgeo (PyTorch)
+  --semantics          Color persistent regions using the depth encoder (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  Initialize with raster (up to 100 pose updates), orb-pnp or orb-xfeat (60)
@@ -66,6 +82,8 @@ Optional settings
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
+  --depth-scale auto   Reuse a saved profile for this camera and backend
+  --depth-scale N      Multiply predicted depth to correct its metric scale
   --stride N           Replay every Nth RGB image (default 1)
 HELP
             exit 0 ;;
@@ -84,12 +102,13 @@ else
     folder=$(sequence_folder "$sequence") || fail 'Unknown validation sequence'
 fi
 cd "$root"
+[[ -z $depth_topic || ${#semantics[@]} == 0 ]] || fail "Semantic regions require predicted depth"
 check_docker
 command -v setsid >/dev/null || fail 'Install util-linux for setsid'
 command -v python3 >/dev/null || fail 'Install Python 3 for progress reporting and replay checks'
 missing=()
 [[ -f SplatSLAM/gaussian_splatting_slam/online.py ]] || missing+=(SplatSLAM)
-[[ -f UniDepth/hubconf.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(UniDepth)
+[[ -f FoundationGeo/foundationgeo/model/v1.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(FoundationGeo)
 if ((${#missing[@]})); then
     git submodule update --init -- "${missing[@]}"
 fi
@@ -165,7 +184,7 @@ open_dashboard() {
     : > "$bundle/viewer.log"
     setsid docker run --rm --init --network host --user "$host_uid:$host_gid" \
         --cap-drop=ALL --security-opt=no-new-privileges -v "$live_dir:/live:ro" \
-        -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" "${reference[@]}" "$image" > "$bundle/viewer.log" 2>&1 &
+        -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_NAME=$depth_name" "${reference[@]}" "$image" > "$bundle/viewer.log" 2>&1 &
     viewer=$!
     deadline=$((SECONDS + 20))
     while kill -0 "$viewer" 2>/dev/null && ((SECONDS < deadline)); do
@@ -204,7 +223,7 @@ stage_error() {
     tail -n 15 "$1" >&2
     fail "Stage failed. See $1"
 }
-launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${camera[@]}")
+launcher=(./scripts/start-splatslam.sh --profile splatslam-rgbd --gpu "$gpu" "${tracking[@]}" "${semantics[@]}" "${backend[@]}" "${camera[@]}" "${scaling[@]}")
 if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard
@@ -218,8 +237,8 @@ if [[ $sequence == live ]]; then
 fi
 # Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
 export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
-echo 'Preparing Docker images and UniDepthV2 ...'
-"${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
+echo "Preparing Docker images and $depth_name ..."
+"${launcher[@]}" --check --sequence "$sequence" "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
 audit=(--stride "$stride")
 if ((${#ros[@]})) || [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     mkdir -p data

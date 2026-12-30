@@ -1,11 +1,26 @@
 """Fixed-size RGB and metric depth packets for the two Docker environments."""
 
 import struct
+from typing import NamedTuple
 
 import numpy as np
 
 HEIGHT, WIDTH = 480, 640
-WEIGHTS = "52b349b514bd8b47642f67ac78cb7b5dc5c51dd9"
+# Fixed DINOv3 patch grid and projected descriptor dimension at 640 x 480.
+FEATURE_SHAPE = (35, 46, 64)
+
+
+class GeometryModel(NamedTuple):
+    name: str
+    encoder: str
+    revision: str
+    tokens: int
+
+
+FOUNDATIONGEO = GeometryModel(
+    "FoundationGeo", "v1.1 DINOv3 ViT-L/16", "d2d95d9e8c1c7484b3097292138e4354aee340e2", 1640
+)
+DEPTH_BACKENDS = ("foundationgeo-trt", "foundationgeo")
 HEADER = struct.Struct("<4sdQQ5d")
 
 
@@ -32,19 +47,24 @@ def finish(pipe, *, interrupted=False):
     pipe.flush()
 
 
-def write_frame(pipe, stamp, rgb, depth, peak, used, intrinsics, inference_ms):
+def write_frame(pipe, stamp, rgb, depth, peak, used, intrinsics, inference_ms, features=None):
     if rgb.shape != (HEIGHT, WIDTH, 3) or rgb.dtype != np.uint8:
         raise ValueError("Expected 640x480 RGB8")
     if depth.shape != (HEIGHT, WIDTH) or depth.dtype != np.float32:
         raise ValueError("Expected registered float32 axial depth in metres")
     validate_intrinsics(intrinsics)
-    pipe.write(HEADER.pack(b"UDV3", stamp, peak, used, *intrinsics, inference_ms))
+    if features is not None and (features.shape != FEATURE_SHAPE or features.dtype != np.float16):
+        raise ValueError("Invalid semantic feature grid")
+    magic = b"UDV3" if features is None else b"UDS1"
+    pipe.write(HEADER.pack(magic, stamp, peak, used, *intrinsics, inference_ms))
     pipe.write(rgb.tobytes())
     pipe.write(depth.tobytes())
+    if features is not None:
+        pipe.write(features.tobytes())
     pipe.flush()
 
 
-def read_frame(pipe):
+def read_frame(pipe, *, semantics=False):
     def take(size):
         data = pipe.read(size)
         if len(data) != size:
@@ -60,11 +80,18 @@ def read_frame(pipe):
         return None
     intrinsics = (fx, fy, cx, cy)
     validate_intrinsics(intrinsics)
-    if magic != b"UDV3" or not np.isfinite(stamp):
+    if magic != (b"UDS1" if semantics else b"UDV3") or not np.isfinite(stamp):
         raise ValueError("Invalid RGB-D packet")
     rgb = np.frombuffer(take(HEIGHT * WIDTH * 3), np.uint8).reshape(HEIGHT, WIDTH, 3).copy()
     depth = np.frombuffer(take(HEIGHT * WIDTH * 4), np.float32).reshape(HEIGHT, WIDTH).copy()
     depth[~np.isfinite(depth) | (depth <= 0)] = 0
     if not depth.any():
         raise ValueError(f"No valid depth at {stamp}")
-    return stamp, rgb, depth, peak, used, intrinsics, elapsed
+    packet = stamp, rgb, depth, peak, used, intrinsics, elapsed
+    if semantics:
+        raw = take(int(np.prod(FEATURE_SHAPE)) * 2)
+        grid = np.frombuffer(raw, np.float16).reshape(FEATURE_SHAPE)
+        if not np.isfinite(grid).all():
+            raise ValueError("Nonfinite semantic feature grid")
+        return (*packet, grid)
+    return packet

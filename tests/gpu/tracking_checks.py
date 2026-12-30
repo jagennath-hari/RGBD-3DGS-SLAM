@@ -542,11 +542,11 @@ class TrackingChecks(unittest.TestCase):
         n = model.num_points
         with torch.no_grad():
             model.scales.fill_(-5.0)
-            model.scales[1, 0] = -3.0
+            model.scales[[1, 6], 0] = -3.0
             model.opacities.fill_(3.0)
-            model.opacities[2] = -1.0
+            model.opacities[[2, 7]] = -1.0
             control.stats.zero_()
-            control.stats[:2, 0] = 1.0
+            control.stats[[0, 1, 6], 0] = 1.0
             control.stats[:, 1] = 3
             control.stats[3, 2] = 30
             control.stats[4, 3] = 170
@@ -555,23 +555,27 @@ class TrackingChecks(unittest.TestCase):
             mapper.support[5] = 3
             mapper.support[3], mapper.conflicts[3] = 3, 4
         original = model.means.detach().clone()
+        colors = model.features_dc.detach().clone()
         moment = mapper.optimizer.state[model.means]["exp_avg"].clone()
-        keep, extra, clones, splits, pruned = control.plan(
-            model, 200, False, n + 1, mapper.support, mapper.conflicts
+        keep, extra, clones, splits, pruned, parents = control.plan(
+            model, 200, False, n, mapper.support, mapper.conflicts, return_parents=True
         )
-        self.assertEqual((clones, splits, pruned), (1, 1, 2))
+        self.assertEqual((clones, splits, pruned), (1, 2, 3))
         self.assertTrue(keep[4] and keep[5])
-        self.assertFalse(keep[1] or keep[2] or keep[3])
-        torch.testing.assert_close(extra["means"][:2].mean(0), original[1])
-        torch.testing.assert_close(extra["means"][2], original[0])
-        mapper._resize(keep, extra)
+        self.assertEqual(torch.where(~keep)[0].tolist(), [1, 2, 3, 6, 7])
+        # A full map can replace rows while its total size stays constant.
+        torch.testing.assert_close(parents, keep.new_tensor([1, 6, 1, 6, 0], dtype=torch.long))
+        torch.testing.assert_close(extra["means"][:4].view(2, 2, 3).mean(0), original[[1, 6]])
+        torch.testing.assert_close(extra["means"][4], original[0])
+        mapper._resize(keep, extra, parents=parents, split_count=splits)
+        torch.testing.assert_close(model.features_dc, torch.cat((colors[keep], colors[parents])))
         self.assertEqual(model.num_points, n)
         self.assertFalse(model.features_rest.requires_grad)
         self.assertEqual(len(mapper.support), n)
         self.assertEqual(len(control.stats), n)
         updated = mapper.optimizer.state[model.means]["exp_avg"]
-        torch.testing.assert_close(updated[:-3], moment[keep])
-        self.assertFalse(updated[-3:].any())
+        torch.testing.assert_close(updated[:-5], moment[keep])
+        self.assertFalse(updated[-5:].any())
         control.stats[0, 4] = 1950
         before = model.opacities.detach().clone()
         self.assertEqual(
@@ -628,7 +632,12 @@ class TrackingChecks(unittest.TestCase):
             max_points=900,
         )
         view = make_view(self.pose, self.intrinsics, self.batch)
-        stats = mapper.update(view, self.batch, 101)
+        with patch.object(mapper, "_resize", wraps=mapper._resize) as resize:
+            stats = mapper.update(view, self.batch, 101)
+        resize.assert_called_once()
+        lineage = resize.call_args.kwargs
+        self.assertEqual(lineage["split_count"], stats["split"])
+        self.assertEqual(len(lineage["parents"]), 2 * stats["split"] + stats["cloned"])
         self.assertGreater(stats["cloned"], 0)
         self.assertLessEqual(stats["gaussians"], 900)
         self.assertEqual(stats["gaussians"], stats["added"] - stats["removed"])

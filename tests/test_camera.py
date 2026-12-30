@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/camera"))
 import predict
-from tools.benchmark import difference, measure
+from tools.benchmark_foundation import compare
 from stream import (
     HEADER,
     HEIGHT,
@@ -23,7 +23,6 @@ from stream import (
     finish,
     read_frame,
     valid_count,
-    write_frame,
 )
 
 
@@ -112,6 +111,30 @@ class InterruptTests(unittest.TestCase):
         with self.assertRaises(ReplayInterrupted):
             read_frame(pipe)
 
+    def test_depth_topic_only_uses_model_for_initial_camera(self):
+        image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        measured = np.full((HEIGHT, WIDTH), 1.25, np.float32)
+        stream = iter((float(i), image, measured) for i in range(7))
+        camera = MagicMock(live=True, info_topic=None, depth_topic="/depth")
+        args = MagicMock(backend="foundationgeo-trt", semantics=False, intrinsics=None,
+                         fixed_camera=True, frames=None)
+        model, torch = MagicMock(), MagicMock()
+        torch.cuda.mem_get_info.return_value = (10, 30)
+        k = torch.stack.return_value.mean.return_value
+        k[0].float().cpu().numpy.return_value = np.array([[500, 0, 320], [0, 501, 240], [0, 0, 1]])
+        with (
+            patch.dict(sys.modules, torch=torch),
+            patch.object(predict, "load_model", return_value=model) as load,
+            patch.object(sys, "stdout", io.StringIO()),
+        ):
+            packets = list(predict.predictions(stream, args, camera))
+        load.assert_called_once_with("foundationgeo-trt", False)
+        self.assertEqual(model.infer.call_count, 5)
+        self.assertEqual(len(packets), 7)
+        for packet in packets:
+            self.assertIs(packet[2], measured)
+            self.assertEqual(packet[3], (500, 501, 320, 240))
+
     def test_supplied_calibration_replaces_the_estimate(self):
         image = np.full((HEIGHT, WIDTH, 3), 42, np.uint8)
         supplied = (517.3, 516.5, 318.6, 255.3)
@@ -123,7 +146,7 @@ class InterruptTests(unittest.TestCase):
                 model, torch = MagicMock(), MagicMock()
                 torch.tensor.return_value[0].float().cpu().numpy.return_value = np.array(k[0])
                 torch.cuda.mem_get_info.return_value = (10, 30)
-                args = MagicMock(backend="pytorch", fixed_camera=False, intrinsics=value)
+                args = MagicMock(backend="foundationgeo", fixed_camera=False, intrinsics=value)
                 stream = iter([(i, image, None) for i in range(3)])
                 with (
                     patch.dict(sys.modules, torch=torch),
@@ -148,6 +171,72 @@ class InterruptTests(unittest.TestCase):
             ):
                 predict.main(io.BytesIO())
             load.assert_not_called()
+
+    def test_scale_multiplies_predictions_and_not_the_sensor(self):
+        image = np.full((HEIGHT, WIDTH, 3), 42, np.uint8)
+        raw = np.full((HEIGHT, WIDTH), 2, np.float32)
+        raw[0] = 0
+        k = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        for sensor, expected in ((None, raw * np.float32(1.25)), (raw, raw)):
+            with self.subTest(sensor=sensor is not None):
+                model, torch = MagicMock(), MagicMock()
+                prediction = model.infer.return_value["depth"][0, 0]
+                prediction.float.return_value.cpu.return_value.numpy.return_value = raw
+                torch.tensor.return_value[0].float().cpu().numpy.return_value = k
+                torch.cuda.mem_get_info.return_value = (10, 30)
+                args = MagicMock(
+                    backend="foundationgeo",
+                    fixed_camera=False,
+                    semantics=False,
+                    intrinsics=(500, 500, 320, 240),
+                    depth_scale=1.25,
+                )
+                with (
+                    patch.dict(sys.modules, torch=torch),
+                    patch.object(predict, "load_model", return_value=model),
+                ):
+                    packet = next(predict.predictions(iter([(0, image, sensor)]), args, None))
+                self.assertEqual(packet[2].dtype, np.float32)
+                np.testing.assert_array_equal(packet[2], expected)
+
+    def test_depth_calibration_uses_matching_reliable_pixels(self):
+        # Factors 1.2, 1.3 and 1.4, then too few pixels, a depth image 50 ms away
+        # and an image beyond --frames.
+        predicted = np.full((HEIGHT, WIDTH), 2, np.float32)
+        measured, rows = {}, "# stamp name\n  # indented\n"
+        for i, factor in enumerate((1.2, 1.3, 1.4, 2, 2, 2)):
+            depth = np.full((HEIGHT, WIDTH), round(2 * factor * 5000), np.uint16)
+            if i < 3:
+                depth[:300], depth[300:460] = 0, 40000  # missing, then beyond 6 metres
+            elif i == 3:
+                depth[7:] = 0
+            measured[f"depth/{i}.png"] = depth
+            rows += f"{i + (0.05 if i == 4 else 0.02)} depth/{i}.png # inline\n"
+        cv2, torch, model = MagicMock(IMREAD_UNCHANGED=-1), MagicMock(), MagicMock()
+        cv2.imread.side_effect = lambda path, _: measured["/".join(Path(path).parts[-2:])]
+        prediction = model.infer.return_value["depth"][0, 0]
+        prediction.float.return_value.cpu.return_value.numpy.return_value = predicted
+        k = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1]])
+        torch.tensor.return_value[0].float().cpu().numpy.return_value = k
+        torch.cuda.mem_get_info.return_value = (10, 30)
+        image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        command = ["predict.py", "--calibrate-depth", "--frames", "5"]
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "depth.txt").write_text(rows)
+            output, pipe = io.StringIO(), io.BytesIO()
+            with (
+                patch.dict(sys.modules, cv2=cv2, torch=torch),
+                patch.dict(os.environ, SPLATSLAM_RGB_DIR=directory),
+                patch.object(predict, "images", return_value=((float(i), image) for i in range(6))),
+                patch.object(predict, "load_model", return_value=model),
+                patch.object(sys, "argv", [*command, "--intrinsics", "500,500,320,240"]),
+                patch.object(sys, "stdout", output),
+            ):
+                predict.main(pipe)
+        self.assertEqual(pipe.getvalue(), b"")
+        self.assertEqual(
+            output.getvalue(), "--depth-scale 1.300 from 3 images, 1.200 to 1.400\n"
+        )
 
     def test_check_and_live_use_existing_signal_handlers(self):
         for args, topic in ((["--check"], ""), ([], "/camera/image")):
@@ -187,46 +276,32 @@ class InterruptTests(unittest.TestCase):
 
 
 class DepthComparisonTest(unittest.TestCase):
-    camera = (500.0, 510.0, 320.0, 240.0)
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.inputs = dict(stamps=[1.0], K=np.eye(3), features=np.array([[[[1.0, 0.0]]]]))
+        np.savez(self.root / "foundationgeo.npz", depth=[[1.0, 2.0, 0.0]], **self.inputs)
 
-    def test_depth_and_camera_errors_use_reference_units(self):
-        result = difference(
-            np.array([1.0, 3.0]), (505, 510, 320, 241.5), np.array([1.0, 2.0]), self.camera
-        )
-        self.assertAlmostEqual(result["mae_m"], 0.5)
-        self.assertAlmostEqual(result["abs_rel"], 0.25)
-        self.assertAlmostEqual(result["p95_rel"], 0.475)
-        self.assertAlmostEqual(result["focal_rel"], 0.01)
-        self.assertAlmostEqual(result["principal_px"], 1.5)
+    def candidate(self, depth, **overrides):
+        np.savez(self.root / "foundationgeo-trt.npz", depth=[depth], **(self.inputs | overrides))
 
-    def test_invalid_prediction_fails_instead_of_masking(self):
-        for value in (np.inf, np.nan, 0.0, -1.0):
+    def test_depth_error_on_shared_pixels_and_mask_disagreement(self):
+        self.candidate([1.0, 3.0, 1.0])
+        result = compare(self.root)
+        self.assertAlmostEqual(result["depth_mae_m"], 0.5)
+        self.assertAlmostEqual(result["depth_abs_rel"], 0.25)
+        self.assertAlmostEqual(result["mask_disagreement"], 1 / 3)
+        self.assertAlmostEqual(result["feature_cosine"], 1.0)
+
+    def test_mismatched_inputs(self):
+        for changed in (dict(stamps=[2.0]), dict(K=np.eye(3) * 2)):
+            self.candidate([1.0, 2.0, 0.0], **changed)
+            with self.assertRaisesRegex(ValueError, "Different frames or calibration"):
+                compare(self.root)
+
+    def test_invalid_or_disjoint_predictions(self):
+        for depth in ([np.inf, 1, 0], [np.nan, 1, 0], [-1, 1, 0], [0, 0, 1]):
+            self.candidate(depth)
             with self.assertRaises(ValueError):
-                difference(np.array([1.0, value]), self.camera, np.ones(2), self.camera)
-
-    def run_packets(self, cache, name, stamp=1, pixel=0):
-        pipe = io.BytesIO()
-        image = np.full((HEIGHT, WIDTH, 3), pixel, np.uint8)
-        depth = np.ones((HEIGHT, WIDTH), dtype=np.float32)
-        for i, ms in enumerate([999, 888, 777, 10, 20]):
-            write_frame(pipe, stamp + i, image, depth, 100, 3 * 2**20, self.camera, ms)
-        finish(pipe)
-        pipe.seek(0)
-        with patch("tools.benchmark.subprocess.Popen") as launch:
-            child = launch.return_value.__enter__.return_value
-            child.stdout = pipe
-            child.returncode = 0
-            return measure(name, [], cache)
-
-    def test_same_frames_and_timing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache = Path(tmp)
-            self.run_packets(cache, "fp32")
-            result = self.run_packets(cache, "trt-balanced")
-            self.assertEqual(result["abs_rel"]["mean"], 0.0)
-            self.assertEqual(result["median_ms"], 15.0)
-            self.assertEqual(result["sampled_device_peak_mib"], 3.0)
-            self.assertEqual(result["frames"], 5)
-            for changed in (dict(stamp=2), dict(pixel=1)):
-                with self.assertRaisesRegex(ValueError, "Different RGB input"):
-                    self.run_packets(cache, "trt-balanced", **changed)
+                compare(self.root)

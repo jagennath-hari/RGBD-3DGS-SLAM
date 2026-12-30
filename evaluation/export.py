@@ -73,6 +73,17 @@ def export(run, dest, report):
         raise ValueError("Map and trajectory do not match")
     fields = ("means", "features_dc", "features_rest", "opacities", "scales", "quats")
     write_ply(dest / "gaussians.ply", {k: state["model"][k].numpy() for k in fields})
+    if "regions" in state:
+        regions = {name: value.numpy() for name, value in state["regions"].items()}
+        count = report["gaussians"]
+        if any(regions[key].shape != (count,) for key in ("region_id", "support")):
+            raise ValueError("Region IDs and Gaussian map do not match")
+        # Older snapshots have only IDs, support and region prototypes.
+        if "embedding" in regions or "feature_weight" in regions:
+            if (regions["embedding"].shape != (count, 64)
+                    or regions["feature_weight"].shape != (count,)):
+                raise ValueError("Feature memory and Gaussian map do not match")
+        np.savez(dest / "regions.npz", **regions)
     return paths
 
 
@@ -141,16 +152,28 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
             "sampled_device_peak_mib",
             "median_ms",
             "depth_backend",
+            "depth_source",
+            "intrinsics_source",
+            "weights",
             "motion_mode",
             "tracking_steps",
             "revision",
             "start",
             "stride",
             "splatslam",
-            "unidepth",
+            "foundationgeo",
         )
     }
     result["ros2"] = report.get("ros2", False)
+    for key in (
+        "depth_scale", "depth_token_budget", "revisit", "unidepth",
+        "foundationgeo-trt_peak_allocated_mib", "depthmaster_peak_allocated_mib",
+        "foundationgeo_peak_allocated_mib", "unidepth_peak_allocated_mib",
+    ):
+        if key in report:
+            result[key] = report[key]
+    if "semantics" in report:
+        result["semantics"] = report["semantics"]
     result["profile"] = audit.replay_profile(report)
     if report["frames"] > 1:
         result.update(audit.replay_timing(paths["online"][1], report["mapping_seconds"]))
