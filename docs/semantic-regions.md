@@ -28,7 +28,10 @@ CUDA extension. The launcher rebuilds it when the source changes.
 ./run.sh --depth-backend foundationgeo --semantics
 ```
 
-This selects a separate PyTorch camera image. The first run downloads the
+For the [optimized encoder, decoder and CUDA graph](depth-scale-lab.md#foundationgeo-tensorrt-camera)
+use `./run.sh --depth-backend foundationgeo-trt --semantics`.
+
+The `foundationgeo` backend selects a separate PyTorch camera image. The first run downloads the
 [pinned model](https://huggingface.co/mxliu-hku/FoundationGeo-1.1/tree/d2d95d9e8c1c7484b3097292138e4354aee340e2)
 to the Docker cache. It skips UniDepthV2 and TensorRT. Omit `--semantics` for
 depth and camera estimation alone. For a sensor depth topic, leave out both

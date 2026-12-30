@@ -33,6 +33,11 @@ COUNTS = re.compile(r"^(Mapping|Images scored|Depth pairs scored) (\d+)/(\d+)")
 STAGES = {
     **{f"Preparing {name} weights": f"Preparing {name} weights" for name in CHECKPOINTS},
     "Building mixed-precision": "Building TensorRT engine on this GPU",
+    "Building FoundationGeo TensorRT DINOv3": "Building the FoundationGeo encoder on this GPU",
+    "Building FoundationGeo TensorRT decoder": "Building the FoundationGeo decoder on this GPU",
+    "Loaded foundationgeo-decoder-": "Preparing FoundationGeo CUDA graph",
+    "TensorRT decoder unavailable": "Using the fused CUDA decoder",
+    "FoundationGeo CUDA graph verified": "Preparing the first frame",
     "Loading TensorRT": "Loading TensorRT engine",
     "Fixed camera estimated": "Verifying depth inference",
     "CUDA graph captured": "Preparing the first frame",

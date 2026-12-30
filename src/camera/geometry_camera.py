@@ -8,7 +8,7 @@ from stream import FEATURE_SHAPE, GEOMETRY_MODELS, HEIGHT, WIDTH
 
 
 class GeometryCamera:
-    def __init__(self, backend, semantics):
+    def __init__(self, backend, semantics, *, decoder="auto"):
         self.spec = GEOMETRY_MODELS[backend]
         if backend == "depthmaster":
             from depthmaster.model import DepthMasterModel
@@ -39,12 +39,37 @@ class GeometryCamera:
             from trt_foundation import enable_foundation_trt
 
             enable_foundation_trt(self.model, self.spec)
+        self.graph = None
+        self.decoder = "reference"
         self.features = None
         self.semantics = semantics
         if semantics:
             self.projection = torch.randn(
                 backbone.embed_dim, FEATURE_SHAPE[-1], generator=torch.Generator().manual_seed(42)
             ).cuda()
+
+        if backend == "foundationgeo-trt" and decoder != "reference":
+            self._install_decoder(decoder)
+
+    def _install_decoder(self, decoder):
+        if decoder not in ("auto", "trt", "cuda"):
+            raise ValueError(f"Unknown FoundationGeo decoder {decoder}")
+        if decoder != "cuda":
+            from trt_decoder import install_decoder
+
+            try:
+                install_decoder(self)
+            except (OSError, RuntimeError) as error:
+                if decoder != "auto" or isinstance(error, torch.cuda.OutOfMemoryError):
+                    raise
+                print(f"TensorRT decoder unavailable ({error}). Using fused CUDA decoder.", flush=True)
+            else:
+                self.decoder = "trt"
+                return
+        from fused_decoder import install_decoder
+
+        install_decoder(self)
+        self.decoder = "cuda"
 
     def _depthmaster_features(self, module, inputs, output):
         # One perspective view. Exclude the camera and conditioning tokens.
@@ -65,6 +90,13 @@ class GeometryCamera:
 
     @torch.inference_mode()
     def infer(self, image, camera=None):
+        if self.decoder != "reference":
+            from foundation_graph import FoundationGraph
+
+            if self.graph is None:
+                self.graph = FoundationGraph(self, image, camera)
+            return self.graph(image, camera)
+
         # Upstream accepts a horizontal field of view in degrees. The mapper
         # retains the original calibrated K when one was supplied by ROS.
         fov = None

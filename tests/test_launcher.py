@@ -198,6 +198,9 @@ class ValidationLauncher(unittest.TestCase):
                 "Building mixed-precision TensorRT ViT engine on this GPU\n"
                 "Loading TensorRT 10 engine example.plan\n"
                 "UniDepthV2 inference passed\n"
+                "Building FoundationGeo TensorRT decoder on this GPU\n"
+                "Loaded foundationgeo-decoder-demo.plan with 210 MiB context\n"
+                "FoundationGeo CUDA graph verified against eager predictions\n"
                 'Downloading: "https://download.pytorch.org/models/alexnet.pth"\n'
                 "\r 25%|## |\r100%|###|\n"
                 "Mapping 1/2 RGB frames\nImages scored 2/2\nDepth pairs scored 1/4\n"
@@ -219,6 +222,8 @@ class ValidationLauncher(unittest.TestCase):
             display = render(100)
             self.assertIn("Downloading UniDepthV2 [########--------]  50%", display)
             self.assertIn("00:00  Building TensorRT engine on this GPU", display)
+            self.assertIn("Building the FoundationGeo decoder on this GPU", display)
+            self.assertIn("Preparing FoundationGeo CUDA graph", display)
             self.assertIn("Downloading LPIPS weights [####------------] 25%", display)
             self.assertIn("[########--------] Mapping 1/2", display)
             self.assertIn("[################] Images scored 2/2", display)

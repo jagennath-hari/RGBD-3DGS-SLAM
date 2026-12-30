@@ -85,36 +85,105 @@ despite higher completeness (89.9% versus 85.5%). A single global scale
 does not eliminate local shape errors. These scores include pose error,
 fusion, depth prediction and camera distortion.
 
-## Camera benchmark
+## FoundationGeo TensorRT camera
 
-The optional TensorRT 10.13 backend compiles all 24 DINOv3 transformer
-blocks, including rotary attention, with four output taps. It retains
-FP32 normalization and residuals and uses FP16 projections, attention inputs
-and MLPs. PyTorch handles the depth head, postprocessing and semantic projection.
-The encoder reports 24 fused attention layers. No custom plugin was needed.
+Select `--depth-backend foundationgeo-trt` as before. The first run builds
+and caches a DINOv3 encoder and a separate decoder on the selected GPU.
+Both caches include the device, driver, TensorRT version, pinned model
+and exporter source. No change to the default UniDepthV2 launcher is required.
 
-On GPU 0, two sequential processes ran the same 32 Desk2 RGB frames at
-stride 17, following five warmups each. Both used supplied intrinsics,
-semantic features and unscaled predictions. Camera timing includes copies
-to the CPU. It excludes file decoding, engine building and mapping.
+* The encoder uses FP16 projections, attention inputs and MLPs with FP32
+  normalization and residuals. It retains all 24 fused attention layers
+  and four feature taps. The optional semantic projection still uses layer 18.
+* The decoder includes feature projections, three upsampling stages, residual
+  blocks and all four output branches. It shares the final spatial convolution
+  and packs the pointwise projections into a block-diagonal matrix.
+* If the TensorRT decoder cannot be built or loaded, the launcher reports
+  the fallback to the fused CUDA decoder. This path keeps the TensorRT
+  encoder. Its NVRTC kernels combine residual activation, edge padding and
+  FP16 conversion, and combine bilinear resizing, UV insertion and padding.
+  Unsupported model layouts and out-of-memory errors still surface.
+* The fixed 640 × 480, batch-one CUDA graph includes image preprocessing,
+  both model stages, ray correction, focal and shift estimation, depth
+  validation and optional semantic projection. Only the corrected rays
+  need a fit. The graph skips the earlier fit and unused point clouds.
+  A single graph accepts both estimated and supplied focal lengths.
+  It checks a real frame against eager execution on startup.
+* The GPU camera fit uses up to ten Gauss-Newton steps on the same 64 × 64
+  nearest-neighbor samples as the reference. Frames that fail convergence
+  use the reference CPU solver on the already computed points. Across 32
+  sampled frames each from FR1 Desk2, FR1 Room, FR2 Desk and FR3 Office,
+  both camera modes converged on all 128 frames. For identical input points
+  the maximum estimated focal difference was under 0.0001 pixels.
 
-| Backend | Median ms | P95 ms | Device used after inference MiB |
-|---|---:|---:|---:|
-| PyTorch | 75.72 | 76.75 | 3,022 |
-| TensorRT | 60.10 | 61.47 | 1,806 |
+### Camera benchmark
 
-Device use is a snapshot that includes non-PyTorch allocations. It does
-not measure peak VRAM during compilation or SLAM. Across common valid
-pixels the mean absolute difference was 1.81 mm, P95 5.08 mm, and mean
-absolute relative difference 0.164%. The validity masks agreed. The mean
-patch feature cosine similarity was 0.99990. These measure agreement with
-PyTorch, independent of sensor accuracy.
+Three sequential processes ran on one RTX A6000 with TensorRT 10.13.3.9.
+Each processed the same 32 FR1 Desk2 RGB frames at stride 17 after five
+warmups with supplied intrinsics, semantic features and unscaled depth.
+Timing includes CPU copies and excludes file decoding, compilation and SLAM.
 
-For reproduction, run `tools/benchmark_foundation.py` in the
-`foundationgeo-trt` camera image with the script mounted in
-`/opt/inference`, the Desk2 RGB index and folder under `/data` and the
-model cache at `/cache`. Give it the backend name and `--out /out` on
-a shared output mount, then run it with `compare --out /out`.
+| Decoder and postprocessing | Median ms | P95 ms | Device MiB after inference | Mean absolute depth change |
+|---|---:|---:|---:|---:|
+| Previous PyTorch head, TensorRT encoder | 62.12 | 66.46 | 2,257 | Reference |
+| Custom CUDA, single fit and graph | 52.09 | 55.75 | 2,055 | 0.00 mm |
+| TensorRT, single fit and graph | 27.64 | 29.20 | 1,819 | 1.62 mm |
+
+The TensorRT path reduced median camera time by 55.5%. The P95 depth
+difference was 4.44 mm, with 0.154% mean absolute relative difference on
+common valid pixels. Both candidates had identical depth validity masks and
+semantic embeddings to the reference. These differences quantify numerical
+agreement with the prior implementation. Ground-truth depth was excluded.
+Device use is a snapshot of the entire GPU, including TensorRT and other
+allocations. It is distinct from peak memory and PyTorch-only counters.
+
+For reproduction, run these commands inside the `foundationgeo-trt` image
+with `tools/benchmark_foundation.py` mounted in `/opt/inference`, the Desk2
+RGB index and folder under `/data`, a writable cache at `/cache` and a
+shared output mount at `/out`.
+
+```bash
+python benchmark_foundation.py encoder-only --out /out
+python benchmark_foundation.py fused-cuda --out /out
+python benchmark_foundation.py foundationgeo-trt --out /out
+python benchmark_foundation.py compare --baseline encoder-only --candidate fused-cuda --out /out
+python benchmark_foundation.py compare --baseline encoder-only --out /out
+```
+
+### End-to-end check with semantics
+
+Two runs per implementation on FR1 Room used the same 86 frames at
+stride 16, supplied FR1 intrinsics, a fixed 1.262 depth multiplier,
+ORB-XFeat, 60 tracking steps, ROS 2, loop closure and semantic regions.
+The comparison uses the existing encoder-only camera from the lab's
+three-view refinement experiment as its starting point.
+
+| Mean of two runs | Encoder only | TensorRT decoder and graph |
+|---|---:|---:|
+| Median inference inside SLAM (ms) | 70.59 | 26.88 |
+| Loop FPS | 1.34 | 1.53 |
+| Sampled device peak during mapping (MiB) | 2,587 | 2,240 |
+| Final ATE RMSE (cm) | 10.03 | 8.31 |
+| Final ARE RMSE (degrees) | 5.68 | 5.33 |
+| PSNR (dB) | 16.22 | 16.32 |
+| SSIM | 0.5788 | 0.5770 |
+| LPIPS | 0.5425 | 0.5443 |
+| Surface F1 at 10 cm | 71.52% | 66.66% |
+
+Surface F1 fell in both optimized runs. The two controls had six loop
+corrections each. Optimized runs had four and five. These sparse replays
+cannot isolate the source of the change or establish accuracy on other
+datasets. The memory row uses the in-mapping samples from `report.json`.
+The launcher also samples GPU use during startup and evaluation. A separate
+engine build overlapped startup of the first optimized run, producing a
+2,876 MiB whole-device peak. The isolated repeat peaked at 2,242 MiB.
+
+### Earlier encoder benchmark
+
+Before decoder conversion, a separate GPU 0 comparison on the same frame
+selection measured 75.72 ms for PyTorch and 60.10 ms with the TensorRT
+encoder. Relative to PyTorch, the encoder-only result had 1.81 mm mean
+absolute depth difference, 5.08 mm P95 and 0.99990 mean patch cosine similarity.
 
 ## Wheel odometry prototype
 
