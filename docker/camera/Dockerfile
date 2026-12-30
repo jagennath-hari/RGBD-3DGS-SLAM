@@ -77,7 +77,7 @@ RUN mkdir /opt/geo /opt/geometry \
 COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
 USER 1000:1000
 
-FROM geometry-base AS foundationgeo
+FROM geometry-base AS foundationgeo-base
 RUN mkdir /opt/geo /opt/geometry \
     && curl -fsSL --retry 3 https://codeload.github.com/mx-liu6/FoundationGeo/tar.gz/66cf25886b34808405049a8b4579ed9c583a22e9 -o /tmp/geo.tgz \
     && echo 'a17366a75ac918ae6f95898844f1b73db204c406cfd64c7aadd369037f21933d  /tmp/geo.tgz' | sha256sum -c - \
@@ -89,15 +89,27 @@ RUN mkdir /opt/geo /opt/geometry \
     && echo '25d122eb8f5b880fd23c736fb6ea8018ee45c12237e00b8a86d14c653904999e  /opt/geo/DINOV3-LICENSE.md' | sha256sum -c - \
     && rm /tmp/geo.tgz /tmp/geometry.tgz \
     && python -c "from foundationgeo.model.v1 import FoundationGeo"
+
+FROM foundationgeo-base AS foundationgeo
 COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
 USER 1000:1000
 
 # Optional mixed-precision ViT engine. Keep TensorRT out of the PyTorch image.
-FROM unidepth-base AS unidepth-trt
+FROM geometry-base AS tensorrt-base
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --only-binary=:all: onnx==1.17.0 \
     && pip install --extra-index-url https://pypi.nvidia.com --only-binary=:all: --no-deps \
         tensorrt-cu12-bindings==10.13.3.9 tensorrt-cu12-libs==10.13.3.9 \
     && python -c "import torch, tensorrt_libs, tensorrt_bindings as trt; print(trt.__version__)"
+
+FROM tensorrt-base AS foundationgeo-trt
+COPY --from=foundationgeo-base /opt/geo /opt/geo
+COPY --from=foundationgeo-base /opt/geometry /opt/geometry
+COPY docker/camera/ros_entry.sh src/camera/*.py src/shared/*.py ./
+USER 1000:1000
+
+FROM tensorrt-base AS unidepth-trt
+ENV PYTHONPATH=/opt/UniDepth
+COPY --from=unidepth /opt/UniDepth /opt/UniDepth
 COPY --from=unidepth /opt/inference/ ./
 USER 1000:1000

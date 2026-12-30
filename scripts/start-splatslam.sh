@@ -11,7 +11,7 @@ Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the camera and SplatSLAM images and exit
   --fresh-build  Pull base images and rebuild both images without cached layers
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
-  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, depthmaster, pytorch, fp32, trt-fp32, trt-linear,
+  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, foundationgeo-trt, depthmaster, pytorch, fp32, trt-fp32, trt-linear,
                         trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
                         trt-half, trt-tuned-base or trt-tuned
   --calibrate-depth  Compare predicted depth with depth/ of a TUM format sequence and print
@@ -47,16 +47,17 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  Depth model cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk, fr1-room, fr2-desk or fr2-xyz
+  --sequence NAME   fr3-office (default), fr1-desk, fr1-desk2, fr1-room, fr2-desk or fr2-xyz
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
   --rgb-topic TOPIC  Live 640x480 RGB ROS 2 input instead of replay (implies --ros)
   --camera-info-topic TOPIC  Optional live sensor_msgs/CameraInfo
   --depth-topic TOPIC  Optional live aligned 16UC1 (mm) or 32FC1 (m) depth
+  --depth-scale auto  Reuse a matching saved calibration with fixed intrinsics
   --depth-scale N  Multiply predicted depth, or override metres per raw unit with --depth-topic
   --headless     Run without a display (default)
-  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph, foundationgeo or depthmaster
+  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -172,6 +173,14 @@ sequence=${sequence:-fr3-office}
 if [[ -n $info_topic || -n $depth_topic ]]; then
     [[ $sequence == live ]] || fail 'Camera inputs require --rgb-topic'
 fi
+camera_id=${SPLATSLAM_CAMERA_ID:-}
+if [[ -z $camera_id && $sequence == fr[123]-* ]]; then camera_id="tum-${sequence%%-*}"; fi
+if [[ $depth_scale == auto ]]; then
+    [[ -z $depth_topic && -n $intrinsics && -n $camera_id && $sequence != live ]] ||
+        fail 'Automatic depth scale needs replay with known intrinsics and a camera ID'
+    depth_scale=$(python3 "$ROOT_DIR/src/shared/depth_profiles.py" "$depth_cache" "$camera_id" "${backend:-trt-tuned-graph}" "$intrinsics")
+    echo "Loaded $camera_id depth scale $depth_scale" >&2
+fi
 if [[ -n $depth_scale ]]; then
     [[ $depth_scale =~ ^[0-9]*[.]?[0-9]+$ && $depth_scale =~ [1-9] ]] || fail 'Use --depth-scale with a positive decimal multiplier'
     if [[ -z $depth_topic ]]; then
@@ -273,7 +282,7 @@ else
 fi
 case "$backend" in
     ""|pytorch|fp32) ;;
-    foundationgeo|depthmaster)
+    foundationgeo|foundationgeo-trt|depthmaster)
         target=$backend
         if [[ $backend == depthmaster ]]; then depth_name=DepthMaster; else depth_name=FoundationGeo; fi
         [[ -z $depth_topic ]] || fail "$depth_name requires RGB input without a depth topic" ;;
@@ -281,8 +290,8 @@ case "$backend" in
     *) fail 'Unknown depth backend (see --help)' ;;
 esac
 if ((${#semantics[@]})); then
-    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo || $backend == depthmaster ) && -z $depth_topic ]] \
-        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph, foundationgeo or depthmaster'
+    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo || $backend == foundationgeo-trt || $backend == depthmaster ) && -z $depth_topic ]] \
+        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster'
     camera+=("--semantics")
     profile_args+=("--semantics")
 fi
@@ -375,7 +384,7 @@ fi
 if [[ $action == --calibrate-depth ]]; then
     # The only action that mounts sensor depth.
     [[ -s "$dataset/depth.txt" && -d "$dataset/depth" ]] || fail 'Depth calibration requires depth/ and depth.txt'
-    exec "${predict[@]}" -v "$dataset/depth:/data/depth:ro" -v "$dataset/depth.txt:/data/depth.txt:ro" \
+    exec "${predict[@]}" -e "SPLATSLAM_CAMERA_ID=$camera_id" -v "$dataset/depth:/data/depth:ro" -v "$dataset/depth.txt:/data/depth.txt:ro" \
         "$depth_image" --backend "$backend" "${camera[@]}" --calibrate-depth --frames 10 "${selection[@]}" 2>&1
 fi
 

@@ -42,9 +42,9 @@ while (($#)); do
         --depth-backend)
             case "${2:-}" in
                 trt-tuned-graph) depth_name=UniDepthV2 ;;
-                foundationgeo) depth_name=FoundationGeo ;;
+                foundationgeo|foundationgeo-trt) depth_name=FoundationGeo ;;
                 depthmaster) depth_name=DepthMaster ;;
-                *) fail 'Choose trt-tuned-graph, foundationgeo or depthmaster' ;;
+                *) fail 'Choose trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster' ;;
             esac
             backend=(--depth-backend "$2"); shift 2 ;;
         --tracking-steps|--stride)
@@ -72,10 +72,10 @@ Optionally supply --camera-info-topic and/or --depth-topic for registered
 640x480 RGB-D. With --depth-topic, --depth-scale sets the metres per raw unit.
 
 Optional settings
-  --sequence NAME      fr1-desk, fr1-room, fr2-desk, fr2-xyz or fr3-office
+  --sequence NAME      fr1-desk, fr1-desk2, fr1-room, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
-  --depth-backend NAME trt-tuned-graph (UniDepthV2, default), foundationgeo or depthmaster (experimental)
+  --depth-backend NAME trt-tuned-graph (UniDepthV2, default), foundationgeo, foundationgeo-trt or depthmaster (experimental)
   --semantics          Color persistent regions using the depth encoder (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
@@ -84,6 +84,7 @@ Optional settings
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
+  --depth-scale auto   Reuse a saved profile for this camera and backend
   --depth-scale N      Multiply predicted depth to correct its metric scale
   --stride N           Replay every Nth RGB image (default 1)
 HELP
@@ -239,7 +240,7 @@ fi
 # Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
 export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
 echo "Preparing Docker images and $depth_name ..."
-"${launcher[@]}" --check "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
+"${launcher[@]}" --check --sequence "$sequence" "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
 audit=(--stride "$stride")
 if ((${#ros[@]})) || [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     mkdir -p data

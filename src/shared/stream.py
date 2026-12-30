@@ -27,6 +27,7 @@ GEOMETRY_MODELS = {
         "DepthMaster", "MirrorLite ViT-L/14", "add341b64ae9f90372b6483b334ac496a18fe081", 1610
     ),
 }
+GEOMETRY_MODELS["foundationgeo-trt"] = GEOMETRY_MODELS["foundationgeo"]
 HEADER = struct.Struct("<4sdQQ5d")
 
 

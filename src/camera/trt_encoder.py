@@ -89,6 +89,11 @@ def compile_engine(trt, logger, encoder, shape, directory, profile):
     )
     blocks.cpu()
     torch.cuda.empty_cache()
+    build_plan(trt, logger, directory, profile == "tuned")
+
+
+def build_plan(trt, logger, directory, tuned):
+    onnx = directory / "blocks.onnx"
     builder = trt.Builder(logger)
     network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
     parser = trt.OnnxParser(network, logger)
@@ -97,7 +102,7 @@ def compile_engine(trt, logger, encoder, shape, directory, profile):
     config = builder.create_builder_config()
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 1 << 30)
     config.builder_optimization_level = 2
-    if profile == "tuned":
+    if tuned:
         config.builder_optimization_level = 5
         config.max_aux_streams = 0
         config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
@@ -108,7 +113,7 @@ def compile_engine(trt, logger, encoder, shape, directory, profile):
     config.clear_flag(trt.BuilderFlag.TF32)
     plan = builder.build_serialized_network(network, config)
     if plan is None:
-        raise RuntimeError("TensorRT failed to compile the UniDepthV2 encoder")
+        raise RuntimeError("TensorRT failed to compile the encoder")
     (directory / "blocks.plan").write_bytes(plan)
 
 
@@ -225,7 +230,7 @@ def enable_tensorrt(model, profile):
         shape,
     )
     key = hashlib.sha256(
-        (inspect.getsource(MixedBlocks) + inspect.getsource(compile_engine)).encode()
+        (inspect.getsource(MixedBlocks) + inspect.getsource(compile_engine) + inspect.getsource(build_plan)).encode()
         + repr(identity).encode()
     ).hexdigest()[:24]
     cache = Path(os.environ.get("XDG_CACHE_HOME", "/cache")) / "tensorrt"

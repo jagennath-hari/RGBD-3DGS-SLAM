@@ -35,6 +35,10 @@ class GeometryCamera:
                 self.layer = self.model.intermediate_layers.index(17)
                 self.model.head.register_forward_pre_hook(self._foundation_features)
         self.model.eval().cuda()
+        if backend == "foundationgeo-trt":
+            from trt_foundation import enable_foundation_trt
+
+            enable_foundation_trt(self.model, self.spec)
         self.features = None
         self.semantics = semantics
         if semantics:

@@ -114,7 +114,7 @@ def main(pipe):
     if args.semantics and (
         args.backend not in ("trt-tuned-graph", *GEOMETRY_MODELS) or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
     ):
-        parser.error("Semantic regions require predicted depth with trt-tuned-graph, foundationgeo or depthmaster")
+        parser.error("Semantic regions require predicted depth with trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster")
     if args.calibrate_depth:
         calibrate_depth(args)
         return
@@ -142,7 +142,7 @@ def predictions(stream, args, camera):
 
     import torch
 
-    if args.backend.startswith("trt-"):
+    if args.backend.startswith("trt-") or args.backend == "foundationgeo-trt":
         torch.cuda.set_stream(torch.cuda.Stream())
     use_graph = args.backend == "trt-tuned-graph"
     if args.backend in GEOMETRY_MODELS:
@@ -248,6 +248,17 @@ def calibrate_depth(args):
             scales.append(np.median(measured[valid] / depth[valid]))
     if not scales:
         raise ValueError("No RGB image has enough sensor depth within 30 ms")
+    camera_id = os.getenv("SPLATSLAM_CAMERA_ID")
+    if camera_id and len(scales) >= 3:
+        from depth_profiles import identity, save
+
+        key = identity(camera_id, args.backend, args.intrinsics)
+        stats = dict(images=len(scales), minimum=float(min(scales)), maximum=float(max(scales)),
+                     stride=args.stride, start=args.start, source="registered sensor depth")
+        save(os.getenv("XDG_CACHE_HOME", "/cache"), key, round(float(np.median(scales)), 3), stats)
+        print(f"Saved {camera_id} profile for {args.backend}. Reuse with --depth-scale auto")
+    elif camera_id:
+        print("Profile unchanged. At least three matched frames are needed for automatic reuse.")
     print(
         f"--depth-scale {np.median(scales):.3f} from {len(scales)} images, "
         f"{min(scales):.3f} to {max(scales):.3f}"

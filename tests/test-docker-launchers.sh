@@ -78,7 +78,7 @@ paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
 : > "$DOCKER_LOG"
-for backend in foundationgeo depthmaster; do
+for backend in foundationgeo foundationgeo-trt depthmaster; do
     "$launcher" "${paths[@]}" --depth-backend "$backend" --semantics
     check_launcher_option --target "$backend"
     check_launcher_option --backend "$backend"
@@ -135,7 +135,7 @@ grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
 if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
-for spec in 'fr1-desk freiburg1_desk' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
     mkdir -p "$seq/rgb" "$seq/depth"
