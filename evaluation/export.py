@@ -80,8 +80,9 @@ def export(run, dest, report):
             raise ValueError("Region IDs and Gaussian map do not match")
         # Older snapshots have only IDs, support and region prototypes.
         if "embedding" in regions or "feature_weight" in regions:
-            if (regions["embedding"].shape != (count, 64)
-                    or regions["feature_weight"].shape != (count,)):
+            if regions["embedding"].shape != (count, 64) or regions["feature_weight"].shape != (
+                count,
+            ):
                 raise ValueError("Feature memory and Gaussian map do not match")
         np.savez(dest / "regions.npz", **regions)
     return paths
@@ -166,9 +167,14 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     }
     result["ros2"] = report.get("ros2", False)
     for key in (
-        "depth_scale", "depth_token_budget", "revisit", "unidepth",
-        "foundationgeo-trt_peak_allocated_mib", "depthmaster_peak_allocated_mib",
-        "foundationgeo_peak_allocated_mib", "unidepth_peak_allocated_mib",
+        "depth_scale",
+        "depth_token_budget",
+        "revisit",
+        "unidepth",
+        "foundationgeo-trt_peak_allocated_mib",
+        "depthmaster_peak_allocated_mib",
+        "foundationgeo_peak_allocated_mib",
+        "unidepth_peak_allocated_mib",
     ):
         if key in report:
             result[key] = report[key]
@@ -291,7 +297,9 @@ def main():
         paths = export(args.run, dest, report)
         if args.all:
             data = Path(os.environ.get("SPLATSLAM_DATA_DIR", "/data"))
-            summary = evaluate(args.run, dest, data, report, paths, args.stride, stop=lambda: stopped)
+            summary = evaluate(
+                args.run, dest, data, report, paths, args.stride, stop=lambda: stopped
+            )
         else:
             summary = json.dumps(dict(frames=report["frames"], gaussians=report["gaussians"]))
         publish(dest, target)

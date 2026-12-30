@@ -64,9 +64,7 @@ class FeatureMemory:
         compatible = (features * current[labels]).sum(dim=1) >= 0.60
         # Cap individual votes so established Gaussians cannot dominate a group.
         weight = self.weight[indices].clamp_max(1) * compatible
-        sums = torch.zeros_like(current).index_add_(
-            0, labels, features * weight[:, None]
-        )
+        sums = torch.zeros_like(current).index_add_(0, labels, features * weight[:, None])
         return compatible.cpu().numpy(), normalize(sums, dim=1).cpu().numpy()
 
 
@@ -89,9 +87,7 @@ class RegionMapper(OnlineMapper):
         source = None if parents is None else parents.cpu().numpy()
         keep = keep.cpu().numpy()
         self.regions.resize(keep, added, source, split_count)
-        fresh = (
-            np.zeros(added, np.int32) if source is None else self.surface_ids[source]
-        )
+        fresh = np.zeros(added, np.int32) if source is None else self.surface_ids[source]
         self.surface_ids = np.concatenate((self.surface_ids[keep], fresh))
 
     @torch.no_grad()
@@ -109,9 +105,7 @@ class RegionMapper(OnlineMapper):
             for view, _ in self.window
             if id(view) in self.patch_views
         }
-        sums, mass = raster_features(
-            self.model, camera, self.near_plane, device_depth, patches
-        )
+        sums, mass = raster_features(self.model, camera, self.near_plane, device_depth, patches)
         accepted = self.memory.fuse(sums, mass)
         rows, groups, descriptors = associate_centers(
             self.model.means,
@@ -155,10 +149,7 @@ class RegionMapper(OnlineMapper):
                 self.refinements.append(result)
         current = consolidate(
             self.model.means.cpu().numpy(),
-            (self.model.features_dc * 0.28209479177387814 + 0.5)
-            .clamp(0, 1)
-            .cpu()
-            .numpy(),
+            (self.model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1).cpu().numpy(),
             self.memory.embedding.cpu().numpy(),
             self.regions.ids,
             self.regions.support,
@@ -166,9 +157,7 @@ class RegionMapper(OnlineMapper):
         )
         shared = (current > 0) & (self.surface_ids > 0)
         self.region_comparisons += int(shared.sum())
-        self.region_changes += int(
-            np.count_nonzero(shared & (self.surface_ids != current))
-        )
+        self.region_changes += int(np.count_nonzero(shared & (self.surface_ids != current)))
         self.surface_ids = current
         self.last_refresh = self.regions.updates
 
@@ -178,15 +167,11 @@ class RegionMapper(OnlineMapper):
         report["id_changes"] = self.region_changes
         report["id_comparisons"] = self.region_comparisons
         report["id_change_rate"] = (
-            self.region_changes / self.region_comparisons
-            if self.region_comparisons
-            else None
+            self.region_changes / self.region_comparisons if self.region_comparisons else None
         )
         report["contested"] = int(np.count_nonzero(self.regions.evidence))
         report["codebook_entries"] = len(self.regions.prototypes)
-        report["direct_regions"] = len(
-            np.unique(self.regions.ids[self.regions.ids > 0])
-        )
+        report["direct_regions"] = len(np.unique(self.regions.ids[self.regions.ids > 0]))
         report["direct_assigned"] = report["assigned"]
         report["regions"] = len(np.unique(self.surface_ids[self.surface_ids > 0]))
         report["assigned"] = int(np.count_nonzero(self.surface_ids))

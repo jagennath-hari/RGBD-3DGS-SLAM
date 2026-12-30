@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      developer-tools:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories:
+      - /docker/camera
+      - /docker/mapper
+      - /docker/viewer
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: nvidia/cuda
+        update-types: [version-update:semver-major, version-update:semver-minor]

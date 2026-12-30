@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 
-def estimate(rows, odom, offset=(0., 0.), interval=1.0):
+def estimate(rows, odom, offset=(0.0, 0.0), interval=1.0):
     """Compare independent segment displacements without using reference poses."""
     if not rows or not 0 < interval < float("inf"):
         raise ValueError("Need a nonempty trajectory and positive interval")
@@ -22,10 +22,12 @@ def estimate(rows, odom, offset=(0., 0.), interval=1.0):
         raise ValueError("Timestamps must be increasing")
     # Convert the wheel base position to the camera centre before resampling.
     dx, dy = offset
-    position = np.column_stack((
-        np.interp(times, stamps, x + dx * np.cos(yaw) - dy * np.sin(yaw)),
-        np.interp(times, stamps, y + dx * np.sin(yaw) + dy * np.cos(yaw)),
-    ))
+    position = np.column_stack(
+        (
+            np.interp(times, stamps, x + dx * np.cos(yaw) - dy * np.sin(yaw)),
+            np.interp(times, stamps, y + dx * np.sin(yaw) + dy * np.cos(yaw)),
+        )
+    )
     ratios = []
     i = np.searchsorted(times, stamps[0])
     while i < len(times):
@@ -35,9 +37,12 @@ def estimate(rows, odom, offset=(0., 0.), interval=1.0):
         lo, hi = np.searchsorted(stamps, [times[i], times[j]])
         wheel = np.linalg.norm(position[j] - position[i])
         visual = np.linalg.norm(xyz[j] - xyz[i])
-        if (wheel >= 0.1 and visual >= 0.05 and
-                np.max(np.diff(stamps[max(0, lo - 1):hi + 1])) <= 0.25 and
-                np.max(np.diff(times[i:j + 1])) <= 0.25):
+        if (
+            wheel >= 0.1
+            and visual >= 0.05
+            and np.max(np.diff(stamps[max(0, lo - 1) : hi + 1])) <= 0.25
+            and np.max(np.diff(times[i : j + 1])) <= 0.25
+        ):
             ratios.append(wheel / visual)
         i = j
     if len(ratios) < 5:
@@ -53,7 +58,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="Completed predicted-depth calibration run")
     parser.add_argument("wheel", type=Path, help="Whitespace columns timestamp_s x_m y_m yaw_rad")
-    parser.add_argument("--offset", nargs=2, type=float, default=(0., 0.), help="Camera x/y in base, metres")
+    parser.add_argument(
+        "--offset", nargs=2, type=float, default=(0.0, 0.0), help="Camera x/y in base, metres"
+    )
     args = parser.parse_args()
     metrics = json.loads((args.run / "metrics.json").read_text())
     if metrics["depth_backend"] == "sensor" or metrics.get("revisit"):

@@ -90,11 +90,7 @@ class NotebookRun:
             try:
                 for line in process.stdout:
                     out.write(line)
-                    if (
-                        preview
-                        and line.startswith("Mapping ")
-                        and preview.snapshot.is_file()
-                    ):
+                    if preview and line.startswith("Mapping ") and preview.snapshot.is_file():
                         try:
                             panel = preview.read()
                         except (
@@ -104,9 +100,7 @@ class NotebookRun:
                             KeyError,
                             TypeError,
                         ) as error:
-                            print(
-                                f"Preview unavailable ({error}). Continuing with text progress."
-                            )
+                            print(f"Preview unavailable ({error}). Continuing with text progress.")
                             preview = None
                         else:
                             if panel is not None:

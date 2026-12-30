@@ -109,13 +109,25 @@ class FeatureRasterChecks(unittest.TestCase):
         depth = torch.ones(1, 2)
         grid = torch.eye(64)[:2].reshape(1, 2, 64)
         opacity = [0.4, 0.7, 0.8]
-        z = [0.7, 1., 1.01]
-        xy = torch.tensor([[0., 0.], [0.3, 0.], [1., 0.]])
+        z = [0.7, 1.0, 1.01]
+        xy = torch.tensor([[0.0, 0.0], [0.3, 0.0], [1.0, 0.0]])
         sums, _ = self.accumulate(depth, grid, z, opacity, xy=xy)
-        projection = (1, 2, torch.arange(3, device="cuda"), torch.tensor([[0, 3]], device="cuda"),
-                      xy.cuda(), torch.tensor(z, device="cuda"), torch.tensor([[1., 0., 1.]] * 3, device="cuda"))
-        view = sample_view(projection, torch.tensor(opacity, device="cuda", requires_grad=True),
-                           depth.cuda(), grid.cuda(), torch.ones(3, device="cuda", dtype=torch.bool))
+        projection = (
+            1,
+            2,
+            torch.arange(3, device="cuda"),
+            torch.tensor([[0, 3]], device="cuda"),
+            xy.cuda(),
+            torch.tensor(z, device="cuda"),
+            torch.tensor([[1.0, 0.0, 1.0]] * 3, device="cuda"),
+        )
+        view = sample_view(
+            projection,
+            torch.tensor(opacity, device="cuda", requires_grad=True),
+            depth.cuda(),
+            grid.cuda(),
+            torch.ones(3, device="cuda", dtype=torch.bool),
+        )
         features = torch.eye(64, device="cuda")[:3].requires_grad_()
         image = view.render(features)
         torch.testing.assert_close(image[:, :3].cpu(), sums[:, :2].T)
@@ -128,7 +140,7 @@ class FeatureRasterChecks(unittest.TestCase):
 
         ids = torch.arange(40, device="cuda")
         weight = torch.ones(40, device="cuda")
-        initial = torch.tensor([[1., 0.]], device="cuda").repeat(40, 1)
+        initial = torch.tensor([[1.0, 0.0]], device="cuda").repeat(40, 1)
         target = torch.tensor([[0.8, 0.6]], device="cuda").repeat(40, 1)
         first = FeatureView(ids, ids, weight, target)
         last = FeatureView(ids[:-1], ids[:-1], weight[:-1], target[:-1])
@@ -148,11 +160,23 @@ class FeatureRasterChecks(unittest.TestCase):
 
         grid = torch.zeros(4, 4, 64, device="cuda")
         grid[..., 0] = 1
-        proj = (4, 4, torch.tensor([0], device="cuda"), torch.tensor([[0, 1]], device="cuda"),
-                torch.tensor([[1., 1.]], device="cuda"), torch.ones(1, device="cuda"),
-                torch.tensor([[.01, 0., .01]], device="cuda"))
-        view = sample_view(proj, torch.tensor([.8], device="cuda"), torch.ones((4, 4), device="cuda"),
-                           grid, torch.tensor([True], device="cuda"), adaptive=True)
+        proj = (
+            4,
+            4,
+            torch.tensor([0], device="cuda"),
+            torch.tensor([[0, 1]], device="cuda"),
+            torch.tensor([[1.0, 1.0]], device="cuda"),
+            torch.ones(1, device="cuda"),
+            torch.tensor([[0.01, 0.0, 0.01]], device="cuda"),
+        )
+        view = sample_view(
+            proj,
+            torch.tensor([0.8], device="cuda"),
+            torch.ones((4, 4), device="cuda"),
+            grid,
+            torch.tensor([True], device="cuda"),
+            adaptive=True,
+        )
         self.assertEqual(len(view.target), 4)
         torch.testing.assert_close(view.patch, torch.arange(4, device="cuda"))
         self.assertTrue((view.target[:, 0] == 1).all())

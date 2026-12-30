@@ -41,15 +41,11 @@ def _join_fragments(ids, support, features, nbr, cosine, contact, previous, colo
     center /= np.maximum(1e-6, np.linalg.norm(center, axis=1, keepdims=True))
     # Each border needs several independent pairs. One point touching a
     # different surface cannot bridge two objects, even with similar features.
-    row, col = np.where(
-        contact & (ids[:, None] > 0) & (ids[nbr] > 0) & (ids[:, None] != ids[nbr])
-    )
+    row, col = np.where(contact & (ids[:, None] > 0) & (ids[nbr] > 0) & (ids[:, None] != ids[nbr]))
     other = nbr[row, col]
     a, b = compact[row], compact[other]
     lo, hi = np.minimum(a, b), np.maximum(a, b)
-    pairs, group, count = np.unique(
-        lo * k + hi, return_inverse=True, return_counts=True
-    )
+    pairs, group, count = np.unique(lo * k + hi, return_inverse=True, return_counts=True)
     group = group.ravel()
     u, v = divmod(pairs, k)
     n = len(ids)
@@ -105,9 +101,7 @@ def _vote(labels, protected, nbr, weight, features, centers):
         mass = (votes * (candidate[:, None] == candidates)).sum(axis=1)
         distinct = candidate != winner
         better = distinct & (mass > best)
-        second = np.where(
-            better, best, np.where(distinct, np.maximum(second, mass), second)
-        )
+        second = np.where(better, best, np.where(distinct, np.maximum(second, mass), second))
         best[better] = mass[better]
         winner[better] = candidate[better]
     similarity = np.einsum("ij,ij->i", features[rows], centers[winner])
@@ -123,13 +117,9 @@ def consolidate(xyz, colors, features, ids, support, previous=None):
     if len(ids) < 3 or not ids.any():
         return ids.copy()
     nbr, cosine, contact, weight, close = _neighbors(xyz, colors, features)
-    merged = _join_fragments(
-        ids, support, features, nbr, cosine, contact, previous, colors
-    )
+    merged = _join_fragments(ids, support, features, nbr, cosine, contact, previous, colors)
     # Reserve compact index zero for unknown, even on a fully assigned map.
-    names, index, count = np.unique(
-        np.r_[0, merged], return_inverse=True, return_counts=True
-    )
+    names, index, count = np.unique(np.r_[0, merged], return_inverse=True, return_counts=True)
     labels = index.ravel()[1:].astype(np.int32)
     centers = np.zeros((len(names), features.shape[1]), np.float32)
     np.add.at(centers, labels, features)

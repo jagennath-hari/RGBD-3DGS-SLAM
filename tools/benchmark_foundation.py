@@ -8,8 +8,12 @@ from pathlib import Path
 import numpy as np
 
 
-DECODERS = {"foundationgeo": "reference", "encoder-only": "reference",
-            "fused-cuda": "cuda", "foundationgeo-trt": "trt"}
+DECODERS = {
+    "foundationgeo": "reference",
+    "encoder-only": "reference",
+    "fused-cuda": "cuda",
+    "foundationgeo-trt": "trt",
+}
 
 
 def compare(folder, baseline="foundationgeo", candidate="foundationgeo-trt"):
@@ -20,7 +24,11 @@ def compare(folder, baseline="foundationgeo", candidate="foundationgeo-trt"):
         first, second = [run["features"].astype(np.float32) for run in (a, b)]
     if x.shape != y.shape or first.shape != second.shape:
         raise ValueError("Different depth or feature dimensions")
-    if not all(np.isfinite(t).all() for t in (x, y, first, second)) or (x < 0).any() or (y < 0).any():
+    if (
+        not all(np.isfinite(t).all() for t in (x, y, first, second))
+        or (x < 0).any()
+        or (y < 0).any()
+    ):
         raise ValueError("Invalid depth or features")
     valid = (x > 0) & (y > 0)
     if not valid.any():
@@ -28,12 +36,17 @@ def compare(folder, baseline="foundationgeo", candidate="foundationgeo-trt"):
     delta = np.abs(x[valid] - y[valid])
     norm = np.linalg.norm(first, axis=-1) * np.linalg.norm(second, axis=-1)
     cosine = np.sum(first * second, axis=-1) / np.maximum(norm, 1e-8)
-    return dict(baseline=baseline, candidate=candidate, frames=len(x), depth_mae_m=float(delta.mean()),
-                depth_p95_m=float(np.percentile(delta, 95)),
-                depth_abs_rel=float((delta / x[valid]).mean()),
-                mask_disagreement=float(np.mean((x > 0) != (y > 0))),
-                feature_cosine=float(cosine.mean()),
-                feature_max_error=float(np.max(np.abs(first - second))))
+    return dict(
+        baseline=baseline,
+        candidate=candidate,
+        frames=len(x),
+        depth_mae_m=float(delta.mean()),
+        depth_p95_m=float(np.percentile(delta, 95)),
+        depth_abs_rel=float((delta / x[valid]).mean()),
+        mask_disagreement=float(np.mean((x > 0) != (y > 0))),
+        feature_cosine=float(cosine.mean()),
+        feature_max_error=float(np.max(np.abs(first - second))),
+    )
 
 
 def main():
@@ -81,17 +94,28 @@ def main():
         if len(stamps) != args.frames:
             raise ValueError("Insufficient RGB frames")
         free, total = torch.cuda.mem_get_info()
-        result = dict(frames=len(stamps), decoder=model.decoder,
-                      solver_fallbacks=model.graph.fallbacks if model.graph else 0,
-                      median_ms=float(np.median(elapsed)),
-                      p95_ms=float(np.percentile(elapsed, 95)),
-                      torch_peak_mib=torch.cuda.max_memory_allocated() / 2**20,
-                      device_used_mib=(total - free) / 2**20)
-        np.savez(args.out / (args.backend + ".npz"), stamps=stamps, K=k.cpu().numpy(),
-                 depth=depths, features=features)
+        result = dict(
+            frames=len(stamps),
+            decoder=model.decoder,
+            solver_fallbacks=model.graph.fallbacks if model.graph else 0,
+            median_ms=float(np.median(elapsed)),
+            p95_ms=float(np.percentile(elapsed, 95)),
+            torch_peak_mib=torch.cuda.max_memory_allocated() / 2**20,
+            device_used_mib=(total - free) / 2**20,
+        )
+        np.savez(
+            args.out / (args.backend + ".npz"),
+            stamps=stamps,
+            K=k.cpu().numpy(),
+            depth=depths,
+            features=features,
+        )
     print(result)
     label = args.backend
-    if label == "compare" and (args.baseline, args.candidate) != ("foundationgeo", "foundationgeo-trt"):
+    if label == "compare" and (args.baseline, args.candidate) != (
+        "foundationgeo",
+        "foundationgeo-trt",
+    ):
         label = f"compare-{args.baseline}-{args.candidate}"
     (args.out / (label + ".json")).write_text(json.dumps(result, indent=2))
 

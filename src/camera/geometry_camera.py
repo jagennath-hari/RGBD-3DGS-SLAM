@@ -13,13 +13,17 @@ class GeometryCamera:
         if backend not in DEPTH_BACKENDS:
             raise ValueError(f"Unknown depth backend {backend}")
         self.spec = FOUNDATIONGEO
-        path = hf_hub_download("mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=self.spec.revision)
+        path = hf_hub_download(
+            "mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=self.spec.revision
+        )
         self.model = FoundationGeo.from_pretrained(path).eval().cuda()
         backbone = self.model.backbone
         if semantics:
             from semantic_projection import PatchProjection
 
-            self.projection = PatchProjection(self.model.intermediate_layers, backbone.embed_dim, "cuda")
+            self.projection = PatchProjection(
+                self.model.intermediate_layers, backbone.embed_dim, "cuda"
+            )
             self.model.head.register_forward_pre_hook(self._foundation_features)
         if backend == "foundationgeo-trt":
             from trt_foundation import enable_foundation_trt
@@ -43,7 +47,9 @@ class GeometryCamera:
             except (OSError, RuntimeError) as error:
                 if decoder != "auto" or isinstance(error, torch.cuda.OutOfMemoryError):
                     raise
-                print(f"TensorRT decoder unavailable ({error}). Using fused CUDA decoder.", flush=True)
+                print(
+                    f"TensorRT decoder unavailable ({error}). Using fused CUDA decoder.", flush=True
+                )
             else:
                 self.decoder = "trt"
                 return
@@ -73,7 +79,10 @@ class GeometryCamera:
         self.features = None
         output = self.model.infer(
             image.to(device="cuda", dtype=torch.float32).div_(255).unsqueeze(0),
-            fov_x=fov, num_tokens=self.spec.tokens, use_fp16=True, apply_mask=False,
+            fov_x=fov,
+            num_tokens=self.spec.tokens,
+            use_fp16=True,
+            apply_mask=False,
         )
         depth = output["depth_metric"].float()  # The "depth" output is relative.
         valid = output["mask"] & torch.isfinite(depth) & (depth > 0)

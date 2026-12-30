@@ -15,9 +15,7 @@ class FeatureView:
 
     def render(self, embedding):
         image = self.target.new_zeros(self.target.shape)
-        return image.index_add(
-            0, self.patch, self.weight[:, None] * embedding[self.row]
-        )
+        return image.index_add(0, self.patch, self.weight[:, None] * embedding[self.row])
 
     def loss(self, embedding):
         image = self.render(embedding)
@@ -57,9 +55,7 @@ def sample_view(projection, opacity, depth, grid, known, *, adaptive=False):
         edge = torch.zeros_like(grid[..., 0], dtype=torch.bool)
         edge[:, 1:] = (grid[:, 1:] * grid[:, :-1]).sum(-1) < 0.75
         edge[1:] |= (grid[1:] * grid[:-1]).sum(-1) < 0.75
-        keep = torch.nn.functional.max_pool2d(
-            edge[None].float(), 3, stride=1, padding=1
-        )[0].bool()
+        keep = torch.nn.functional.max_pool2d(edge[None].float(), 3, stride=1, padding=1)[0].bool()
         keep[::2, ::2] = True
         pixel = pixel[keep.flatten()]
     y = ((2 * (pixel // gw) + 1) * h) // (2 * gh)
@@ -117,9 +113,7 @@ def _step(embedding, views):
     # Bound angular motion to approximately 3 degrees per step. A splat
     # visible in a single view cannot overwrite its previous descriptor.
     step = grad / grad.norm(dim=1, keepdim=True).clamp_min(1e-5)
-    proposal = torch.where(
-        shared[:, None], normalize(embedding - 0.05 * step, dim=1), embedding
-    )
+    proposal = torch.where(shared[:, None], normalize(embedding - 0.05 * step, dim=1), embedding)
     before, after = check.loss(embedding), check.loss(proposal)
     trial = 0.5 * (first.loss(proposal) + last.loss(proposal))
     accepted = bool((trial < loss) & (after < before))
@@ -143,7 +137,5 @@ def refine(embedding, views):
     if result["accepted"]:
         trial = _step(embedding, views)
         if trial["accepted"]:
-            result.update(
-                steps=2, fit_trial=trial["fit_trial"], check_trial=trial["check_trial"]
-            )
+            result.update(steps=2, fit_trial=trial["fit_trial"], check_trial=trial["check_trial"])
     return result

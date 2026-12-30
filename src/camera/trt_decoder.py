@@ -29,8 +29,11 @@ class Decoder(nn.Module):
         # FP16 grids used for the intermediate stages and the FP32 final grid.
         for i, (h, w) in enumerate(((35, 46), (70, 92), (140, 184), (561, 748))):
             uv = normalized_view_plane_uv(
-                width=w, height=h, aspect_ratio=748 / 561,
-                dtype=torch.float16 if i < 3 else torch.float32, device="cuda",
+                width=w,
+                height=h,
+                aspect_ratio=748 / 561,
+                dtype=torch.float16 if i < 3 else torch.float32,
+                device="cuda",
             )
             self.register_buffer(f"uv{i}", uv.permute(2, 0, 1)[None].contiguous().half())
         # Fuse the common 3x3 convolution and pack the four pointwise output
@@ -45,8 +48,10 @@ class Decoder(nn.Module):
         self.register_buffer("offset", torch.cat([b[2].bias for b in blocks]).half())
 
     def forward(self, *taps):
-        projected = [layer(x.transpose(1, 2).reshape(1, 1024, 35, 46))
-                     for layer, x in zip(self.projects, taps)]
+        projected = [
+            layer(x.transpose(1, 2).reshape(1, 1024, 35, 46))
+            for layer, x in zip(self.projects, taps)
+        ]
         x = torch.stack(projected).float().sum(0).half()
         for i, stage in enumerate(self.upsample):
             x = stage(torch.cat((x, getattr(self, f"uv{i}")), dim=1))
@@ -59,8 +64,14 @@ class Decoder(nn.Module):
 def compile_decoder(head, directory, trt, logger):
     module = Decoder(head).eval()
     taps = tuple(torch.zeros((1, 1610, 1024), device="cuda", dtype=torch.float16) for _ in range(4))
-    torch.onnx.export(module, taps, str(directory / "blocks.onnx"), opset_version=17,
-                      input_names=[f"tap{i}" for i in range(4)], output_names=["outputs"])
+    torch.onnx.export(
+        module,
+        taps,
+        str(directory / "blocks.onnx"),
+        opset_version=17,
+        input_names=[f"tap{i}" for i in range(4)],
+        output_names=["outputs"],
+    )
     del module, taps
     torch.cuda.empty_cache()
     build_plan(trt, logger, directory, tuned=True)
@@ -73,7 +84,11 @@ def _engine_path(camera, trt):
     stamp = (camera.spec, device, trt.__version__, torch.__version__)
     source = "".join(inspect.getsource(obj) for obj in (Decoder, compile_decoder, build_plan))
     key = hashlib.sha256((source + repr(stamp)).encode()).hexdigest()[:24]
-    return Path(os.environ.get("XDG_CACHE_HOME", "/cache")) / "tensorrt" / f"foundationgeo-decoder-{key}.plan"
+    return (
+        Path(os.environ.get("XDG_CACHE_HOME", "/cache"))
+        / "tensorrt"
+        / f"foundationgeo-decoder-{key}.plan"
+    )
 
 
 class _Runtime:
@@ -139,7 +154,10 @@ def install_decoder(camera):
                 compile_decoder(head, Path(tmp), trt, logger)
                 (Path(tmp) / "blocks.plan").replace(path)
     runtime = _Runtime(trt, logger, path)
-    print(f"Loaded {path.name} with {runtime.engine.device_memory_size_v2 / 2**20:.1f} MiB context", flush=True)
+    print(
+        f"Loaded {path.name} with {runtime.engine.device_memory_size_v2 / 2**20:.1f} MiB context",
+        flush=True,
+    )
     head.forward = runtime
     # Keep the existing module object and its hooks. Only the TensorRT engine
     # needs the decoder weights on the GPU after the context is ready.

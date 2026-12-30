@@ -22,9 +22,7 @@ def components(rgb, depth, grid, *, threshold=0.83):
     front = np.minimum(z[a], z[b])
     adjacent = (front > 0) & (np.abs(z[a] - z[b]) < 0.025 + 0.05 * front)
     join = adjacent & (similarity - 0.25 * contrast > threshold)
-    edges = csr_matrix(
-        (np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w)
-    )
+    edges = csr_matrix((np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w))
     count, labels = connected_components(edges, directed=False)
     sums = np.zeros((count, patches.shape[1]), np.float32)
     np.add.at(sums, labels, patches)
@@ -75,11 +73,7 @@ def project_visible(means, visible, pose, intrinsics, depth, labels):
         (2 * v + 1) * labels.shape[0] // (2 * h),
         (2 * u + 1) * labels.shape[1] // (2 * w),
     ]
-    valid = (
-        (match >= 0)
-        & (observed > 0)
-        & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
-    )
+    valid = (match >= 0) & (observed > 0) & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
     return rows[inside][valid], match[valid]
 
 
@@ -100,9 +94,7 @@ class RegionMap:
     def resize(self, keep, added, parents=None, split_count=0):
         # Parent indices refer to the old table, including retired split rows.
         def resized(values, *, discount=False):
-            extra = (
-                np.zeros(added, values.dtype) if parents is None else values[parents]
-            )
+            extra = np.zeros(added, values.dtype) if parents is None else values[parents]
             if discount:
                 children = extra[: 2 * split_count]
                 children[:] = (children + 1) // 2
@@ -133,9 +125,7 @@ class RegionMap:
         # Repeated observations of the SAME competitor must beat the incumbent.
         # Unrelated boundary fragments cannot jointly erase a stable identity.
         repeat = self.alternative[negative] == region
-        self.evidence[negative] = np.where(
-            repeat, np.minimum(8, self.evidence[negative] + 1), 1
-        )
+        self.evidence[negative] = np.where(repeat, np.minimum(8, self.evidence[negative] + 1), 1)
         self.alternative[negative] = region
         weaken = negative[repeat | (self.support[negative] <= 2)]
         self.support[weaken] -= 1

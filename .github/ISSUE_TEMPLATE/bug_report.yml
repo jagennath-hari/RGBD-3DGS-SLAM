@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a failure, incorrect result or performance regression.
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: What happened? Include the failing stage or frame if known.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the command or notebook cell and the dataset or camera inputs.
+      placeholder: ./run.sh --headless --sequence fr2-desk --motion-prior orb-pnp --stride 8
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Environment and diagnostics
+      description: |
+        Include the commit or notebook version, GPU and driver if relevant.
+        Share a short error excerpt or relevant report.json fields. Remove credentials,
+        public viewer links, personal paths and private camera data.

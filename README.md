@@ -93,7 +93,7 @@ automatically disables feature regions.
 ```
 
 [Datasets and calibration](docs/inputs.md) · [Evaluation](docs/splatslam-evaluation.md) ·
-[Documentation](docs/README.md) · [License](LICENSE)
+[Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
 ## Citation
 
