@@ -132,14 +132,14 @@ class ViewerTests(unittest.TestCase):
                     depth=depth, rendered_depth=depth, loss=0, depth_loss=0, fps=1,
                 )
                 (directory / "next.npz").replace(snapshot)
-            for name in ("report.json", "gaussians.ply", "other.txt"):
+            for name in ("report.json", "gaussians.ply", "regions.npz", "other.txt"):
                 (directory / name).write_text(name)
             viewer.finish(directory)
             self.assertFalse(viewer.reader.is_alive())
             self.assertIn("613 / 613", viewer.dashboard.status.content)
             self.assertIsNone(viewer.dashboard.reference)
             server.stop.assert_not_called()
-            for name in ("report.json", "gaussians.ply"):
+            for name in ("report.json", "gaussians.ply", "regions.npz"):
                 event = MagicMock()
                 callback = buttons[f"Download {name}"].on_click.call_args.args[0]
                 callback(event)

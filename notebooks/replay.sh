@@ -8,13 +8,14 @@ source scripts/docker-common.sh
 unset PYTHONHOME VIRTUAL_ENV SPLATSLAM_RGB_TOPIC SPLATSLAM_INFO_TOPIC SPLATSLAM_DEPTH_TOPIC
 export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 OMP_NUM_THREADS=4 MPLBACKEND=Agg
 export SPLATSLAM_LIVE_MAP=0 SPLATSLAM_ROS=0 SPLATSLAM_SEQUENCE=fr1-desk
-export SPLATSLAM_VALIDATION=1 FIXED_CAMERA=1 DEPTH_BACKEND=trt-tuned-graph
+export SPLATSLAM_VALIDATION=1 FIXED_CAMERA=1 DEPTH_BACKEND=foundationgeo-trt
+export XFEAT_DIR="$base/xfeat"
 export XDG_CACHE_HOME="$base/cache" TORCH_HOME="$base/cache/torch" HF_HOME="$base/cache/huggingface"
 export CUDA_VISIBLE_DEVICES=0
 RGBD_SLAM_REVISION=$(git describe --always --dirty --abbrev=40)
 SPLATSLAM_REVISION=$(git -C SplatSLAM rev-parse HEAD)
-UNIDEPTH_REVISION=$(git -C UniDepth rev-parse HEAD)
-export RGBD_SLAM_REVISION SPLATSLAM_REVISION UNIDEPTH_REVISION
+FOUNDATIONGEO_REVISION=$(git -C FoundationGeo rev-parse HEAD)
+export RGBD_SLAM_REVISION SPLATSLAM_REVISION FOUNDATIONGEO_REVISION
 
 folder=$(sequence_folder "$SPLATSLAM_SEQUENCE")
 mkdir -p "$base/data" "$base/input"
@@ -28,9 +29,9 @@ SPLATSLAM_TOTAL_FRAMES=$(awk 'NF && $1 !~ /^#/ {n++} END {print n+0}' "$data/rgb
 export SPLATSLAM_TOTAL_FRAMES
 
 camera() {
-    PYTHONPATH="$PWD/UniDepth:$PWD/src/shared" UNIDEPTH_DIR="$PWD/UniDepth" \
+    PYTHONPATH="$PWD/FoundationGeo:$base/geometry:$PWD/src/shared" \
         SPLATSLAM_RGB_DIR="$base/input" "$base/camera/bin/python" -u src/camera/predict.py \
-        --backend "$DEPTH_BACKEND" --fixed-camera "$@"
+        --backend "$DEPTH_BACKEND" --fixed-camera --semantics "$@"
 }
 mapper() {
     PATH="$base/mapper/bin:$PATH" PYTHONPATH="$PWD:$PWD/src/mapper:$PWD/src/shared:$PWD/SplatSLAM" \
@@ -46,13 +47,13 @@ stage_error() {
 }
 
 # Build TensorRT before the mapper occupies device memory.
-echo 'Preparing UniDepthV2 weights and the TensorRT engine ...'
+echo 'Preparing FoundationGeo weights and TensorRT engines ...'
 camera --check 2>&1 | progress check || stage_error check
-echo 'Mapping FR1 Desk with ORB + PnP and up to 60 Gaussian pose updates per frame ...'
+echo 'Mapping FR1 Desk with semantic regions, ORB + PnP, XFeat fallback and up to 60 pose updates ...'
 trap ':' INT
 {
     camera | SPLATSLAM_OUTPUT_DIR="$bundle" mapper src/mapper/experiment.py \
-        --profile splatslam-rgbd --motion-prior orb-pnp --exposure --local-ba \
+        --profile splatslam-rgbd --semantics --motion-prior orb-xfeat --exposure --local-ba \
         --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection
 } 2>&1 | progress replay || stage_error replay
 runs=("$bundle"/*-online-*)
