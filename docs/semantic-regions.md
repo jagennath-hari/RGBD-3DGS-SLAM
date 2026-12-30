@@ -107,9 +107,17 @@ replays. The feature changes do not feed into pose estimation.
    Update a matched prototype once per keyframe from its largest matching group.
 5. Preserve row identity through pruning. Clones inherit their parent's state.
    Split children get its ID and descriptor with half the feature weight and
-   half the support rounded up. Fresh observations start unknown. The feature
-   pass has no gradients and does not feed into tracking or map optimization.
-6. On the first keyframe, every six keyframes thereafter, after map corrections
+   half the support rounded up. Fresh observations start unknown.
+6. At each grouping pass with three recent keyframes, project the current
+   map into those cameras using their latest poses. Sample one ray per
+   patch center. Composite visible feature vectors front to back with
+   depth weighting. Require at least 32 reliable patch centers per view.
+   Take one bounded cosine-loss step using the first and last views. Only
+   descriptors visible in both can move. Keep the update if the fitting
+   loss and the middle view's loss both fall. Poses, opacity, color and
+   geometry stay frozen. The middle view already contributed to feature
+   fusion, so this check cannot establish accuracy on unseen images.
+7. On the first keyframe, every six keyframes thereafter, after map corrections
    and at the end, group adjacent fragments in 3D. Require contact at three
    or more separate Gaussian centers on each side and agreement with a common
    anchor. This limits merges through thin bridges. For weakly supported rows,
@@ -124,7 +132,7 @@ can produce a new ID. Grouping uses no class names or text prompts.
 Very small regions can disappear, especially with fewer than eight Gaussians.
 
 The two group scales follow the idea of [LangSplat's multiscale masks](https://github.com/minghanqin/LangSplat/blob/main/preprocess.py).
-We reuse the depth encoder and keep an online feature average. [Feature 3DGS](https://github.com/ShijieZhou-UCLA/feature-3dgs/blob/main/train.py)
+We reuse the depth encoder and refine the online feature average. [Feature 3DGS](https://github.com/ShijieZhou-UCLA/feature-3dgs/blob/main/train.py)
 and [LangSplatV2](https://github.com/ZhaoYujie2002/LangSplatV2/blob/main/train.py)
 train against rendered feature maps. Our local vote uses existing region prototypes
 and requires no offline training, learned codebook or additional model.
@@ -156,6 +164,11 @@ grouping changed the map. Median and mean keyframe times include periodic
 grouping passes. The mean captures their cost better. Use end-to-end FPS
 to include the feature projection and transfer cost.
 
+`feature_refinements` records each eligible trial. Compare `fit` with
+`fit_trial` and `check` with `check_trial` for cosine loss before and
+after each proposed step. Lower is better. Rejected proposals have
+`accepted` set to false and leave the feature memory unchanged.
+
 ## Checking fragmentation
 
 On three previously exported maps, we ran one grouping pass with no prior
@@ -177,6 +190,18 @@ stride 16, calibrated depth scale and loop closure processed 86 frames.
 The final map had 1,596 direct IDs and 363 grouped IDs. Semantic processing
 over 79 keyframes took 10.6 ms median, 44.2 ms mean and 196.9 ms at the
 95th percentile. The periodic CPU grouping pass can cause visible pauses.
+
+### Three-view refinement trial
+
+Repeating those Room settings with sampled feature rendering accepted
+13 of 15 proposals over 78 keyframes. Averaging across all trials and
+counting rejected steps as unchanged, the middle view's cosine loss fell
+from 0.2770 to 0.2727. Mean semantic time was 46.5 ms per keyframe and
+the median was 11.1 ms. The final map had 369 regions covering 76.7% of
+60,000 rows, compared with 363 regions and 77.7% in the previous replay.
+The two runs selected different keyframes. These results show a small
+improvement in feature agreement during refinement. Object boundary
+quality remains unverified.
 
 ## FR1 Desk experiments
 

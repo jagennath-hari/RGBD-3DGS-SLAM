@@ -100,3 +100,45 @@ class FeatureRasterChecks(unittest.TestCase):
                     torch.ones(17, 17), torch.ones(1, 1, 64), [1] * n, [0.75] * n, order=[]
                 )
                 self.assertFalse(sums.any() or weights.any())
+
+    def test_sampled_views_match_cuda_weights_and_feature_gradients(self):
+        from feature_views import sample_view
+
+        # Two rays share a tile. An inconsistent first surface still occludes
+        # the others, and the second ray starts with full transmittance.
+        depth = torch.ones(1, 2)
+        grid = torch.eye(64)[:2].reshape(1, 2, 64)
+        opacity = [0.4, 0.7, 0.8]
+        z = [0.7, 1., 1.01]
+        xy = torch.tensor([[0., 0.], [0.3, 0.], [1., 0.]])
+        sums, _ = self.accumulate(depth, grid, z, opacity, xy=xy)
+        projection = (1, 2, torch.arange(3, device="cuda"), torch.tensor([[0, 3]], device="cuda"),
+                      xy.cuda(), torch.tensor(z, device="cuda"), torch.tensor([[1., 0., 1.]] * 3, device="cuda"))
+        view = sample_view(projection, torch.tensor(opacity, device="cuda", requires_grad=True),
+                           depth.cuda(), grid.cuda(), torch.ones(3, device="cuda", dtype=torch.bool))
+        features = torch.eye(64, device="cuda")[:3].requires_grad_()
+        image = view.render(features)
+        torch.testing.assert_close(image[:, :3].cpu(), sums[:, :2].T)
+        image.backward(grid.flatten(0, 1).cuda())
+        torch.testing.assert_close(features.grad.cpu(), sums)
+        self.assertFalse(view.weight.requires_grad)
+
+    def test_third_view_veto_and_single_view_protection(self):
+        from feature_views import FeatureView, refine
+
+        ids = torch.arange(40, device="cuda")
+        weight = torch.ones(40, device="cuda")
+        initial = torch.tensor([[1., 0.]], device="cuda").repeat(40, 1)
+        target = torch.tensor([[0.8, 0.6]], device="cuda").repeat(40, 1)
+        first = FeatureView(ids, ids, weight, target)
+        last = FeatureView(ids[:-1], ids[:-1], weight[:-1], target[:-1])
+        veto = FeatureView(ids, ids, weight, initial.clone())
+        features = initial.clone()
+        self.assertFalse(refine(features, [first, veto, last])["accepted"])
+        torch.testing.assert_close(features, initial)
+        check = FeatureView(ids, ids, weight, target.clone())
+        self.assertTrue(refine(features, [first, check, last])["accepted"])
+        torch.testing.assert_close(features[-1], initial[-1])
+        torch.testing.assert_close(features.norm(dim=1), weight)
+        self.assertLess(check.loss(features), check.loss(initial))
+        self.assertIsNone(refine(features, [first, None, last]))

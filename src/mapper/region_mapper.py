@@ -5,7 +5,8 @@ import torch
 from torch.nn.functional import normalize
 
 from gaussian_splatting_slam.online import OnlineMapper
-from gaussian_splatting_slam.tracking_raster import raster_features
+from gaussian_splatting_slam.tracking_raster import _project_tiles, raster_features
+from feature_views import refine, sample_view
 from regions import RegionMap, project_visible, region_targets
 from surface_regions import REFRESH_INTERVAL, consolidate
 from stream import FEATURE_SHAPE
@@ -72,6 +73,8 @@ class RegionMapper(OnlineMapper):
         self.regions = RegionMap(len(points))
         self.surface_ids = np.zeros(len(points), np.int32)
         self.last_refresh = 0
+        self.patch_views = {}
+        self.refinements = []
         self.memory = FeatureMemory(len(points), self.model.means.device)
 
     def _resize(self, keep, additions, *, parents=None, split_count=0):
@@ -88,6 +91,10 @@ class RegionMapper(OnlineMapper):
     def observe_regions(self, camera, pose, intrinsics, rgb, depth, grid, device_depth):
         labels, proposals, targets = region_targets(rgb, depth, grid)
         patches = torch.tensor(targets, device=device_depth.device, dtype=torch.float32)
+        # Retain targets only for cameras in the bounded mapper window.
+        self.patch_views[id(camera)] = patches
+        self.patch_views = {id(view): self.patch_views[id(view)] for view, _ in self.window
+                            if id(view) in self.patch_views}
         sums, mass = raster_features(self.model, camera, self.near_plane, device_depth, patches)
         accepted = self.memory.fuse(sums, mass)
         rows, groups = project_visible(
@@ -103,6 +110,19 @@ class RegionMapper(OnlineMapper):
         # undone on a later refresh without destroying past feature evidence.
         if not force and self.last_refresh and self.regions.updates - self.last_refresh < REFRESH_INTERVAL:
             return
+        if len(self.window) >= 3 and self.last_refresh != self.regions.updates:
+            views = []
+            for camera, batch in list(self.window)[-3:]:
+                grid = self.patch_views.get(id(camera))
+                if grid is not None:
+                    views.append(sample_view(
+                        _project_tiles(self.model, camera, self.near_plane),
+                        self.model.opacities.sigmoid(), batch["depth_image"][..., 0],
+                        grid, self.memory.weight > 0,
+                    ))
+            result = refine(self.memory.embedding, views)
+            if result is not None:
+                self.refinements.append(result)
         self.surface_ids = consolidate(
             self.model.means.cpu().numpy(),
             (self.model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1).cpu().numpy(),
@@ -113,6 +133,7 @@ class RegionMapper(OnlineMapper):
 
     def region_summary(self):
         report = self.regions.summary()
+        report["feature_refinements"] = self.refinements
         report["direct_regions"] = report["regions"]
         report["direct_assigned"] = report["assigned"]
         report["regions"] = len(np.unique(self.surface_ids[self.surface_ids > 0]))
