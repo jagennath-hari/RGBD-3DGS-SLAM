@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 import torch
 
-from region_mapper import FeatureMemory, RegionMapper
-from regions import RegionMap
+from semantics.region_mapper import FeatureMemory, RegionMapper
+from semantics.regions import RegionMap
 
 
 class FeatureMemoryChecks(unittest.TestCase):
@@ -77,7 +77,7 @@ class FeatureMemoryChecks(unittest.TestCase):
         torch.testing.assert_close(state["descriptors"], expected[None])
 
     def test_patch_graph_two_scales_and_long_chain(self):
-        from patch_groups import connected
+        from semantics.patch_groups import connected
 
         a = torch.arange(1609, device="cuda")
         join = torch.ones((2, len(a)), dtype=torch.bool, device="cuda")
@@ -88,7 +88,7 @@ class FeatureMemoryChecks(unittest.TestCase):
         self.assertTrue((roots[1, 801:] == 801).all())
 
     def test_guided_subcells_respect_depth_and_color_edges(self):
-        from patch_groups import group_patches
+        from semantics.patch_groups import group_patches
 
         rgb = torch.zeros(16, 24, 3, device="cuda", dtype=torch.uint8)
         grid = torch.zeros(4, 6, 64, device="cuda")

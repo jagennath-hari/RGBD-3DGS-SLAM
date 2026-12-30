@@ -42,7 +42,7 @@ Usage: scripts/start-splatslam.sh [options]
   --steps N      Legacy total mapping budget for a limited --frames run
   --depth-cache DIR  Depth model cache (default .cache/docker/)
   --gpu N        Host GPU index (default 0)
-  --sequence NAME   fr3-office (default), fr1-desk, fr1-desk2, fr1-room, fr2-desk or fr2-xyz
+  --sequence NAME   TUM dataset (default fr3-office, see list below)
   --sequence-dir DIR   Custom 640x480 RGB sequence with rgb.txt and rgb/
   --data DIR     Parent of datasets (default data/, auto-downloads TUM)
   --ros          Publish images, camera, TF, path, odometry, points and metrics via ROS 2
@@ -52,11 +52,12 @@ Usage: scripts/start-splatslam.sh [options]
   --depth-scale auto  Reuse a matching saved calibration with fixed intrinsics
   --depth-scale N  Multiply predicted depth, or override metres per raw unit with --depth-topic
   --headless     Run without a display (default)
-  --semantics    Feature regions with splatslam-rgbd and predicted depth
+  --no-semantics Disable feature regions (on for splatslam-rgbd with predicted depth)
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
 HELP
+    sequence_help
 }
 
 action=train
@@ -74,7 +75,7 @@ depth_topic=
 depth_scale=
 scaling=()
 prior=()
-semantics=()
+semantics=auto
 revisit=()
 rotation=()
 seed_spacing=8
@@ -99,7 +100,8 @@ while (($#)); do
         --fresh-build) build_flags=(--pull --no-cache); shift ;;
         --ros) ros=1; shift ;;
         --headless) shift ;;
-        --semantics) semantics=(--semantics); shift ;;
+        --semantics) semantics=on; shift ;;
+        --no-semantics) semantics=off; shift ;;
         --camera-info-topic|--depth-topic|--depth-scale)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
@@ -210,7 +212,7 @@ if ((ros)); then
     [[ $ROS_DOMAIN_ID =~ ^(0|[1-9][0-9]?)$ || $ROS_DOMAIN_ID =~ ^(1[0-9]{2}|2[0-2][0-9]|23[0-2])$ ]] || fail 'ROS_DOMAIN_ID must be 0 to 232'
     profile=${profile:-splatslam-rgbd}
 fi
-if ((${#semantics[@]})); then profile=${profile:-splatslam-rgbd}; fi
+if [[ $semantics == on ]]; then profile=${profile:-splatslam-rgbd}; fi
 profile=${profile:-splatslam}
 # Normalize historical CLI spellings before building either container command.
 case "$profile" in
@@ -265,11 +267,14 @@ case "$backend" in
     foundationgeo|foundationgeo-trt) ;;
     *) fail 'Choose foundationgeo-trt or foundationgeo' ;;
 esac
-if ((${#semantics[@]})); then
-    [[ $profile == splatslam-rgbd && -z $depth_topic ]] \
-        || fail 'Semantic regions require splatslam-rgbd and predicted depth'
-    camera+=("--semantics")
-    profile_args+=("--semantics")
+# Both ends of the frame stream must agree on whether it carries features.
+if [[ $profile == splatslam-rgbd && -z $depth_topic && $action != --calibrate-depth ]]; then
+    if [[ $semantics != off ]]; then
+        camera+=(--semantics)
+        profile_args+=(--semantics)
+    fi
+elif [[ $semantics == on ]]; then
+    fail 'Semantic regions require splatslam-rgbd mapping and predicted depth'
 fi
 depth_revision=
 if [[ -n $info_topic && -n $depth_topic ]]; then

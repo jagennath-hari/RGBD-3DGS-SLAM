@@ -4,8 +4,8 @@ import unittest
 
 import numpy as np
 
-from src.mapper.regions import region_targets
-from src.mapper.surface_regions import consolidate
+from src.mapper.semantics.regions import region_targets
+from src.mapper.semantics.surface_regions import consolidate
 
 
 class SurfaceRegionChecks(unittest.TestCase):

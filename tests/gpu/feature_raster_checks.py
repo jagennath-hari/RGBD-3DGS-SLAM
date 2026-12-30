@@ -102,7 +102,7 @@ class FeatureRasterChecks(unittest.TestCase):
                 self.assertFalse(sums.any() or weights.any())
 
     def test_sampled_views_match_cuda_weights_and_feature_gradients(self):
-        from feature_views import sample_view
+        from semantics.feature_views import sample_view
 
         # Two rays share a tile. An inconsistent first surface still occludes
         # the others, and the second ray starts with full transmittance.
@@ -124,7 +124,7 @@ class FeatureRasterChecks(unittest.TestCase):
         self.assertFalse(view.weight.requires_grad)
 
     def test_third_view_veto_and_single_view_protection(self):
-        from feature_views import FeatureView, refine
+        from semantics.feature_views import FeatureView, refine
 
         ids = torch.arange(40, device="cuda")
         weight = torch.ones(40, device="cuda")
@@ -144,7 +144,7 @@ class FeatureRasterChecks(unittest.TestCase):
         self.assertIsNone(refine(features, [first, None, last]))
 
     def test_adaptive_rays_index_only_selected_patches(self):
-        from feature_views import sample_view
+        from semantics.feature_views import sample_view
 
         grid = torch.zeros(4, 4, 64, device="cuda")
         grid[..., 0] = 1

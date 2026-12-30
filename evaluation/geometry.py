@@ -25,8 +25,12 @@ CAMERAS = {
     ),
     "fr3-office": ((535.4, 539.2, 320.1, 247.6), None),
 }
-CAMERAS["fr1-desk2"] = CAMERAS["fr1-room"] = CAMERAS["fr1-desk"]
-CAMERAS["fr2-desk"] = CAMERAS["fr2-xyz"]
+for family, sequences in (
+    ("fr1-desk", ("fr1-desk2", "fr1-room", "fr1-plant", "fr1-360", "fr1-teddy")),
+    ("fr2-xyz", ("fr2-desk", "fr2-coke", "fr2-flowerbouquet")),
+    ("fr3-office", ("fr3-teddy", "fr3-walking-xyz", "fr3-large-cabinet")),
+):
+    CAMERAS.update(dict.fromkeys(sequences, CAMERAS[family]))
 DEPTH_SCALE = 5000.0
 TIME_LIMIT = 0.010
 GRID = 4

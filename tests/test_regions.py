@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from src.mapper.regions import RegionMap, components, project_visible
+from src.mapper.semantics.regions import RegionMap, components, project_visible
 from src.shared.stream import FEATURE_SHAPE, HEIGHT, WIDTH, finish, read_frame, write_frame
 
 

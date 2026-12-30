@@ -6,10 +6,10 @@ from torch.nn.functional import normalize
 
 from gaussian_splatting_slam.online import OnlineMapper
 from gaussian_splatting_slam.tracking_raster import _project_tiles, raster_features
-from feature_views import refine, sample_view, select_views
-from regions import RegionMap
-from patch_groups import associate_centers, group_patches
-from surface_regions import REFRESH_INTERVAL, consolidate
+from .feature_views import refine, sample_view, select_views
+from .regions import RegionMap
+from .patch_groups import associate_centers, group_patches
+from .surface_regions import REFRESH_INTERVAL, consolidate
 from stream import FEATURE_SHAPE
 
 

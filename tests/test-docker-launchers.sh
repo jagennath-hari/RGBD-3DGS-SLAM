@@ -78,8 +78,11 @@ paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
 : > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --no-semantics
+if grep -Eq '^--(no-)?semantics$' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
 for backend in foundationgeo foundationgeo-trt; do
-    "$launcher" "${paths[@]}" --depth-backend "$backend" --semantics
+    "$launcher" "${paths[@]}" --depth-backend "$backend" --profile splatslam-rgbd
     check_launcher_option --target "$backend"
     check_launcher_option --backend "$backend"
     grep -Fxq "DEPTH_BACKEND=$backend" "$DOCKER_LOG"
@@ -108,6 +111,7 @@ done
 # ROS input must not mount any dataset, even if --data is supplied.
 ROS_DOMAIN_ID=57 "$launcher" "${paths[@]}" --rgb-topic /camera/color --frames 12 --motion-prior smooth
 check_launcher_option --motion-prior smooth
+[[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 for arg in SPLATSLAM_SEQUENCE=live SPLATSLAM_RGB_TOPIC=/camera/color splatslam-rgbd ros_output.py; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
@@ -119,6 +123,11 @@ if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1
 : > "$DOCKER_LOG"
 for topic in --depth-topic --camera-info-topic; do
     "$launcher" "${paths[@]}" --rgb-topic /rgb "$topic" /sensor
+    if [[ $topic == --depth-topic ]]; then
+        if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
+    else
+        [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
+    fi
     grep -Fxq foundationgeo-trt "$DOCKER_LOG"
     grep -Eq '^SPLATSLAM_(DEPTH|INFO)_TOPIC=/sensor$' "$DOCKER_LOG"
     : > "$DOCKER_LOG"
@@ -128,14 +137,17 @@ for arg in sensor SPLATSLAM_INFO_TOPIC=/info SPLATSLAM_DEPTH_TOPIC=/depth SPLATS
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc -- --gpus "$DOCKER_LOG") == 1 ]]
-if grep -Eq ':/data|groundtruth|foundationgeo|--depth-scale' "$DOCKER_LOG"; then exit 1; fi
+if grep -Eq ':/data|groundtruth|foundationgeo|--depth-scale|--semantics' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
 if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
-for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household' \
+    'fr1-plant freiburg1_plant' 'fr1-360 freiburg1_360' 'fr1-teddy freiburg1_teddy' \
+    'fr2-coke freiburg2_coke' 'fr2-flowerbouquet freiburg2_flowerbouquet' \
+    'fr3-walking-xyz freiburg3_walking_xyz' 'fr3-large-cabinet freiburg3_large_cabinet' 'fr3-teddy freiburg3_teddy'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
     mkdir -p "$seq/rgb" "$seq/depth"
@@ -216,7 +228,7 @@ if grep -Eq ':/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
-calibrate=(--calibrate-depth --intrinsics "500,500,320,240")
+calibrate=(--profile splatslam-rgbd --calibrate-depth --intrinsics "500,500,320,240")
 if "$launcher" "${paths[@]}" "${calibrate[@]}" 2>/dev/null; then exit 1; fi
 : > "$DOCKER_LOG"
 echo index > "$scene/depth.txt"
@@ -228,7 +240,7 @@ done
 check_launcher_option --frames 10
 check_launcher_option --stride 16
 [[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
-if grep -Eq 'experiment.py|groundtruth' "$DOCKER_LOG"; then exit 1; fi
+if grep -Eq 'experiment.py|groundtruth|--semantics' "$DOCKER_LOG"; then exit 1; fi
 rm -- "$scene/depth.txt"
 : > "$DOCKER_LOG"
 run="$work/out/saved"

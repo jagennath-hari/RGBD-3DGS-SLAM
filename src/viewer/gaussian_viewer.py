@@ -267,7 +267,7 @@ class NotebookViewer:
         status = self.dashboard.status
         directory = Path(evaluation_dir) if evaluation_dir is not None else None
         if directory is not None:
-            for filename in ("report.json", "gaussians.ply"):
+            for filename in ("report.json", "gaussians.ply", "regions.npz"):
                 path = directory / filename
                 if path.is_file():
                     self._download(path)

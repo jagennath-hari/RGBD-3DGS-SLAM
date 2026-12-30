@@ -300,7 +300,7 @@ esac
                 (root / "complete").touch()
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend)
                 subprocess.run(
-                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
+                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend],
                     cwd=root, env=env, check=True, capture_output=True, timeout=8,
                 )
                 self.assertTrue((root / "FoundationGeo/foundationgeo/model/v1.py").is_file())
@@ -308,6 +308,11 @@ esac
                 args = (root / "mapper-args").read_text().split()
                 self.assertIn(f"DEPTH_BACKEND={backend}", args)
                 self.assertIn("--semantics", args)
+                subprocess.run(
+                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--no-semantics"],
+                    cwd=root, env=env, check=True, capture_output=True, timeout=8,
+                )
+                self.assertNotIn("--semantics", (root / "mapper-args").read_text().split())
 
     def test_orb_step_limit_and_sparse_selection(self):
         with tempfile.TemporaryDirectory() as directory:
