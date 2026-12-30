@@ -195,5 +195,8 @@ displacements, rejects gaps and stationary intervals, checks the median
 absolute deviation and prints a multiplier for the next run. It accounts
 for any scale already applied. It assumes planar motion, a rigid camera,
 synchronized clocks and reliable wheel scale. Persistent wheel slip can
-bias it. It has only been tested on synthetic wheel data. TUM FR1 provides
+bias it. On the four TUM Pioneer sequences, one frame in 8 and gaps between
+frames allowed up to 0.5 s, it reports an unreliable scale: the scale changes
+within each of them. For those, pass the odometry to the tracker with
+[`--wheels`](inputs.md#wheel-odometry). TUM FR1 provides
 no wheel odometry. No IMU integration or live wheel fusion is enabled.

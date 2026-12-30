@@ -19,6 +19,7 @@ from PIL import Image
 from options import parse_args
 from scene import MapTracker
 from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
+from wheels import WheelOdometry
 
 
 def evaluate_depth(outputs, batch, run):
@@ -142,6 +143,7 @@ def train(args, run, report, output):
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
         hold_pnp=args.revisit,
+        wheels=WheelOdometry(args.wheels, args.wheel_offset) if args.wheels else None,
     )
     places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
@@ -158,6 +160,7 @@ def train(args, run, report, output):
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
         revisit=args.revisit,
+        wheel_odometry=bool(args.wheels),
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
         adaptive_seeds=mapper.adaptive_seeds,
