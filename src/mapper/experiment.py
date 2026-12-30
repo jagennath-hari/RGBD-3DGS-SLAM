@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 
 from scene import MapTracker
-from stream import WEIGHTS, ReplayInterrupted, read_frame, valid_count
+from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
 
 
 def evaluate_depth(outputs, batch, run):
@@ -37,7 +37,9 @@ def evaluate_depth(outputs, batch, run):
     Image.fromarray((pair[..., 0].clamp(0, 5) * 51).byte().cpu().numpy()).save(
         run / "last-frame-depth.png"
     )
-    source = "sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else "unidepth"
+    source = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
+    if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
+        source = "sensor"
     return {
         f"{source}_agreement_rmse_m": residual.square().mean().sqrt().item(),
         f"{source}_agreement_mae_m": residual.abs().mean().item(),
@@ -46,23 +48,17 @@ def evaluate_depth(outputs, batch, run):
     }
 
 
-def save_map(mapper, entry, run):
+def save_map(mapper, entry, run, pose):
     # Publish each completed update atomically so a reader never sees a partial map.
     temporary = run / "map.tmp"
     torch.save(
         {
             "model": mapper.model.state_dict(),
+            **({"regions": mapper.region_state()} if hasattr(mapper, "regions") else {}),
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
             "timestamp": entry["timestamp"],
-            "world_from_cv": next(
-                (
-                    update["world_from_cv"]
-                    for update in entry.get("keyframe_updates", ())
-                    if update["index"] == entry["index"] and "world_from_cv" in update
-                ),
-                entry["world_from_cv"],
-            ),
+            "world_from_cv": pose,
         },
         temporary,
     )
@@ -95,14 +91,34 @@ def mapping_progress(processed, total, gaussians, start):
 
 
 def train(args, run, report, output):
+    backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
+    depth_name = FOUNDATIONGEO.name
+    peak_key = f"{backend}_peak_allocated_mib"
     from gaussian_splatting_slam.online import OnlineMapper
 
+    mapper_class = OnlineMapper
+    if args.semantics:
+        from region_mapper import RegionMapper
+
+        mapper_class = RegionMapper
+    region_times = []
     random.seed(42)
     np.random.seed(42)
     torch.manual_seed(42)
     keyframe_mode = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
-    mapper = OnlineMapper(
+    if args.revisit:
+        from places import OwnedMapper, PlaceMemory
+
+        if args.semantics:
+            # Both cooperative _resize implementations follow the same survivor/parent rows.
+            class OwnedRegionMapper(RegionMapper, OwnedMapper):
+                pass
+
+            mapper_class = OwnedRegionMapper
+        else:
+            mapper_class = OwnedMapper
+    mapper = mapper_class(
         keyframe_mode=keyframe_mode,
         keyframe_steps=extra,
         joint_window=args.joint_window,
@@ -125,7 +141,9 @@ def train(args, run, report, output):
         stable_projection=args.stable_projection,
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
+        hold_pnp=args.revisit,
     )
+    places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
@@ -139,6 +157,7 @@ def train(args, run, report, output):
         motion_prior=bool(tracker.motion_prior),
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
+        revisit=args.revisit,
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
         adaptive_seeds=mapper.adaptive_seeds,
@@ -154,14 +173,17 @@ def train(args, run, report, output):
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
         stride=args.stride,
-        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or "UniDepthV2 vitl14",
-        depth_backend=os.environ.get("DEPTH_BACKEND", "pytorch"),
-        weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
+        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or (
+            f"{depth_name} {FOUNDATIONGEO.encoder}"
+        ),
+        depth_backend=backend,
+        weights=FOUNDATIONGEO.revision if backend != "sensor" else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
+        or (os.environ.get("SPLATSLAM_INTRINSICS") and "Supplied fixed calibration")
         or (
-            "UniDepthV2 fixed from first up to 5 frames"
+            f"{depth_name} fixed from first up to 5 frames"
             if os.environ.get("FIXED_CAMERA") == "1"
-            else "UniDepthV2 per-frame"
+            else f"{depth_name} per-frame"
         ),
         pose_source="3DGS RGB-D raster tracking",
         tracking_renderer="gsplat projection + SplatSLAM RGB-D CUDA",
@@ -169,9 +191,13 @@ def train(args, run, report, output):
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
     )
+    if backend != "sensor":
+        report["depth_token_budget"] = FOUNDATIONGEO.tokens
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         report["depth_backend"] = "sensor"
         report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
+    elif os.environ.get("SPLATSLAM_DEPTH_SCALE"):
+        report["depth_scale"] = float(os.environ["SPLATSLAM_DEPTH_SCALE"])
     total_frames = 0
     if os.environ.get("SPLATSLAM_VALIDATION") == "1":
         total_frames = int(os.environ.get("SPLATSLAM_TOTAL_FRAMES", "0"))
@@ -188,21 +214,19 @@ def train(args, run, report, output):
         while True:
             before = time.perf_counter()
             try:
-                packet = read_frame(sys.stdin.buffer)
+                packet = read_frame(sys.stdin.buffer, semantics=args.semantics)
             except ReplayInterrupted:
                 interrupted = True
                 break
             if packet is None:
                 break
-            stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms = packet
+            stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms, *grids = packet
             received = time.perf_counter()
             batch = dict(
                 image=torch.from_numpy(rgb).cuda(),
                 depth_image=torch.from_numpy(depth).cuda()[..., None],
             )
-            camera, stats = tracker.update(
-                mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth)
-            )
+            camera, stats = tracker.update(mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth))
             pose = tracker.pose.tolist()
             tracked = time.perf_counter()
             if args.steps:
@@ -224,9 +248,23 @@ def train(args, run, report, output):
                 # current camera to the next track, including motion history.
                 axes = tracker.pose.new_tensor([1, -1, -1, 1])
                 tracker.pose[:3].copy_(camera.camera_to_worlds[0] * axes)
+            if args.semantics and entry["keyframe"]:
+                begin_regions = time.perf_counter()
+                mapper.observe_regions(
+                    camera, tracker.pose, intrinsics, batch["image"], grids[0], batch["depth_image"][..., 0]
+                )
+                region_ms = (time.perf_counter() - begin_regions) * 1000
+            if places:
+                entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
+            if args.semantics and (entry["keyframe"] or i + 1 == total_frames):
+                begin_cleanup = time.perf_counter()
+                mapper.refresh_regions(force="corrections" in entry or i + 1 == total_frames)
+                if entry["keyframe"]:
+                    entry["region_ms"] = region_ms + (time.perf_counter() - begin_cleanup) * 1000
+                    region_times.append(entry["region_ms"])
             mapped = time.perf_counter()
             if i % 50 == 0:
-                save_map(mapper, entry, run)
+                save_map(mapper, entry, run, tracker.pose.tolist())
             timing = [
                 inference_ms,
                 (received - before) * 1000,
@@ -244,7 +282,7 @@ def train(args, run, report, output):
             log.flush()
             free, total = torch.cuda.mem_get_info()
             peak = max(peak, inference_used, total - free)
-            report["unidepth_peak_allocated_mib"] = allocated / 2**20
+            report[peak_key] = allocated / 2**20
             progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
             if live_view or (preview and progress_due):
                 try:
@@ -261,6 +299,7 @@ def train(args, run, report, output):
                         tracker.near_plane,
                         preview=preview,
                         preview_splats=preview_splats,
+                        region_ids=mapper.surface_ids if args.semantics else None,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)
@@ -279,7 +318,9 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
-    save_map(mapper, entry, run)
+    if args.semantics and i != total_frames:
+        mapper.refresh_regions(force=True)
+    save_map(mapper, entry, run, tracker.pose.tolist())
     report.update(
         frames=i,
         interrupted=interrupted,
@@ -289,6 +330,13 @@ def train(args, run, report, output):
     )
     if keyframe_mode:
         report["keyframes"] = mapper.keyframes
+    if args.semantics:
+        report["semantics"] = mapper.region_summary()
+        report["semantics"]["encoder"] = f"{depth_name} {FOUNDATIONGEO.encoder} layers 5/12/18/24"
+        report["semantics"]["projection"] = "fixed random 64D"
+        report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
+        report["semantics"]["mean_keyframe_ms"] = float(np.mean(region_times))
+        report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
     report["median_ms"] = dict(
         zip(
             ["inference", "wait", "tracking", "mapping"],
@@ -303,6 +351,7 @@ def train(args, run, report, output):
 def main(output=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--semantics", action="store_true")
     parser.add_argument(
         "--profile",
         choices=["splatslam", "splatslam-keyframes", "splatslam-window", "splatslam-rgbd"],
@@ -317,8 +366,10 @@ def main(output=None):
     parser.add_argument("--stable-projection", action="store_true")
     parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
     parser.add_argument(
-        "--motion-prior", choices=["last", "smooth", "regularized", "raster", "orb-pnp"]
+        "--motion-prior",
+        choices=["last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
     )
+    parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
@@ -331,6 +382,8 @@ def main(output=None):
     args = parser.parse_args()
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
+    if args.semantics and not args.rgbd_preset:
+        parser.error("Semantic regions require splatslam-rgbd")
     if (args.exposure or args.local_ba) and not args.joint_window:
         parser.error("Camera adjustment requires the joint keyframe window")
     if args.rgbd_preset and not all(
@@ -346,6 +399,8 @@ def main(output=None):
         )
     ):
         parser.error("Incomplete splatslam-rgbd preset")
+    if args.revisit and not (args.rgbd_preset and args.motion_prior == "orb-xfeat"):
+        parser.error("Revisits require splatslam-rgbd with the orb-xfeat motion prior")
     if args.profile == "splatslam" and (
         args.stable_projection
         or args.near_plane != 0.01
@@ -358,7 +413,7 @@ def main(output=None):
     if args.keyframe_steps is None:
         args.keyframe_steps = 10 if args.joint_window else 150
     if args.tracking_steps is None:
-        if args.motion_prior == "orb-pnp":
+        if args.motion_prior in ("orb-pnp", "orb-xfeat"):
             args.tracking_steps = 60
         else:
             args.tracking_steps = 100 if args.profile != "splatslam" else 12
@@ -399,7 +454,7 @@ def main(output=None):
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
         "revision": os.environ.get("RGBD_SLAM_REVISION"),
         "splatslam": os.environ["SPLATSLAM_REVISION"],
-        "unidepth": os.environ.get("UNIDEPTH_REVISION") or None,
+        "foundationgeo": os.environ.get("FOUNDATIONGEO_REVISION") or None,
     }
     sequence = os.environ.get("SPLATSLAM_SEQUENCE", "fr3-office")
     if not sequence or Path(sequence).name != sequence or sequence in (".", ".."):

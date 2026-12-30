@@ -6,10 +6,17 @@ sequence_folder() {
     case "$1" in
         fr3-office) echo rgbd_dataset_freiburg3_long_office_household ;;
         fr1-desk) echo rgbd_dataset_freiburg1_desk ;;
+        fr1-desk2) echo rgbd_dataset_freiburg1_desk2 ;;
+        fr1-room) echo rgbd_dataset_freiburg1_room ;;
         fr2-desk) echo rgbd_dataset_freiburg2_desk ;;
         fr2-xyz) echo rgbd_dataset_freiburg2_xyz ;;
         *) return 1 ;;
     esac
+}
+
+check_intrinsics() {
+    local number='([0-9]+[.]?[0-9]*|[.][0-9]+)'
+    [[ $1 =~ ^$number,$number,$number,$number$ ]] || fail 'Use --intrinsics FX,FY,CX,CY in pixels'
 }
 
 tum_ready() {

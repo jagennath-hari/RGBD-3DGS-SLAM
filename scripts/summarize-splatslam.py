@@ -26,6 +26,11 @@ def summarize(run):
         f"{status} — {result['sequence']} — {frames}/{result.get('total_frames', frames)} frames mapped"
     )
     print(f"Loop {result['fps']:.2f} FPS | Peak sampled device memory {peak} MiB")
+    if regions := result.get("semantics"):
+        print(
+            f"Regions {regions['regions']} | Assigned {regions['assigned']}/{result['gaussians']} Gaussians"
+            f" | Median fusion {regions['median_keyframe_ms']:.1f} ms/keyframe"
+        )
     for name, pose in (result["trajectory"] or {}).items():
         print(
             f"{name.capitalize()} RMSE | ATE {100 * pose['ate_m']['rmse']:.2f} cm"

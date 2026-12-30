@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/viewer"))
-from gaussian_viewer import Dashboard, NotebookViewer, depth_colors, gaussians
+from gaussian_viewer import Dashboard, NotebookViewer, depth_colors, gaussians, region_colors
 from notebook_preview import NotebookPreview
 
 
@@ -28,6 +28,24 @@ class ViewerTests(unittest.TestCase):
         np.testing.assert_array_equal(result["rgbs"], self.rows[:, 10:13])
         np.testing.assert_array_equal(result["opacities"], self.rows[:, 13:])
         np.testing.assert_array_equal(self.rows, original)
+
+    def test_region_colors_are_stable_and_do_not_replace_rgb(self):
+        ids = np.array([12, 0, 12, 13], dtype=np.int32)
+        palette = region_colors(ids)
+        np.testing.assert_array_equal(palette[0], palette[2])
+        np.testing.assert_allclose(palette[1], 0.32)
+        self.assertFalse(np.allclose(palette[0], palette[3]))
+        view = Dashboard(MagicMock(), None)
+        splats = gaussians(self.rows)
+        view.regions.value = True
+        view.render_map(splats, ids[:1])
+        args = view.server.scene.add_gaussian_splats.call_args.kwargs
+        np.testing.assert_array_equal(args["rgbs"], palette[:1])
+        view.regions.value = False
+        view.render_map(splats, ids[:1])
+        np.testing.assert_array_equal(
+            view.map.set_gaussians.call_args.kwargs["rgbs"], self.rows[:, 10:13]
+        )
 
     def test_depth_scale(self):
         colors = depth_colors(np.array([[0, -1, np.nan, 1, 5, 6]]))[0]

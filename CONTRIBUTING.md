@@ -42,3 +42,8 @@ runs clearly. The [ORB + PnP comparison](docs/orb-pnp.md) is an example.
 
 Keep the branch up to date, resolve review conversations and wait for
 required checks to pass before merging.
+
+The repository lists @jagennath-hari and @alepot55 as code owners. Either
+maintainer can merge their own pull request once it is up to date, the
+required checks pass and review conversations are resolved. Code owner
+review requests are advisory.

@@ -30,6 +30,15 @@ def gaussians(rows):
     )
 
 
+def region_colors(ids):
+    """Hash persistent IDs into stable colors, keeping unknown Gaussians gray."""
+    hashed = np.asarray(ids, dtype=np.uint32) * np.uint32(2654435761)
+    channels = np.stack([(hashed >> shift) & 255 for shift in (8, 16, 24)], axis=-1)
+    colors = 0.15 + channels.astype(np.float32) * (0.85 / 255)
+    colors[ids == 0] = 0.32
+    return colors
+
+
 def depth_colors(depth):
     # One scale for both depth panels. Invalid and uncovered pixels stay black.
     stops = np.array([[253, 221, 109], [43, 185, 162], [46, 91, 155], [57, 27, 85]])
@@ -66,6 +75,8 @@ class Dashboard:
         self.fov = math.radians(50)
         self.frustum = None
         self.map = None
+        self.map_lock = threading.Lock()
+        self.latest = None
         self.revision = None
         gui = server.gui
         gui.configure_theme(
@@ -78,11 +89,14 @@ class Dashboard:
         self.status = gui.add_markdown("**Initializing** · Waiting for the first mapped frame")
         self.follow = gui.add_checkbox("Follow camera", False)
         self.overlays = gui.add_checkbox("Camera and path", True)
+        self.regions = gui.add_checkbox("Feature regions", True, visible=False)
         reset = gui.add_button("Reset orbit")
         gui.add_markdown("**RGB** · Input / Map render")
         blank = np.zeros((240, 640, 3), dtype=np.uint8)
         self.rgb = gui.add_image(blank)
-        depth_source = "Sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else "UniDepthV2"
+        depth_source = "Sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else os.environ.get(
+            "SPLATSLAM_DEPTH_NAME", "FoundationGeo"
+        )
         gui.add_markdown(f"**Depth** · {depth_source} / Map render")
         self.depth = gui.add_image(blank)
         gui.add_markdown("0 m · Yellow &nbsp; → &nbsp; 5 m · Purple")
@@ -104,6 +118,22 @@ class Dashboard:
         @self.overlays.on_update
         def _(_event):
             self.overlay.visible = self.overlays.value
+
+        @self.regions.on_update
+        def _(_event):
+            # A toggle must still repaint after the last frame, without logging
+            # another camera pose or requiring a live mapper.
+            with self.map_lock:
+                if self.latest is not None:
+                    self.render_map(*self.latest)
+
+    def render_map(self, splats, ids):
+        if ids is not None and self.regions.value:
+            splats = dict(splats, rgbs=region_colors(ids))
+        if self.map is None:
+            self.map = self.server.scene.add_gaussian_splats("/map", **splats)
+        else:
+            self.map.set_gaussians(**splats)
 
     def set_view(self, client):
         if self.center is None:
@@ -143,10 +173,11 @@ class Dashboard:
     def update(self, data):
         scene = self.server.scene
         splats = gaussians(data["splats"])
-        if self.map is None:
-            self.map = scene.add_gaussian_splats("/map", **splats)
-        else:
-            self.map.set_gaussians(**splats)
+        ids = data.get("region_id")
+        with self.map_lock:
+            self.latest = (splats, ids) if ids is not None else None
+            self.regions.visible = ids is not None
+            self.render_map(splats, ids)
         pose = data["pose"][:3]
         self.pose = UP @ pose
         self.fov = 2 * math.atan(data["rgb"].shape[0] / float(data["intrinsics"][1]))

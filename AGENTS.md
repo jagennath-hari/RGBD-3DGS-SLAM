@@ -17,7 +17,7 @@ See [CODEX_STARTER.md](CODEX_STARTER.md) for the code map and
 
 - Keep `./run.sh` usable without flags. Check corresponding Docker and
   Kaggle paths when changing shared arguments, dependencies or defaults.
-- Treat `SplatSLAM/` and `UniDepth/` as pinned submodules. Verify new pins
+- Treat `SplatSLAM/` and `FoundationGeo/` as pinned submodules. Verify new pins
   are available from the configured remotes so fresh clones work. Keep
   upstream credits and licenses intact.
 - Keep datasets, model weights, TensorRT engines, run outputs and credentials

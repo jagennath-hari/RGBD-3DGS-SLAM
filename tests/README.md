@@ -16,6 +16,24 @@ The last two commands require the [Docker setup](../docker/README.md).
 [Replay audits and scoring](../evaluation) are part of the normal pipeline.
 See [export and evaluation](../docs/splatslam-evaluation.md) for saved maps.
 
+## FoundationGeo camera
+
+Run the following inside the FoundationGeo TensorRT image. Mount
+`tests/integration` at `/checks` and set the entrypoint to Bash.
+The first command runs on CPU. The second needs CUDA. The last one
+also needs cached model weights under `/cache` and a 640 × 480 TUM RGB
+sequence at `/data` with at least 35 frames.
+
+```bash
+export PYTHONPATH="/opt/inference:$PYTHONPATH"
+python /checks/check_foundation_inference.py
+python /checks/check_fused_decoder.py
+python /checks/check_foundation_graph.py
+```
+
+See the [camera comparison](../docs/depth-scale-lab.md#camera-benchmark)
+for the three decoder paths and the replay setup.
+
 ## GitHub Actions
 
 [CI](../.github/workflows/ci.yml) runs the [local hooks](../CONTRIBUTING.md#local-checks)

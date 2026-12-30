@@ -7,7 +7,7 @@ source "$root/scripts/docker-common.sh"
 if [[ $# != 1 || ! -f $1 ]]; then fail "Usage: $0 RGB_640x480.png"; fi
 check_docker
 export ROS_DOMAIN_ID=${SPLATSLAM_TEST_DOMAIN:-87}
-image="$IMAGE_PREFIX/unidepth-trt:$IMAGE_TAG"
+image="$IMAGE_PREFIX/foundationgeo-trt:$IMAGE_TAG"
 "$root/scripts/start-splatslam.sh" --ros --build-only
 docker run --rm --init --user "$host_uid:$host_gid" --network host --ipc host \
     --cap-drop=ALL --security-opt=no-new-privileges -e ROS_DOMAIN_ID \

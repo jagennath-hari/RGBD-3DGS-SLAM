@@ -52,9 +52,9 @@ if [[ $1 == submodule ]]; then
         touch SplatSLAM/gaussian_splatting_slam/online.py
         exit 0
     fi
-    [[ "$*" == 'submodule update --init -- SplatSLAM UniDepth' ]]
-    mkdir -p SplatSLAM/gaussian_splatting_slam UniDepth
-    touch SplatSLAM/gaussian_splatting_slam/online.py UniDepth/hubconf.py
+    [[ "$*" == 'submodule update --init -- SplatSLAM FoundationGeo' ]]
+    mkdir -p SplatSLAM/gaussian_splatting_slam FoundationGeo/foundationgeo/model
+    touch SplatSLAM/gaussian_splatting_slam/online.py FoundationGeo/foundationgeo/model/v1.py
 else
     echo abc123
 fi
@@ -163,7 +163,7 @@ JSON
         echo saved ;;
     *)
         [[ "$*" != *groundtruth* ]]
-        [[ "$*" == *trt-tuned-graph* ]]
+        [[ "$*" == *"--backend ${EXPECTED_BACKEND:-foundationgeo-trt}"* ]]
         trap 'echo interrupted; exit 0' INT
         echo frame
         if [[ -f complete ]]; then echo complete; exit 0; fi
@@ -193,11 +193,14 @@ class ValidationLauncher(unittest.TestCase):
             with blob.with_suffix(".incomplete").open("wb") as partial:
                 partial.truncate(progress["WEIGHT_BYTES"] // 2)
             lines = (
-                "Preparing UniDepthV2 weights ...\n"
+                "Preparing FoundationGeo weights ...\n"
                 "hidden diagnostic\n"
-                "Building mixed-precision TensorRT ViT engine on this GPU\n"
-                "Loading TensorRT 10 engine example.plan\n"
-                "UniDepthV2 inference passed\n"
+                "Building FoundationGeo TensorRT DINOv3 engine on this GPU\n"
+                "Loading FoundationGeo TensorRT 10 engine example.plan\n"
+                "FoundationGeo inference passed\n"
+                "Building FoundationGeo TensorRT decoder on this GPU\n"
+                "Loaded foundationgeo-decoder-demo.plan with 210 MiB context\n"
+                "FoundationGeo CUDA graph verified against eager predictions\n"
                 'Downloading: "https://download.pytorch.org/models/alexnet.pth"\n'
                 "\r 25%|## |\r100%|###|\n"
                 "Mapping 1/2 RGB frames\nImages scored 2/2\nDepth pairs scored 1/4\n"
@@ -217,26 +220,29 @@ class ValidationLauncher(unittest.TestCase):
                 return os.read(master, 4096).decode()
 
             display = render(100)
-            self.assertIn("Downloading UniDepthV2 [########--------]  50%", display)
-            self.assertIn("00:00  Building TensorRT engine on this GPU", display)
+            self.assertIn("Downloading FoundationGeo [########--------]  50%", display)
+            self.assertIn("00:00  Building the FoundationGeo encoder on this GPU", display)
+            self.assertIn("Building the FoundationGeo decoder on this GPU", display)
+            self.assertIn("Preparing FoundationGeo CUDA graph", display)
             self.assertIn("Downloading LPIPS weights [####------------] 25%", display)
             self.assertIn("[########--------] Mapping 1/2", display)
             self.assertIn("[################] Images scored 2/2", display)
             self.assertIn("[####------------] Depth pairs scored 1/4", display)
             self.assertNotIn("hidden diagnostic", display)
             narrow = render(40).replace("\x1b[K", "")
-            self.assertIn("00:00  Downloading UniDepthV2  50%", narrow)
-            self.assertIn("00:00  Building TensorRT", narrow)
+            self.assertIn("00:00  Downloading FoundationGeo  50%", narrow)
+            self.assertIn("00:00  Building the FoundationGeo", narrow)
             self.assertTrue(all(len(row) < 40 for row in narrow.splitlines()))
             blob.touch()
             plain = subprocess.check_output(
                 ["python3", script], cwd=directory, input=lines, text=True
             )
-            self.assertIn("Loading UniDepthV2 weights", plain)
-            self.assertNotIn("Downloading UniDepthV2", plain)
+            self.assertIn("Loading FoundationGeo weights", plain)
+            self.assertNotIn("Downloading FoundationGeo", plain)
             self.assertNotIn("\x1b", plain)
+            self.assertIn("FoundationGeo ready", plain)
 
-    def test_calibrated_camera_starts_without_unidepth_or_dataset(self):
+    def test_calibrated_camera_starts_without_predictor_or_dataset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout(root)
@@ -283,8 +289,25 @@ esac
             )
             self.assertIn("--target sensor", (root / "builds").read_text())
             self.assertIn("Saved live map", log)
-            self.assertFalse((root / "UniDepth").exists())
+            self.assertFalse((root / "FoundationGeo").exists())
             self.assertFalse((root / "data").exists())
+
+    def test_foundationgeo_replay(self):
+        for backend in ("foundationgeo", "foundationgeo-trt"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                checkout(root)
+                (root / "complete").touch()
+                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend)
+                subprocess.run(
+                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
+                    cwd=root, env=env, check=True, capture_output=True, timeout=8,
+                )
+                self.assertTrue((root / "FoundationGeo/foundationgeo/model/v1.py").is_file())
+                self.assertIn(f"--target {backend}", (root / "builds").read_text())
+                args = (root / "mapper-args").read_text().split()
+                self.assertIn(f"DEPTH_BACKEND={backend}", args)
+                self.assertIn("--semantics", args)
 
     def test_orb_step_limit_and_sparse_selection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -295,6 +318,7 @@ esac
             cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
             for extra, steps, stride in (
                 ([], 60, 1),
+                (["--motion-prior", "orb-xfeat"], 60, 1),
                 (["--tracking-steps", "20", "--stride", "8"], 20, 8),
             ):
                 subprocess.run(
@@ -303,6 +327,35 @@ esac
                 args = (root / "mapper-args").read_text().split()
                 for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
                     self.assertEqual(args[args.index(flag) + 1], str(expected))
+            self.assertNotIn("--revisit", args)
+            invalid = subprocess.run(cmd + ["--revisit"], cwd=root, env=env, capture_output=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"orb-xfeat", invalid.stderr)
+            subprocess.run(
+                cmd + ["--motion-prior", "orb-xfeat", "--revisit"],
+                cwd=root,
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=8,
+            )
+            self.assertIn("--revisit", (root / "mapper-args").read_text().split())
+            calibration = "517.3,516.5,318.6,255.3"
+            run = cmd + ["--intrinsics", calibration]
+            subprocess.run(run, cwd=root, env=env, check=True, capture_output=True, timeout=8)
+            args = (root / "mapper-args").read_text().split()
+            self.assertIn(f"SPLATSLAM_INTRINSICS={calibration}", args)
+            # A replay scales its predictions without selecting the live camera.
+            scaled = run + ["--depth-scale", "1.261"]
+            subprocess.run(scaled, cwd=root, env=env, check=True, capture_output=True, timeout=8)
+            args = (root / "mapper-args").read_text().split()
+            self.assertIn("SPLATSLAM_DEPTH_SCALE=1.261", args)
+            self.assertNotIn("SPLATSLAM_SEQUENCE=live", args)
+            for extra in (["--intrinsics", "500,500,320"], ["--rgb-topic", "/rgb", *run[-2:]]):
+                command = ["./run.sh", *extra]
+                invalid = subprocess.run(command, cwd=root, env=env, capture_output=True)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertRegex(invalid.stderr, b"FX,FY,CX,CY|camera-info-topic")
             for flag in ("--stride", "--tracking-steps"):
                 invalid = subprocess.run(cmd + [flag, "0"], cwd=root, env=env, capture_output=True)
                 self.assertNotEqual(invalid.returncode, 0)

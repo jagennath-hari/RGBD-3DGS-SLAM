@@ -26,8 +26,11 @@ cd "$work"
 launcher="$root/scripts/start-splatslam.sh"
 "$launcher" --help >/dev/null
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
+    '--semantics --profile splatslam' '--semantics --depth-backend pytorch' \
+    '--semantics --rgb-topic /rgb --depth-topic /depth' \
+    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend trt-tuned-graph' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
-    '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--rgb-topic /rgb --depth-scale 1' \
+    '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--depth-scale 0' '--depth-scale 1.2x' '--rgb-topic /rgb --depth-scale 0.001' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
     '--sequence fr2-xyz --rgb-topic /camera/rgb' '--rgb-topic /rgb --stride 2' '--ros --check' '--ros --motion-prior smooth' \
     '--sequence-dir /missing' '--ros --benchmark-depth' '--depth-backend unknown'  '--probe-depth --check' '--benchmark-depth --probe-depth' \
@@ -40,7 +43,11 @@ for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-
     '--adaptive-seeds' '--densify' '--scheduled-pruning' '--raster-overlap' '--stable-projection' \
     '--seed-spacing 0' '--seed-spacing 1.5' '--seed-spacing -2' '--motion-prior' '--motion-prior last' '--rotation-keyframes' \
     '--profile splatslam-window --motion-prior invalid' '--profile splatslam-keyframes --steps 123 --frames 10' '--profile splatslam-keyframes --keyframe-steps 0' \
-    '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth'; do
+    '--profile splatslam-keyframes --mapping-steps 5 --keyframe-steps 3' '--profile splatslam-keyframes --probe-depth' \
+    --intrinsics '--intrinsics 500,500,320' '--intrinsics 500,500,320,x' '--intrinsics 500,500,320,240 --fixed-camera' \
+    '--intrinsics 500,500,320,240 --rgb-topic /rgb' '--intrinsics 500,500,320,240 --probe-depth' \
+    '--depth-scale 1.2 --probe-depth' '--calibrate-depth --rgb-topic /rgb' '--calibrate-depth' \
+    '--calibrate-depth --intrinsics 500,500,320,240 --depth-scale 1.2'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -59,17 +66,39 @@ if grep -Eq '^(run|runtime)$' "$DOCKER_LOG"; then exit 1; fi
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
 grep -Fxq -- "type=bind,src=$root/tests/gpu,dst=/checks,readonly" "$DOCKER_LOG"
-grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
-grep -Fxq -- unidepth-trt "$DOCKER_LOG"
+check_launcher_option --target foundationgeo-trt
+check_launcher_option --backend foundationgeo-trt
 if grep -qE ':/data|:/output' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
-"$launcher" "${paths[@]}" --depth-cache "$work/ud"
+"$launcher" "${paths[@]}" --semantics
+[[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
+check_launcher_option --profile splatslam-rgbd
+: > "$DOCKER_LOG"
+for backend in foundationgeo foundationgeo-trt; do
+    "$launcher" "${paths[@]}" --depth-backend "$backend" --semantics
+    check_launcher_option --target "$backend"
+    check_launcher_option --backend "$backend"
+    grep -Fxq "DEPTH_BACKEND=$backend" "$DOCKER_LOG"
+    grep -Fxq FIXED_CAMERA=1 "$DOCKER_LOG"
+    [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
+    if grep -Eq 'unidepth-trt|trt-tuned-graph|groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+done
+"$launcher" "${paths[@]}" --depth-backend foundationgeo --depth-scale 1.261
+check_launcher_option --depth-scale 1.261
+grep -Fxq SPLATSLAM_DEPTH_SCALE=1.261 "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --rgb-topic /rgb --depth-scale 1.261
+check_launcher_option --depth-scale 1.261
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" --depth-cache "$work/camera"
+if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
-grep -Fxq -- DEPTH_BACKEND=trt-tuned-graph "$DOCKER_LOG"
+grep -Fxq -- DEPTH_BACKEND=foundationgeo-trt "$DOCKER_LOG"
 if grep -Eq '^(--fixed-camera|FIXED_CAMERA=1)$' "$DOCKER_LOG"; then exit 1; fi
 for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
@@ -90,7 +119,7 @@ if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1
 : > "$DOCKER_LOG"
 for topic in --depth-topic --camera-info-topic; do
     "$launcher" "${paths[@]}" --rgb-topic /rgb "$topic" /sensor
-    grep -Fxq unidepth-trt "$DOCKER_LOG"
+    grep -Fxq foundationgeo-trt "$DOCKER_LOG"
     grep -Eq '^SPLATSLAM_(DEPTH|INFO)_TOPIC=/sensor$' "$DOCKER_LOG"
     : > "$DOCKER_LOG"
 done
@@ -99,14 +128,14 @@ for arg in sensor SPLATSLAM_INFO_TOPIC=/info SPLATSLAM_DEPTH_TOPIC=/depth SPLATS
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc -- --gpus "$DOCKER_LOG") == 1 ]]
-if grep -Eq ':/data|groundtruth|unidepth|trt-tuned' "$DOCKER_LOG"; then exit 1; fi
+if grep -Eq ':/data|groundtruth|foundationgeo|--depth-scale' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
 if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
-for spec in 'fr1-desk freiburg1_desk' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
     mkdir -p "$seq/rgb" "$seq/depth"
@@ -117,11 +146,11 @@ for spec in 'fr1-desk freiburg1_desk' 'fr2-desk freiburg2_desk' 'fr2-xyz freibur
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
-for prior in raster orb-pnp; do
+for prior in raster orb-pnp orb-xfeat; do
     : > "$DOCKER_LOG"
     "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior"
     expected=100
-    if [[ $prior == orb-pnp ]]; then expected=60; fi
+    if [[ $prior == orb-* ]]; then expected=60; fi
     check_launcher_option --tracking-steps "$expected"
     check_launcher_option --stride 1
     : > "$DOCKER_LOG"
@@ -130,6 +159,9 @@ for prior in raster orb-pnp; do
     check_launcher_option --tracking-steps 35
     check_launcher_option --stride 8
 done
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-xfeat --revisit
+grep -Fxq -- --revisit "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-pnp --revisit 2>/dev/null; then exit 1; fi
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd
@@ -148,6 +180,13 @@ grep -Fxq -- --fixed-camera "$DOCKER_LOG"
 grep -Fxq -- FIXED_CAMERA=1 "$DOCKER_LOG"
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
+for profile in splatslam splatslam-rgbd; do
+    "$launcher" "${paths[@]}" --profile "$profile" --intrinsics 517.3,516.5,318.6,255.3
+    check_launcher_option --intrinsics 517.3,516.5,318.6,255.3
+    for arg in FIXED_CAMERA=1 SPLATSLAM_INTRINSICS=517.3,516.5,318.6,255.3; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
+    if grep -Fxq -- --fixed-camera "$DOCKER_LOG"; then exit 1; fi
+    : > "$DOCKER_LOG"
+done
 "$launcher" "${paths[@]}" --tracking-steps 22 --profile splatslam-keyframes --keyframe-steps 6
 check_launcher_option --tracking-steps 22
 check_launcher_option --keyframe-steps 6
@@ -168,41 +207,30 @@ check_launcher_option --motion-prior regularized
 [[ $(grep -Fxc -- --stride "$DOCKER_LOG") == 2 ]]
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
-for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do
+"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend foundationgeo --depth-cache "$work/camera"
+for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 foundationgeo; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
 if grep -Eq ':/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixed-depth trt-half trt-tuned-base trt-tuned trt-tuned-graph; do
-    "$launcher" "${paths[@]}" --depth-backend "$backend" --frames 4
-    for arg in unidepth-trt --backend "$backend" "DEPTH_BACKEND=$backend"; do
-        grep -Fxq -- "$arg" "$DOCKER_LOG"
-    done
-    [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
-    : > "$DOCKER_LOG"
-done
-for action in --benchmark-depth --probe-depth --probe-trt; do
-    "$launcher" "${paths[@]}" "$action" --frames 32 --stride 80
-    for arg in "$root/tools/benchmark.py:/opt/inference/benchmark.py:ro" benchmark.py "$action" --frames 32 --stride 80 "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro"; do
-        grep -Fxq -- "$arg" "$DOCKER_LOG"
-    done
-    if [[ $action == --probe-depth ]]; then
-        grep -Fxq unidepth "$DOCKER_LOG"
-    else
-        grep -Fxq unidepth-trt "$DOCKER_LOG"
-    fi
-    [[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
-    if grep -Eq 'experiment.py|:/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
-    : > "$DOCKER_LOG"
-done
-"$launcher" "${paths[@]}" --benchmark-depth --depth-backend trt-mixed-depth
-grep -Fxq -- --candidate "$DOCKER_LOG"
-grep -Fxq trt-mixed-depth "$DOCKER_LOG"
-: > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
+calibrate=(--calibrate-depth --intrinsics "500,500,320,240")
+if "$launcher" "${paths[@]}" "${calibrate[@]}" 2>/dev/null; then exit 1; fi
+: > "$DOCKER_LOG"
+echo index > "$scene/depth.txt"
+"$launcher" "${paths[@]}" "${calibrate[@]}" --depth-backend foundationgeo --stride 16
+check_launcher_option --intrinsics 500,500,320,240
+for arg in --calibrate-depth "$scene/depth:/data/depth:ro" "$scene/depth.txt:/data/depth.txt:ro"; do
+    grep -Fxq -- "$arg" "$DOCKER_LOG"
+done
+check_launcher_option --frames 10
+check_launcher_option --stride 16
+[[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
+if grep -Eq 'experiment.py|groundtruth' "$DOCKER_LOG"; then exit 1; fi
+rm -- "$scene/depth.txt"
+: > "$DOCKER_LOG"
 run="$work/out/saved"
 mkdir -p "$run"
 echo '{}' > "$run/metrics.json"

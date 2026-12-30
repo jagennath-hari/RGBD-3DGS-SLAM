@@ -62,6 +62,14 @@ Drag to orbit or select **Follow camera**. Keep the tab open after the run
 to explore the map. Use `./run.sh --headless` to skip the viewer and get
 the same evaluation. The terminal prints the path to `report.json`.
 
+Try [experimental feature regions](docs/semantic-regions.md) with
+`./run.sh --semantics`. Toggle **Feature regions** in the viewer to switch
+between persistent region colors and the original RGB map.
+To try [FoundationGeo v1.1](docs/semantic-regions.md#foundationgeo-v11) for
+both depth and regions, run `./run.sh --depth-backend foundationgeo --semantics`.
+See the [DepthMaster experiment and license caveat](docs/semantic-regions.md#depthmaster)
+before trying that backend.
+
 The default demo processes all 613 frames of FR1 Desk. To run the sequence
 shown above, use `./run.sh --sequence fr3-office`. Try FR2 Desk with
 [`./run.sh --sequence fr2-desk --motion-prior orb-pnp`](docs/orb-pnp.md).

@@ -15,7 +15,7 @@ body:
       description: |
         Specify the sequence, input sources, frame stride, tracking budget, GPU and trial count.
         Keep reference depth and poses separate from tracking and mapping.
-      placeholder: Compare ORB and XFeat on FR2 Desk at stride 8 with 60 tracking steps and UniDepthV2.
+      placeholder: Compare ORB and XFeat on FR2 Desk at stride 8 with 60 tracking steps and FoundationGeo.
     validations:
       required: true
   - type: textarea

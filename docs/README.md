@@ -13,6 +13,7 @@ and refines recent camera poses together with the map.
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
 | Compare 20 and 60 tracking steps | [ORB + PnP on four TUM sequences](orb-pnp.md) |
+| Correct drift when the camera returns to a place | [Revisited places](revisits.md) |
 | Compare tracking speed, accuracy and reconstruction | [Three TUM sequences and MonoGS](tum-comparison.md) |
 
 ## Common commands
@@ -56,7 +57,9 @@ and links to the [archived comparison tools](https://github.com/jagennath-hari/R
 See the [SplatSLAM citation](../README.md#citation) and the
 [UniDepthV2 paper](https://arxiv.org/abs/2502.20110). The integration uses
 [Nerfstudio](https://github.com/nerfstudio-project/nerfstudio),
-[gsplat](https://github.com/nerfstudio-project/gsplat) and
-[Viser](https://github.com/nerfstudio-project/viser).
+[gsplat](https://github.com/nerfstudio-project/gsplat),
+[Viser](https://github.com/nerfstudio-project/viser),
+[XFeat](https://github.com/verlab/accelerated_features) and
+[Kornia](https://github.com/kornia/kornia).
 The [project license](../LICENSE) covers this repository. Dependencies and
 model weights have their own licenses.

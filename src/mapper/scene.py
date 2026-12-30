@@ -1,5 +1,6 @@
 """Camera conventions and causal tracking against the last completed Gaussian map."""
 
+import math
 from collections import deque
 
 import torch
@@ -98,6 +99,13 @@ def raster_seed(model, pose, previous, interval, intrinsics, batch, near_plane):
     return scene.camera_pose(delta)
 
 
+def pose_distance(first, second):
+    """Distance in metres and angle in degrees between two poses."""
+    cosine = ((first[:3, :3] * second[:3, :3]).sum().item() - 1) / 2
+    turn = math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    return (first[:3, 3] - second[:3, 3]).norm().item(), turn
+
+
 class MapTracker:
     def __init__(
         self,
@@ -109,6 +117,7 @@ class MapTracker:
         stable_projection=False,
         exposure=False,
         rgbd_preset=False,
+        hold_pnp=False,
     ):
         if (exposure or rgbd_preset) and not keyframe_mode:
             raise ValueError("Camera adjustments require a keyframe profile")
@@ -117,7 +126,8 @@ class MapTracker:
         self.keyframe_mode = keyframe_mode
         self.near_plane = near_plane
         self.stable_projection = stable_projection
-        if motion_prior not in (None, "last", "smooth", "regularized", "raster", "orb-pnp"):
+        priors = (None, "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat")
+        if motion_prior not in priors:
             raise ValueError("Unknown motion prior")
         if motion_prior and not keyframe_mode:
             raise ValueError("The original tracker has a built-in motion prior")
@@ -127,6 +137,11 @@ class MapTracker:
             from orb_pnp import OrbPnP
 
             self.orb = OrbPnP(near_plane)
+        elif motion_prior == "orb-xfeat":
+            from orb_pnp import OrbXFeat
+
+            self.orb = OrbXFeat(near_plane)
+        self.hold_pnp = hold_pnp
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -145,7 +160,7 @@ class MapTracker:
                 rgbd = batch["image"].cpu().numpy(), batch["depth_image"][..., 0].cpu().numpy()
             delta, inliers = self.orb.update(*rgbd, intrinsics)
         wide_gap = self.pose is not None and stamp - self.stamp >= 1 / 15
-        allow_search = self.motion_prior in ("raster", "orb-pnp")
+        allow_search = self.motion_prior in ("raster", "orb-pnp", "orb-xfeat")
         if allow_search:
             batch["early_keyframe"] = wide_gap
         if self.pose is None:
@@ -181,22 +196,45 @@ class MapTracker:
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
             if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
-                pose, stats = track_keyframe_rgbd(
-                    model,
-                    initial,
-                    intrinsics,
-                    batch,
-                    self.iterations,
-                    motion_weight=weight,
-                    near_plane=self.near_plane,
-                    stable_projection=self.stable_projection,
-                    exposure=self.exposure,
-                    rgbd_preset=self.rgbd_preset,
-                )
+                try:
+                    pose, stats = track_keyframe_rgbd(
+                        model,
+                        initial,
+                        intrinsics,
+                        batch,
+                        self.iterations,
+                        motion_weight=weight,
+                        near_plane=self.near_plane,
+                        stable_projection=self.stable_projection,
+                        exposure=self.exposure,
+                        rgbd_preset=self.rgbd_preset,
+                    )
+                except RuntimeError as error:
+                    # A fast turn can point at surfaces the map does not cover yet.
+                    # Keep a well supported PnP pose so the mapper can add them.
+                    if delta is None or inliers < 40 or "coverage" not in str(error):
+                        raise
+                    pose, stats = initial, dict(tracking_skipped=True)
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+            if self.hold_pnp and delta is not None and inliers >= 100:
+                # Where the map covers little of the view it can pull the camera away.
+                # Many matched points locate the camera better than that.
+                shift, turn = pose_distance(pose, initial)
+                if shift > 0.05 or turn > 3:
+                    pose = initial
+                    stats["tracking_rejected"] = True
+            if stats.get("tracking_skipped") or stats.get("tracking_rejected"):
+                # No refinement at this pose means no rendered depth or exposure either.
+                depth = batch["depth_image"]
+                valid = torch.isfinite(depth) & (depth > 0)
+                stats["rendered_median_m"] = depth[valid].median().item()
+                if self.exposure:
+                    stats["exposure"] = [0.0, 0.0]
             if self.orb is not None:
                 stats.update(pnp_used=delta is not None, pnp_inliers=inliers)
+                if self.motion_prior == "orb-xfeat":
+                    stats["xfeat_used"] = self.orb.used_xfeat
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:

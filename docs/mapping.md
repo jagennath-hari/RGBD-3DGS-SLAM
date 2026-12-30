@@ -15,7 +15,7 @@ Use the standalone launcher for `--start` and `--frames`.
 | `--profile` | `splatslam-rgbd` with ROS, `splatslam` otherwise | Use `splatslam-rgbd` for joint pose, exposure and map updates, `splatslam-window` for configurable joint updates or `splatslam-keyframes` for single-view replay. |
 | `--exposure` | On in `splatslam-rgbd` | Fit log gain and bias to the current image and optimize active keyframe exposures. Optional in `splatslam-window`. |
 | `--local-ba` | On in `splatslam-rgbd` | Update the three newest keyframe poses jointly with the map, anchoring frame zero. Optional in `splatslam-window`. |
-| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. With `splatslam-rgbd`, those three choices are live-only. Replay and live tracking support `raster` for coarse Gaussian pose search after gaps of at least 1/15 s, and [`orb-pnp`](orb-pnp.md) for feature-based initialization. Both allow earlier keyframe checks after gaps. |
+| `--motion-prior` | Off for keyframe profiles | `last` uses the last pose change. `smooth` estimates motion over up to five changes. `regularized` also penalizes deviations during tracking. The original `splatslam` profile already uses `last`. With `splatslam-rgbd`, those three choices are live-only. Replay and live tracking support `raster` for coarse Gaussian pose search after gaps of at least 1/15 s, [`orb-pnp`](orb-pnp.md) for feature-based initialization, and [`orb-xfeat`](orb-pnp.md#learned-matching-for-large-motion) to add learned matching on hard pairs. All three allow earlier keyframe checks after gaps. |
 | `--rotation-keyframes` | Off | After filling the active window, allow a keyframe when rotation from the last keyframe exceeds 0.1 rad and at least five frames have passed. The usual translation rule stays active. |
 | `--seed-spacing` | 8 | Pixel spacing of the Gaussian insertion grid. Smaller values increase the number of candidate points. All selected RGB frames still run through tracking and mapping. |
 | `--near-plane` | 0.01 | Tracking cutoff in metres. Use 0.2 to match MonoGS. |
@@ -24,8 +24,10 @@ Use the standalone launcher for `--start` and `--frames`.
 | `--densify` | Off | Use accumulated RGB-D screen gradients to clone small Gaussians and split large ones. |
 | `--raster-overlap` | Off | Use per-Gaussian contributions to decide keyframe overlap and eviction. |
 | `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
-| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` and 100 otherwise. |
+| `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` or `orb-xfeat` and 100 otherwise. |
+| `--revisit` | Off | Recognize places seen before and correct the camera path and the map when they have drifted. Needs `splatslam-rgbd` and `--motion-prior orb-xfeat`. See [Revisited places](revisits.md). |
 | `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
+| `--intrinsics` | Estimated | Use a known `FX,FY,CX,CY` calibration in pixels for a replay instead of the UniDepthV2 camera. Replaces `--fixed-camera`. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In all three keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
 | `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for either joint profile or 150 for `splatslam-keyframes`. Must cover `--mapping-steps`. |
 | `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
@@ -42,7 +44,8 @@ gradients, raster overlap and keyframe-only insertion. This preset samples
 1/32 of eligible pixels at initialization and 1/128 on subsequent keyframes.
 It applies MonoGS-style density and reset thresholds instead of the
 selective pruning policy. All three keyframe profiles enable
-`--fixed-camera` and use per-frame budgets, so `--steps` is unavailable.
+`--fixed-camera` unless you pass `--intrinsics`, and use per-frame budgets,
+so `--steps` is unavailable.
 Only intrinsics are fixed by `--fixed-camera`.
 
 Use `./scripts/start-splatslam.sh --profile splatslam-window` for the
