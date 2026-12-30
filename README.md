@@ -17,7 +17,7 @@ Its features group Gaussians into persistent regions without class labels.
 
 *FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
 
-[First-person clips](docs/splatslam-viewer.md#first-person-recordings) · [Third-person clips](docs/splatslam-viewer.md#third-person-recordings)
+[First-person clips](#first-person-clips) · [More third-person clips](docs/splatslam-viewer.md#third-person-recordings)
 
 ## Run the demo
 
@@ -38,6 +38,17 @@ Press **Ctrl+C once** during mapping to finish early. Find `report.json`,
 the map and trajectories under `output/validation/`.
 
 [Download the replay and report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251) · [Notebook downloads](notebooks/README.md) · [Benchmark results](docs/tum-comparison.md)
+
+## First-person clips
+
+Follow the estimated camera path through each final map. Both panels show
+the same view, with RGB on the left and semantic regions on the right.
+
+![TUM FR1 Desk with monitors and a game controller in RGB and semantic colors](assets/fr1-desk-first-person.gif)
+
+![TUM FR1 Plant with a potted plant in RGB and semantic colors](assets/fr1-plant-first-person.gif)
+
+![TUM FR3 Office with a globe and desk in RGB and semantic colors](assets/fr3-office-first-person.gif)
 
 ## ROS 2 camera
 
