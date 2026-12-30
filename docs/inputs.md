@@ -11,6 +11,7 @@ replay all 2,965 RGB frames of FR2 Desk. The standalone
 | --- | --- | ---: |
 | `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
+| `fr1-desk2` | `rgbd_dataset_freiburg1_desk2` | 640 |
 | `fr1-room` | `rgbd_dataset_freiburg1_room` | 1,362 |
 | `fr2-desk` | `rgbd_dataset_freiburg2_desk` | 2,965 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
@@ -80,6 +81,9 @@ ends up about 5 cm shorter than the sensor, so the pixels within 10 cm of it dro
 from 83% to 76%. Surface F1 at 10 cm stays at 98%.
 
 ## Depth scale
+
+See the [FoundationGeo calibration experiment](depth-scale-lab.md) for saved
+profiles, the TensorRT encoder, wheel odometry and independent A6000 runs.
 
 A depth model can be consistent and still be too short or too long. FoundationGeo
 reads about 20% short on the Freiburg 1 camera, and the error barely changes
