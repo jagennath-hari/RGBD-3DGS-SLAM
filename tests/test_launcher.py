@@ -304,6 +304,19 @@ esac
                 args = (root / "mapper-args").read_text().split()
                 for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
                     self.assertEqual(args[args.index(flag) + 1], str(expected))
+            self.assertNotIn("--revisit", args)
+            invalid = subprocess.run(cmd + ["--revisit"], cwd=root, env=env, capture_output=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"orb-xfeat", invalid.stderr)
+            subprocess.run(
+                cmd + ["--motion-prior", "orb-xfeat", "--revisit"],
+                cwd=root,
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=8,
+            )
+            self.assertIn("--revisit", (root / "mapper-args").read_text().split())
             calibration = "517.3,516.5,318.6,255.3"
             run = cmd + ["--intrinsics", calibration]
             subprocess.run(run, cwd=root, env=env, check=True, capture_output=True, timeout=8)

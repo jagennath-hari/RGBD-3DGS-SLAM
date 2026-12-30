@@ -12,6 +12,7 @@ rgb_topic=
 ros=(--ros)
 headless=0
 prior=()
+revisit=()
 camera=()
 tracking=()
 stride=1
@@ -40,6 +41,7 @@ while (($#)); do
         --motion-prior)
             [[ ${2:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose raster, orb-pnp or orb-xfeat'
             prior=(--motion-prior "$2"); shift 2 ;;
+        --revisit) revisit=(--revisit); shift ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
@@ -54,12 +56,13 @@ Optionally supply --camera-info-topic and/or --depth-topic for registered
 640x480 RGB-D. Use --depth-scale for a custom metres-per-unit multiplier.
 
 Optional settings
-  --sequence NAME      fr1-desk, fr2-desk, fr2-xyz or fr3-office
+  --sequence NAME      fr1-desk, fr1-room, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  Initialize with raster (up to 100 pose updates), orb-pnp or orb-xfeat (60)
+  --revisit            Correct drift at places seen before (needs --motion-prior orb-xfeat)
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
@@ -70,6 +73,7 @@ HELP
     esac
 done
 [[ $gpu =~ ^[0-9]+$ ]] || fail 'Use a numeric GPU index'
+((${#revisit[@]} == 0)) || [[ ${prior[1]:-} == orb-xfeat ]] || fail 'Use --revisit with --motion-prior orb-xfeat'
 if ((${#inputs[@]})); then
     [[ -n $rgb_topic && -z $sequence && ${#ros[@]} == 1 ]] || fail 'Use --rgb-topic without --sequence or --no-ros for live inputs'
     [[ $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
@@ -205,7 +209,7 @@ if [[ $sequence == live ]]; then
     # No dataset or offline ground truth exists for a camera session.
     open_dashboard
     trap ':' INT
-    "${launcher[@]}" "${inputs[@]}" "${build[@]}" "${prior[@]}" --output "$bundle" \
+    "${launcher[@]}" "${inputs[@]}" "${build[@]}" "${prior[@]}" "${revisit[@]}" --output "$bundle" \
         | tee -i "$bundle/live.log" | progress || stage_error "$bundle/live.log"
     trap - INT
     keep_viewer
@@ -237,7 +241,7 @@ fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
 echo "Starting $sequence. Initializing the map from the first RGB frames ..."
-"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" "${revisit[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"

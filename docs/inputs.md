@@ -11,6 +11,7 @@ replay all 2,965 RGB frames of FR2 Desk. The standalone
 | --- | --- | ---: |
 | `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
+| `fr1-room` | `rgbd_dataset_freiburg1_room` | 1,362 |
 | `fr2-desk` | `rgbd_dataset_freiburg2_desk` | 2,965 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
 
