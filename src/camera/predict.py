@@ -78,6 +78,25 @@ def configure(model, backend):
         enable_tensorrt(model, backend.removeprefix("trt-"))
 
 
+def calibration(text):
+    """Parse FX,FY,CX,CY in pixels before loading the model."""
+    try:
+        intrinsics = tuple(float(x) for x in text.split(","))
+        validate_intrinsics(intrinsics)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected positive FX,FY and a principal point inside {WIDTH}x{HEIGHT}, got {text}"
+        ) from None
+    return intrinsics
+
+
+def positive(text):
+    value = float(text)
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"expected a positive number, got {text}")
+    return value
+
+
 def main(pipe):
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
@@ -85,13 +104,20 @@ def main(pipe):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     parser.add_argument("--backend", default="pytorch")
-    parser.add_argument("--fixed-camera", action="store_true")
+    camera = parser.add_mutually_exclusive_group()
+    camera.add_argument("--fixed-camera", action="store_true")
+    camera.add_argument("--intrinsics", type=calibration, metavar="FX,FY,CX,CY")
     parser.add_argument("--semantics", action="store_true")
+    parser.add_argument("--depth-scale", type=positive, default=1.0)
+    parser.add_argument("--calibrate-depth", action="store_true")
     args = parser.parse_args()
     if args.semantics and (
         args.backend not in ("trt-tuned-graph", *GEOMETRY_MODELS) or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
     ):
         parser.error("Semantic regions require predicted depth with trt-tuned-graph, foundationgeo or depthmaster")
+    if args.calibrate_depth:
+        calibrate_depth(args)
+        return
     interrupted = False
 
     def request_stop(*_):
@@ -131,13 +157,16 @@ def predictions(stream, args, camera):
     torch.cuda.reset_peak_memory_stats()
     with torch.inference_mode():
         fixed_k = None
+        supplied = args.intrinsics
         if camera and camera.live and camera.info_topic:
             # frames() waits for valid calibration before returning the first image.
             first = next(stream, None)
             if first is None:
                 return
             stream = chain((first,), stream)
-            fx, fy, cx, cy = camera.intrinsics
+            supplied = camera.intrinsics
+        if supplied:
+            fx, fy, cx, cy = supplied
             fixed_k = torch.tensor(
                 [[[fx, 0, cx], [0, fy, cy], [0, 0, 1]]], dtype=torch.float32, device="cuda"
             )
@@ -170,7 +199,7 @@ def predictions(stream, args, camera):
                 image = torch.from_numpy(rgb).permute(2, 0, 1)
                 result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
                 if depth is None:
-                    depth = result["depth"][0, 0].float().cpu().numpy()
+                    depth = result["depth"][0, 0].float().cpu().numpy() * args.depth_scale
                 if k is None:
                     k = result["intrinsics"]
                 if args.semantics:
@@ -190,6 +219,39 @@ def predictions(stream, args, camera):
                 elapsed,
                 features,
             )
+
+
+def calibrate_depth(args):
+    """Compare predictions with sensor depth from the same camera and print one scale."""
+    import cv2
+    import numpy as np
+
+    data = Path(os.environ.get("SPLATSLAM_RGB_DIR", "/data"))
+    lines = (data / "depth.txt").read_text().splitlines()
+    rows = [line.partition("#")[0].split() for line in lines]
+    sensor = [(float(row[0]), row[1]) for row in rows if row]
+    if not sensor:
+        raise ValueError("depth.txt lists no images")
+    scales = []
+    stream = ((stamp, rgb, None) for stamp, rgb in islice(images(args), args.frames))
+    for stamp, _, depth, *_ in predictions(stream, args, None):
+        measured_stamp, name = min(sensor, key=lambda row: abs(row[0] - stamp))
+        if abs(measured_stamp - stamp) > 0.03:
+            continue
+        measured = cv2.imread(str(data / name), cv2.IMREAD_UNCHANGED)
+        if measured is None or measured.shape != depth.shape or measured.dtype != np.uint16:
+            raise ValueError(f"Expected 640x480 16-bit depth in {name}")
+        measured = measured / 5000  # TUM depth units per metre
+        # Keep the range where consumer depth sensors are reliable.
+        valid = (measured > 0.3) & (measured < 6) & (depth > 0)
+        if valid.sum() >= 5000:
+            scales.append(np.median(measured[valid] / depth[valid]))
+    if not scales:
+        raise ValueError("No RGB image has enough sensor depth within 30 ms")
+    print(
+        f"--depth-scale {np.median(scales):.3f} from {len(scales)} images, "
+        f"{min(scales):.3f} to {max(scales):.3f}"
+    )
 
 
 def predict(pipe, args, interrupted):
@@ -229,7 +291,7 @@ def predict(pipe, args, interrupted):
                 if args.semantics and (features is None or not np.isfinite(features).all()):
                     raise RuntimeError("Missing or invalid region features")
                 name = GEOMETRY_MODELS[args.backend].name if masked else "UniDepthV2"
-                print(f"{name} inference passed, depth {depth.shape}, estimated camera {intrinsics}")
+                print(f"{name} inference passed, depth {depth.shape}, camera {intrinsics}")
                 return
             if camera:
                 # Replay can overlap one inference with tracking. Release the

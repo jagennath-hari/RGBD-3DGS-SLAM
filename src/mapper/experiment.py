@@ -174,6 +174,7 @@ def train(args, run, report, output):
         depth_backend=backend,
         weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
+        or (os.environ.get("SPLATSLAM_INTRINSICS") and "Supplied fixed calibration")
         or (
             f"{depth_name} fixed from first up to 5 frames"
             if os.environ.get("FIXED_CAMERA") == "1"
@@ -190,6 +191,8 @@ def train(args, run, report, output):
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         report["depth_backend"] = "sensor"
         report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
+    elif os.environ.get("SPLATSLAM_DEPTH_SCALE"):
+        report["depth_scale"] = float(os.environ["SPLATSLAM_DEPTH_SCALE"])
     total_frames = 0
     if os.environ.get("SPLATSLAM_VALIDATION") == "1":
         total_frames = int(os.environ.get("SPLATSLAM_TOTAL_FRAMES", "0"))
@@ -347,7 +350,10 @@ def main(output=None):
     parser.add_argument("--scheduled-pruning", action="store_true")
     parser.add_argument("--stable-projection", action="store_true")
     parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
-    parser.add_argument("--motion-prior", choices=["last", "smooth", "regularized", "raster", "orb-pnp"])
+    parser.add_argument(
+        "--motion-prior",
+        choices=["last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
+    )
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
@@ -389,7 +395,7 @@ def main(output=None):
     if args.keyframe_steps is None:
         args.keyframe_steps = 10 if args.joint_window else 150
     if args.tracking_steps is None:
-        if args.motion_prior == "orb-pnp":
+        if args.motion_prior in ("orb-pnp", "orb-xfeat"):
             args.tracking_steps = 60
         else:
             args.tracking_steps = 100 if args.profile != "splatslam" else 12
