@@ -15,7 +15,9 @@ class FeatureView:
 
     def render(self, embedding):
         image = self.target.new_zeros(self.target.shape)
-        return image.index_add(0, self.patch, self.weight[:, None] * embedding[self.row])
+        return image.index_add(
+            0, self.patch, self.weight[:, None] * embedding[self.row]
+        )
 
     def loss(self, embedding):
         image = self.render(embedding)
@@ -34,7 +36,9 @@ def select_views(window):
     anchors = torch.cat((centers, centers + 0.5 * poses[:, :, 1:3]), dim=2).flatten(1)
     distance = torch.cdist(anchors, anchors)
     first = distance[:-1, -1].argmax()
-    diversity = torch.minimum(distance[:-1, -1], distance[:-1].index_select(1, first.view(1)).flatten())
+    diversity = torch.minimum(
+        distance[:-1, -1], distance[:-1].index_select(1, first.view(1)).flatten()
+    )
     diversity.scatter_(0, first.view(1), -1)
     a, b = torch.stack((first, diversity.argmax())).tolist()
     return [views[a], views[b], views[-1]]
@@ -53,7 +57,9 @@ def sample_view(projection, opacity, depth, grid, known, *, adaptive=False):
         edge = torch.zeros_like(grid[..., 0], dtype=torch.bool)
         edge[:, 1:] = (grid[:, 1:] * grid[:, :-1]).sum(-1) < 0.75
         edge[1:] |= (grid[1:] * grid[:-1]).sum(-1) < 0.75
-        keep = torch.nn.functional.max_pool2d(edge[None].float(), 3, stride=1, padding=1)[0].bool()
+        keep = torch.nn.functional.max_pool2d(
+            edge[None].float(), 3, stride=1, padding=1
+        )[0].bool()
         keep[::2, ::2] = True
         pixel = pixel[keep.flatten()]
     y = ((2 * (pixel // gw) + 1) * h) // (2 * gh)
@@ -87,7 +93,9 @@ def sample_view(projection, opacity, depth, grid, known, *, adaptive=False):
     if not valid.any():
         return None
     index = use.long().cumsum(0) - 1
-    return FeatureView(index[patch[valid]], row[valid], weight[valid], normalize(target[use], dim=1))
+    return FeatureView(
+        index[patch[valid]], row[valid], weight[valid], normalize(target[use], dim=1)
+    )
 
 
 @torch.no_grad()
@@ -109,19 +117,21 @@ def _step(embedding, views):
     # Bound angular motion to approximately 3 degrees per step. A splat
     # visible in a single view cannot overwrite its previous descriptor.
     step = grad / grad.norm(dim=1, keepdim=True).clamp_min(1e-5)
-    proposal = torch.where(shared[:, None], normalize(embedding - 0.05 * step, dim=1), embedding)
+    proposal = torch.where(
+        shared[:, None], normalize(embedding - 0.05 * step, dim=1), embedding
+    )
     before, after = check.loss(embedding), check.loss(proposal)
     trial = 0.5 * (first.loss(proposal) + last.loss(proposal))
     accepted = bool((trial < loss) & (after < before))
     if accepted:
         embedding.copy_(proposal)
-    return dict(
-        accepted=accepted,
-        fit=float(loss),
-        fit_trial=float(trial),
-        check=float(before),
-        check_trial=float(after),
-    )
+    return {
+        "accepted": accepted,
+        "fit": float(loss),
+        "fit_trial": float(trial),
+        "check": float(before),
+        "check_trial": float(after),
+    }
 
 
 def refine(embedding, views):
@@ -133,5 +143,7 @@ def refine(embedding, views):
     if result["accepted"]:
         trial = _step(embedding, views)
         if trial["accepted"]:
-            result.update(steps=2, fit_trial=trial["fit_trial"], check_trial=trial["check_trial"])
+            result.update(
+                steps=2, fit_trial=trial["fit_trial"], check_trial=trial["check_trial"]
+            )
     return result

@@ -13,7 +13,9 @@ def connected(vertices, a, b, join):
     while True:
         for _ in range(6):
             left, right = roots[:, a], roots.gather(1, other)
-            roots.scatter_reduce_(1, torch.maximum(left, right), torch.minimum(left, right), "amin")
+            roots.scatter_reduce_(
+                1, torch.maximum(left, right), torch.minimum(left, right), "amin"
+            )
             roots = roots.gather(1, roots)
         if torch.equal(roots[:, a], roots.gather(1, other)):
             return roots
@@ -23,7 +25,9 @@ def samples(rgb, depth, rows, cols):
     h, w = depth.shape
     y = ((2 * torch.arange(rows, device=depth.device) + 1) * h) // (2 * rows)
     x = ((2 * torch.arange(cols, device=depth.device) + 1) * w) // (2 * cols)
-    return rgb[y[:, None], x].reshape(-1, 3).float() / 255, depth[y[:, None], x].flatten()
+    return rgb[y[:, None], x].reshape(-1, 3).float() / 255, depth[
+        y[:, None], x
+    ].flatten()
 
 
 def guided_cells(rgb, depth, shape, color, z):
@@ -55,28 +59,40 @@ def group_patches(rgb, depth, grid):
     cells, reliable = guided_cells(rgb, depth, (h, w), color, z)
     features = grid.float().view(-1, d)
     contrast = (color[a] - color[b]).abs().mean(1)
-    score = (features[a] * features[b]).sum(1) - 0.18 * contrast - 0.65 * (contrast - 0.12).clamp_min(0)
+    score = (
+        (features[a] * features[b]).sum(1)
+        - 0.18 * contrast
+        - 0.65 * (contrast - 0.12).clamp_min(0)
+    )
     front = torch.minimum(z[a], z[b])
-    adjacent = (front > 0) & (contrast < 0.26) & ((z[a] - z[b]).abs() < 0.025 + 0.05 * front)
+    adjacent = (
+        (front > 0) & (contrast < 0.26) & ((z[a] - z[b]).abs() < 0.025 + 0.05 * front)
+    )
     thresholds = features.new_tensor([0.91, 0.83])[:, None]
     roots = connected(h * w, a, b, adjacent & (score > thresholds))
     targets = features
     for labels, fraction in zip(roots, (0.35, 0.25)):
-        centers = normalize(torch.zeros_like(features).index_add_(0, labels, features), dim=1)
+        centers = normalize(
+            torch.zeros_like(features).index_add_(0, labels, features), dim=1
+        )
         pooled = centers[labels]
         similarity = (features * pooled).sum(1)
         coherent = (similarity >= 0.60) & (z > 0)
         size = torch.zeros_like(labels).scatter_add_(0, labels, coherent.long())
         use = coherent & (size[labels] >= 3)
         targets = torch.where(
-            (use & (similarity >= 0.8))[:, None], targets + fraction * (pooled - features), targets
+            (use & (similarity >= 0.8))[:, None],
+            targets + fraction * (pooled - features),
+            targets,
         )
     labels = torch.where(reliable & use[cells], labels[cells], -1)
     targets = normalize(targets, dim=1)[cells] * reliable[:, None]
     return labels.view(2 * h, 2 * w), centers, targets.view(2 * h, 2 * w, d)
 
 
-def associate_centers(means, accepted, pose, intrinsics, depth, labels, memory, proposals):
+def associate_centers(
+    means, accepted, pose, intrinsics, depth, labels, memory, proposals
+):
     """Pool projected voters in CUDA before transferring compact evidence to the CPU."""
     fx, fy, cx, cy = intrinsics
     h, w = depth.shape
@@ -86,8 +102,13 @@ def associate_centers(means, accepted, pose, intrinsics, depth, labels, memory, 
     inside = accepted & (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
     u, v = u.clamp(0, w - 1), v.clamp(0, h - 1)
     obs = depth[v, u]
-    groups = labels[(2 * v + 1) * labels.shape[0] // (2 * h), (2 * u + 1) * labels.shape[1] // (2 * w)]
-    rows = torch.where(inside & (groups >= 0) & (obs > 0) & ((z - obs).abs() < 0.03 + 0.06 * obs))[0]
+    groups = labels[
+        (2 * v + 1) * labels.shape[0] // (2 * h),
+        (2 * u + 1) * labels.shape[1] // (2 * w),
+    ]
+    rows = torch.where(
+        inside & (groups >= 0) & (obs > 0) & ((z - obs).abs() < 0.03 + 0.06 * obs)
+    )[0]
     groups = groups[rows]
     compatible, descriptors = memory.pool(rows, groups, proposals)
     pairs = torch.stack((rows, groups), dim=1).cpu().numpy()[compatible]

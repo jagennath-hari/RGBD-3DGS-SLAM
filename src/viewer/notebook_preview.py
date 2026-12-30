@@ -41,7 +41,7 @@ class NotebookPreview:
 
         view(10, 48, "Input RGB", data["rgb"])
         view(340, 48, "Gaussian render", data["rendered"])
-        view(10, 317, "UniDepthV2 depth", depth_colors(data["depth"]))
+        view(10, 317, "Predicted depth", depth_colors(data["depth"]))
         view(340, 317, "Rendered depth", depth_colors(data["rendered_depth"]))
 
         draw.text((674, 48), "Estimated camera path (XY)", font=label)

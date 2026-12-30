@@ -22,7 +22,9 @@ def components(rgb, depth, grid, *, threshold=0.83):
     front = np.minimum(z[a], z[b])
     adjacent = (front > 0) & (np.abs(z[a] - z[b]) < 0.025 + 0.05 * front)
     join = adjacent & (similarity - 0.25 * contrast > threshold)
-    edges = csr_matrix((np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w))
+    edges = csr_matrix(
+        (np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w)
+    )
     count, labels = connected_components(edges, directed=False)
     sums = np.zeros((count, patches.shape[1]), np.float32)
     np.add.at(sums, labels, patches)
@@ -43,7 +45,10 @@ def region_targets(rgb, depth, grid):
     patches = grid.astype(np.float32)
     targets = patches.copy()
     # Never pool across missing depth, ambiguous masks or a weak feature match.
-    for groups, descriptors, fraction in ((fine, local, 0.35), (labels, proposals, 0.25)):
+    for groups, descriptors, fraction in (
+        (fine, local, 0.35),
+        (labels, proposals, 0.25),
+    ):
         pooled = descriptors[groups.clip(min=0)]
         valid = (groups >= 0) & ((patches * pooled).sum(axis=2) >= 0.8)
         targets[valid] += fraction * (pooled[valid] - patches[valid])
@@ -66,9 +71,15 @@ def project_visible(means, visible, pose, intrinsics, depth, labels):
     u, v = u[inside], v[inside]
     observed = depth[v, u]
     # Match the pixel-center lookup in the CUDA footprint accumulator.
-    match = labels[(2 * v + 1) * labels.shape[0] // (2 * h),
-                   (2 * u + 1) * labels.shape[1] // (2 * w)]
-    valid = (match >= 0) & (observed > 0) & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
+    match = labels[
+        (2 * v + 1) * labels.shape[0] // (2 * h),
+        (2 * u + 1) * labels.shape[1] // (2 * w),
+    ]
+    valid = (
+        (match >= 0)
+        & (observed > 0)
+        & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
+    )
     return rows[inside][valid], match[valid]
 
 
@@ -89,9 +100,11 @@ class RegionMap:
     def resize(self, keep, added, parents=None, split_count=0):
         # Parent indices refer to the old table, including retired split rows.
         def resized(values, *, discount=False):
-            extra = np.zeros(added, values.dtype) if parents is None else values[parents]
+            extra = (
+                np.zeros(added, values.dtype) if parents is None else values[parents]
+            )
             if discount:
-                children = extra[:2 * split_count]
+                children = extra[: 2 * split_count]
                 children[:] = (children + 1) // 2
             return np.concatenate((values[keep], extra))
 
@@ -120,7 +133,9 @@ class RegionMap:
         # Repeated observations of the SAME competitor must beat the incumbent.
         # Unrelated boundary fragments cannot jointly erase a stable identity.
         repeat = self.alternative[negative] == region
-        self.evidence[negative] = np.where(repeat, np.minimum(8, self.evidence[negative] + 1), 1)
+        self.evidence[negative] = np.where(
+            repeat, np.minimum(8, self.evidence[negative] + 1), 1
+        )
         self.alternative[negative] = region
         weaken = negative[repeat | (self.support[negative] <= 2)]
         self.support[weaken] -= 1
@@ -165,8 +180,11 @@ class RegionMap:
                 # allocating a different challenger on every disagreement.
                 pending = self.alternative[indices]
                 choices, seen = np.unique(pending[pending > 0], return_counts=True)
-                if (len(choices) and seen.max() >= max(3, .6 * seen.sum())
-                        and self.prototypes[choices[seen.argmax()]] @ feature >= .78):
+                if (
+                    len(choices)
+                    and seen.max() >= max(3, 0.6 * seen.sum())
+                    and self.prototypes[choices[seen.argmax()]] @ feature >= 0.78
+                ):
                     region = int(choices[seen.argmax()])
                 else:
                     region = self.next_id
@@ -181,11 +199,11 @@ class RegionMap:
         self._compact()
 
     def summary(self):
-        return dict(
-            updates=self.updates,
-            regions=len(self.prototypes),
-            assigned=int(np.count_nonzero(self.ids)),
-            confirmed=int(np.count_nonzero(self.support >= 2)),
-            matched_votes=self.reobserved,
-            agreement=self.agreed / self.reobserved if self.reobserved else None,
-        )
+        return {
+            "updates": self.updates,
+            "regions": len(self.prototypes),
+            "assigned": int(np.count_nonzero(self.ids)),
+            "confirmed": int(np.count_nonzero(self.support >= 2)),
+            "matched_votes": self.reobserved,
+            "agreement": self.agreed / self.reobserved if self.reobserved else None,
+        }

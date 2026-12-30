@@ -10,7 +10,12 @@ def parse_args(argv=None):
     parser.add_argument("--semantics", action="store_true")
     parser.add_argument(
         "--profile",
-        choices=["splatslam", "splatslam-keyframes", "splatslam-window", "splatslam-rgbd"],
+        choices=[
+            "splatslam",
+            "splatslam-keyframes",
+            "splatslam-window",
+            "splatslam-rgbd",
+        ],
         default="splatslam",
     )
     parser.add_argument("--exposure", action="store_true")
@@ -82,7 +87,9 @@ def parse_args(argv=None):
         or args.keyframe_steps < args.mapping_steps
         or os.environ.get("FIXED_CAMERA") != "1"
     ):
-        parser.error("Keyframe mapping requires fixed intrinsics and a valid keyframe budget")
+        parser.error(
+            "Keyframe mapping requires fixed intrinsics and a valid keyframe budget"
+        )
     if args.steps is not None and (not args.frames or args.steps < args.frames):
         parser.error("Each mapping frame requires at least one update")
     return args
