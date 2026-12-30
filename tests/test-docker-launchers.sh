@@ -135,7 +135,7 @@ grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
 grep -Fxq "$scene/rgb:/data/rgb:ro" "$DOCKER_LOG"
 grep -Fxq -- ros_output.py "$DOCKER_LOG"
 if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
-for spec in 'fr1-desk freiburg1_desk' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
+for spec in 'fr1-desk freiburg1_desk' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
     mkdir -p "$seq/rgb" "$seq/depth"
@@ -159,6 +159,9 @@ for prior in raster orb-pnp orb-xfeat; do
     check_launcher_option --tracking-steps 35
     check_launcher_option --stride 8
 done
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-xfeat --revisit
+grep -Fxq -- --revisit "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-pnp --revisit 2>/dev/null; then exit 1; fi
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd

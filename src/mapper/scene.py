@@ -1,5 +1,6 @@
 """Camera conventions and causal tracking against the last completed Gaussian map."""
 
+import math
 from collections import deque
 
 import torch
@@ -98,6 +99,13 @@ def raster_seed(model, pose, previous, interval, intrinsics, batch, near_plane):
     return scene.camera_pose(delta)
 
 
+def pose_distance(first, second):
+    """Distance in metres and angle in degrees between two poses."""
+    cosine = ((first[:3, :3] * second[:3, :3]).sum().item() - 1) / 2
+    turn = math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+    return (first[:3, 3] - second[:3, 3]).norm().item(), turn
+
+
 class MapTracker:
     def __init__(
         self,
@@ -109,6 +117,7 @@ class MapTracker:
         stable_projection=False,
         exposure=False,
         rgbd_preset=False,
+        hold_pnp=False,
     ):
         if (exposure or rgbd_preset) and not keyframe_mode:
             raise ValueError("Camera adjustments require a keyframe profile")
@@ -132,6 +141,7 @@ class MapTracker:
             from orb_pnp import OrbXFeat
 
             self.orb = OrbXFeat(near_plane)
+        self.hold_pnp = hold_pnp
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -204,14 +214,23 @@ class MapTracker:
                     # Keep a well supported PnP pose so the mapper can add them.
                     if delta is None or inliers < 40 or "coverage" not in str(error):
                         raise
-                    pose = initial
-                    depth = batch["depth_image"]
-                    median = depth[torch.isfinite(depth) & (depth > 0)].median().item()
-                    stats = dict(tracking_skipped=True, rendered_median_m=median)
-                    if self.exposure:
-                        stats["exposure"] = [0.0, 0.0]
+                    pose, stats = initial, dict(tracking_skipped=True)
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
+            if self.hold_pnp and delta is not None and inliers >= 100:
+                # Where the map covers little of the view it can pull the camera away.
+                # Many matched points locate the camera better than that.
+                shift, turn = pose_distance(pose, initial)
+                if shift > 0.05 or turn > 3:
+                    pose = initial
+                    stats["tracking_rejected"] = True
+            if stats.get("tracking_skipped") or stats.get("tracking_rejected"):
+                # No refinement at this pose means no rendered depth or exposure either.
+                depth = batch["depth_image"]
+                valid = torch.isfinite(depth) & (depth > 0)
+                stats["rendered_median_m"] = depth[valid].median().item()
+                if self.exposure:
+                    stats["exposure"] = [0.0, 0.0]
             if self.orb is not None:
                 stats.update(pnp_used=delta is not None, pnp_inliers=inliers)
                 if self.motion_prior == "orb-xfeat":

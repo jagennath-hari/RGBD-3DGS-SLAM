@@ -75,8 +75,8 @@ runs before each mapping update after initialization.
 
 There is no optical flow, PnP or supplied-pose fallback. Camera intrinsics and
 metric scale are predictions. Their errors can accumulate as drift. The current
-implementation does not perform loop closure, global pose refinement,
-or relocalization. [Live ROS 2 ingestion](inputs.md#ros-2-and-camera-input)
+implementation does not relocalize a lost camera. Loop closure is available
+as an [experimental option](revisits.md) and off by default. [Live ROS 2 ingestion](inputs.md#ros-2-and-camera-input)
 is now available in the parent launcher.
 
 ### Map updates
