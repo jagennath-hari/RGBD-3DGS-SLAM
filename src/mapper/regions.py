@@ -5,7 +5,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 
-def components(rgb, depth, grid):
+def components(rgb, depth, grid, *, threshold=0.83):
     """Connect neighboring patches across compatible features and continuous surfaces."""
     h, w = grid.shape[:2]
     y, x = np.indices((h, w))
@@ -21,7 +21,7 @@ def components(rgb, depth, grid):
     contrast = np.abs(color[a] - color[b]).mean(axis=1)
     front = np.minimum(z[a], z[b])
     adjacent = (front > 0) & (np.abs(z[a] - z[b]) < 0.025 + 0.05 * front)
-    join = adjacent & (similarity - 0.25 * contrast > 0.83)
+    join = adjacent & (similarity - 0.25 * contrast > threshold)
     edges = csr_matrix((np.ones(join.sum(), bool), (a[join], b[join])), shape=(h * w, h * w))
     count, labels = connected_components(edges, directed=False)
     sums = np.zeros((count, patches.shape[1]), np.float32)
@@ -34,6 +34,21 @@ def components(rgb, depth, grid):
     sizes = np.bincount(labels[coherent], minlength=count)
     labels[~coherent | (sizes[labels] < 3)] = -1
     return labels.reshape(h, w), descriptors
+
+
+def region_targets(rgb, depth, grid):
+    """Pool features inside coherent fine and coarse masks, preserving boundary patches."""
+    labels, proposals = components(rgb, depth, grid)
+    fine, local = components(rgb, depth, grid, threshold=0.91)
+    patches = grid.astype(np.float32)
+    targets = patches.copy()
+    # Never pool across missing depth, ambiguous masks or a weak feature match.
+    for groups, descriptors, fraction in ((fine, local, 0.35), (labels, proposals, 0.25)):
+        pooled = descriptors[groups.clip(min=0)]
+        valid = (groups >= 0) & ((patches * pooled).sum(axis=2) >= 0.8)
+        targets[valid] += fraction * (pooled[valid] - patches[valid])
+    targets /= np.maximum(np.linalg.norm(targets, axis=2, keepdims=True), 1e-8)
+    return labels, proposals, targets
 
 
 def project_visible(means, visible, pose, intrinsics, depth, labels):

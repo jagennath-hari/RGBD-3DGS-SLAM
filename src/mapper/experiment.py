@@ -255,10 +255,15 @@ def train(args, run, report, output):
                 mapper.observe_regions(
                     camera, tracker.pose, intrinsics, rgb, depth, grids[0], batch["depth_image"][..., 0]
                 )
-                entry["region_ms"] = (time.perf_counter() - begin_regions) * 1000
-                region_times.append(entry["region_ms"])
+                region_ms = (time.perf_counter() - begin_regions) * 1000
             if places:
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
+            if args.semantics and (entry["keyframe"] or i + 1 == total_frames):
+                begin_cleanup = time.perf_counter()
+                mapper.refresh_regions(force="corrections" in entry or i + 1 == total_frames)
+                if entry["keyframe"]:
+                    entry["region_ms"] = region_ms + (time.perf_counter() - begin_cleanup) * 1000
+                    region_times.append(entry["region_ms"])
             mapped = time.perf_counter()
             if i % 50 == 0:
                 save_map(mapper, entry, run, tracker.pose.tolist())
@@ -296,7 +301,7 @@ def train(args, run, report, output):
                         tracker.near_plane,
                         preview=preview,
                         preview_splats=preview_splats,
-                        region_ids=mapper.regions.ids if args.semantics else None,
+                        region_ids=mapper.surface_ids if args.semantics else None,
                     )
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
                     print(f"Viewer updates disabled: {error}", flush=True)
@@ -315,6 +320,8 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
+    if args.semantics and i != total_frames:
+        mapper.refresh_regions(force=True)
     save_map(mapper, entry, run, tracker.pose.tolist())
     report.update(
         frames=i,
@@ -326,10 +333,11 @@ def train(args, run, report, output):
     if keyframe_mode:
         report["keyframes"] = mapper.keyframes
     if args.semantics:
-        report["semantics"] = mapper.regions.summary()
+        report["semantics"] = mapper.region_summary()
         if geometry:
             report["semantics"]["encoder"] = f"{depth_name} {geometry.encoder} layer 18"
         report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
+        report["semantics"]["mean_keyframe_ms"] = float(np.mean(region_times))
         report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
     report["median_ms"] = dict(
         zip(

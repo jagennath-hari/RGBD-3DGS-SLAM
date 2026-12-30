@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 import torch
 
-from region_mapper import FeatureMemory
+from region_mapper import FeatureMemory, RegionMapper
+from regions import RegionMap
 
 
 class FeatureMemoryChecks(unittest.TestCase):
@@ -55,3 +56,19 @@ class FeatureMemoryChecks(unittest.TestCase):
         torch.testing.assert_close(self.memory.embedding[:2], self.unit[[1, 2]])
         self.assertFalse(self.memory.embedding[2:].any())
         self.assertFalse(self.memory.weight[2:].any())
+
+    def test_surface_export_keeps_direct_evidence_separate(self):
+        mapper = RegionMapper.__new__(RegionMapper)
+        mapper.memory = self.memory
+        self.memory.fuse(self.unit, self.mass)
+        mapper.regions = RegionMap(3)
+        mapper.regions.ids[:] = [12, 0, 23]
+        mapper.regions.support[:] = [2, 0, 1]
+        mapper.surface_ids = np.array([12, 12, 0], np.int32)
+        state = mapper.region_state()
+        np.testing.assert_array_equal(state["region_id"], [12, 12, 0])
+        np.testing.assert_array_equal(state["direct_region_id"], [12, 0, 23])
+        np.testing.assert_array_equal(state["support"], [2, 0, 1])
+        np.testing.assert_array_equal(state["prototype_id"], [12])
+        expected = (self.unit[0] + self.unit[1]).cpu() / (2 ** 0.5)
+        torch.testing.assert_close(state["descriptors"], expected[None])

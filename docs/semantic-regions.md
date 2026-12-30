@@ -85,7 +85,9 @@ replays. The feature changes do not feed into pose estimation.
    64 dimensions with a fixed random matrix, normalize it and transmit a
    35 × 46 FP16 grid with each RGB-D frame. The mapper decides which frames
    are keyframes downstream, so the extra 206,080 bytes travel on every frame.
-2. On keyframes, rasterize the map at the refined pose. Each pixel votes
+2. On keyframes, form fine and coarse connected patch groups using feature
+   similarity, RGB contrast and depth continuity. Blend a patch with each
+   group descriptor only if they agree. Rasterize at the refined pose. Each pixel votes
    for the Gaussians that contributed to it, weighted by opacity times
    remaining transmittance. The vote tapers to zero when the axial depth
    residual reaches 3 cm plus 6% of observed depth. Even a rejected
@@ -96,7 +98,7 @@ replays. The feature changes do not feed into pose estimation.
    strengthens an update. Below 0.55, a conflicting observation can reduce
    the weight by at most 0.25 and cannot write a descriptor or vote on an ID.
    When the weight reaches zero, later observations can initialize it again.
-4. Form connected patch groups using appearance, RGB and depth. For each group,
+4. For each coarse group,
    pool compatible fused descriptors of contributing Gaussians whose projected
    centers also agree in depth. Compare this result with overlapping region
    prototypes. An existing ID needs cosine similarity of at least 0.78, three
@@ -107,18 +109,34 @@ replays. The feature changes do not feed into pose estimation.
    Split children get its ID and descriptor with half the feature weight and
    half the support rounded up. Fresh observations start unknown. The feature
    pass has no gradients and does not feed into tracking or map optimization.
+6. On the first keyframe, every six keyframes thereafter, after map corrections
+   and at the end, group adjacent fragments in 3D. Require contact at three
+   or more separate Gaussian centers on each side and agreement with a common
+   anchor. This limits merges through thin bridges. For weakly supported rows,
+   compare local votes for the leading two IDs and check the winning prototype.
+   Skip close calls. Reject new collisions across strong feature boundaries.
+   The next pass can undo a merge because it starts from the direct observations.
 
 These are surface groups, with IDs local to one run. Two objects can share a
 region and one object can span multiple regions. Fine details can disappear
 at patch resolution, and revisiting a surface after all its rows were pruned
 can produce a new ID. Grouping uses no class names or text prompts.
+Very small regions can disappear, especially with fewer than eight Gaussians.
+
+The two group scales follow the idea of [LangSplat's multiscale masks](https://github.com/minghanqin/LangSplat/blob/main/preprocess.py).
+We reuse the depth encoder and keep an online feature average. [Feature 3DGS](https://github.com/ShijieZhou-UCLA/feature-3dgs/blob/main/train.py)
+and [LangSplatV2](https://github.com/ZhaoYujie2002/LangSplatV2/blob/main/train.py)
+train against rendered feature maps. Our local vote uses existing region prototypes
+and requires no offline training, learned codebook or additional model.
 
 ## Outputs
 
 The mapper saves region data alongside the model in `map.pt`. The evaluator
-writes `regions.npz` next to `gaussians.ply`. Each `region_id` and `support`
-entry corresponds to the same row in the PLY. ID zero is unknown. The
-`prototype_id` array identifies the rows of `descriptors`. IDs may have gaps.
+writes `regions.npz` next to `gaussians.ply`. Each PLY row has a grouped
+`region_id` for the viewer, a `direct_region_id` from keyframe votes and
+`support` for that direct assignment. A propagated ID adds no support.
+ID zero means unknown. Each `prototype_id` identifies the corresponding
+group's normalized mean in `descriptors`. IDs may have gaps.
 
 The `embedding` array holds one 64-dimensional FP16 feature per PLY row.
 `feature_weight` holds the corresponding FP32 evidence. A zero weight means
@@ -132,9 +150,33 @@ Gaussians, and those with evidence of at least two (`confirmed`). Support
 is capped at eight and decreases on disagreement. The `agreement` fraction
 counts known votes for the winner among accepted matches only. It measures
 internal consistency and excludes ambiguous and unseen regions. Measuring
-object accuracy requires independently annotated data. The median keyframe
-time includes visibility and fusion. Use end-to-end FPS to include the
-feature projection and transfer cost.
+object accuracy requires independently annotated data. Compare `regions`
+and `assigned` with `direct_regions` and `direct_assigned` to check how much
+grouping changed the map. Median and mean keyframe times include periodic
+grouping passes. The mean captures their cost better. Use end-to-end FPS
+to include the feature projection and transfer cost.
+
+## Checking fragmentation
+
+On three previously exported maps, we ran one grouping pass with no prior
+group assignments. Gaussian rows, embeddings, direct IDs and camera poses
+were fixed. Coverage is the percentage of Gaussians with a nonzero ID.
+
+| Map | IDs before → after | IDs under 10 rows | Coverage |
+| --- | ---: | ---: | ---: |
+| FR1 Room, FoundationGeo | 1,670 → 379 | 1,307 → 57 | 69.3% → 76.5% |
+| FR1 Desk, FoundationGeo | 520 → 159 | 341 → 44 | 77.4% → 84.1% |
+| FR1 Desk, UniDepthV2 | 662 → 212 | 458 → 41 | 71.4% → 76.4% |
+
+Suppression of small fragments directly affects these counts. Inspect
+the same views for lost objects and merged boundaries before drawing
+conclusions about segmentation quality.
+
+A separate RTX A6000 replay with FoundationGeo TensorRT, FR1 Room at
+stride 16, calibrated depth scale and loop closure processed 86 frames.
+The final map had 1,596 direct IDs and 363 grouped IDs. Semantic processing
+over 79 keyframes took 10.6 ms median, 44.2 ms mean and 196.9 ms at the
+95th percentile. The periodic CPU grouping pass can cause visible pauses.
 
 ## FR1 Desk experiments
 
