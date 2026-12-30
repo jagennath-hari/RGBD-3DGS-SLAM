@@ -142,3 +142,17 @@ class FeatureRasterChecks(unittest.TestCase):
         torch.testing.assert_close(features.norm(dim=1), weight)
         self.assertLess(check.loss(features), check.loss(initial))
         self.assertIsNone(refine(features, [first, None, last]))
+
+    def test_adaptive_rays_index_only_selected_patches(self):
+        from feature_views import sample_view
+
+        grid = torch.zeros(4, 4, 64, device="cuda")
+        grid[..., 0] = 1
+        proj = (4, 4, torch.tensor([0], device="cuda"), torch.tensor([[0, 1]], device="cuda"),
+                torch.tensor([[1., 1.]], device="cuda"), torch.ones(1, device="cuda"),
+                torch.tensor([[.01, 0., .01]], device="cuda"))
+        view = sample_view(proj, torch.tensor([.8], device="cuda"), torch.ones((4, 4), device="cuda"),
+                           grid, torch.tensor([True], device="cuda"), adaptive=True)
+        self.assertEqual(len(view.target), 4)
+        torch.testing.assert_close(view.patch, torch.arange(4, device="cuda"))
+        self.assertTrue((view.target[:, 0] == 1).all())

@@ -251,7 +251,7 @@ def train(args, run, report, output):
             if args.semantics and entry["keyframe"]:
                 begin_regions = time.perf_counter()
                 mapper.observe_regions(
-                    camera, tracker.pose, intrinsics, rgb, depth, grids[0], batch["depth_image"][..., 0]
+                    camera, tracker.pose, intrinsics, batch["image"], grids[0], batch["depth_image"][..., 0]
                 )
                 region_ms = (time.perf_counter() - begin_regions) * 1000
             if places:
@@ -332,7 +332,8 @@ def train(args, run, report, output):
         report["keyframes"] = mapper.keyframes
     if args.semantics:
         report["semantics"] = mapper.region_summary()
-        report["semantics"]["encoder"] = f"{depth_name} {FOUNDATIONGEO.encoder} layer 18"
+        report["semantics"]["encoder"] = f"{depth_name} {FOUNDATIONGEO.encoder} layers 5/12/18/24"
+        report["semantics"]["projection"] = "fixed random 64D"
         report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
         report["semantics"]["mean_keyframe_ms"] = float(np.mean(region_times))
         report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))

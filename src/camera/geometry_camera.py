@@ -1,7 +1,6 @@
 """RGB to metric axial depth, camera intrinsics and optional region features."""
 
 import torch
-import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 
 from stream import DEPTH_BACKENDS, FEATURE_SHAPE, FOUNDATIONGEO, HEIGHT, WIDTH
@@ -18,7 +17,9 @@ class GeometryCamera:
         self.model = FoundationGeo.from_pretrained(path).eval().cuda()
         backbone = self.model.backbone
         if semantics:
-            self.layer = self.model.intermediate_layers.index(17)
+            from semantic_projection import PatchProjection
+
+            self.projection = PatchProjection(self.model.intermediate_layers, backbone.embed_dim, "cuda")
             self.model.head.register_forward_pre_hook(self._foundation_features)
         if backend == "foundationgeo-trt":
             from trt_foundation import enable_foundation_trt
@@ -28,11 +29,6 @@ class GeometryCamera:
         self.decoder = "reference"
         self.features = None
         self.semantics = semantics
-        if semantics:
-            self.projection = torch.randn(
-                backbone.embed_dim, FEATURE_SHAPE[-1], generator=torch.Generator().manual_seed(42)
-            ).cuda()
-
         if backend == "foundationgeo-trt" and decoder != "reference":
             self._install_decoder(decoder)
 
@@ -58,12 +54,7 @@ class GeometryCamera:
 
     def _foundation_features(self, module, inputs):
         # The head already receives normalized patch tokens separately from CLS.
-        self._project(inputs[0][self.layer][0][0])
-
-    def _project(self, patches):
-        with torch.autocast("cuda", enabled=False):
-            projected = patches.float() @ self.projection
-            self.features = F.normalize(projected, dim=-1).reshape(FEATURE_SHAPE).half()
+        self.features = self.projection(inputs[0]).reshape(FEATURE_SHAPE)
 
     @torch.inference_mode()
     def infer(self, image, camera=None):

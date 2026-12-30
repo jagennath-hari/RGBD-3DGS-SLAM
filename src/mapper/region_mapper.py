@@ -6,8 +6,9 @@ from torch.nn.functional import normalize
 
 from gaussian_splatting_slam.online import OnlineMapper
 from gaussian_splatting_slam.tracking_raster import _project_tiles, raster_features
-from feature_views import refine, sample_view
-from regions import RegionMap, project_visible, region_targets
+from feature_views import refine, sample_view, select_views
+from regions import RegionMap
+from patch_groups import associate_centers, group_patches
 from surface_regions import REFRESH_INTERVAL, consolidate
 from stream import FEATURE_SHAPE
 
@@ -73,6 +74,8 @@ class RegionMapper(OnlineMapper):
         self.regions = RegionMap(len(points))
         self.surface_ids = np.zeros(len(points), np.int32)
         self.last_refresh = 0
+        self.region_changes = 0
+        self.region_comparisons = 0
         self.patch_views = {}
         self.refinements = []
         self.memory = FeatureMemory(len(points), self.model.means.device)
@@ -88,21 +91,21 @@ class RegionMapper(OnlineMapper):
         self.surface_ids = np.concatenate((self.surface_ids[keep], fresh))
 
     @torch.no_grad()
-    def observe_regions(self, camera, pose, intrinsics, rgb, depth, grid, device_depth):
-        labels, proposals, targets = region_targets(rgb, depth, grid)
-        patches = torch.tensor(targets, device=device_depth.device, dtype=torch.float32)
+    def observe_regions(self, camera, pose, intrinsics, rgb, grid, device_depth):
+        device = device_depth.device
+        labels, proposals, patches = group_patches(
+            torch.as_tensor(rgb, device=device), device_depth, torch.as_tensor(grid, device=device)
+        )
         # Retain targets only for cameras in the bounded mapper window.
         self.patch_views[id(camera)] = patches
         self.patch_views = {id(view): self.patch_views[id(view)] for view, _ in self.window
                             if id(view) in self.patch_views}
         sums, mass = raster_features(self.model, camera, self.near_plane, device_depth, patches)
         accepted = self.memory.fuse(sums, mass)
-        rows, groups = project_visible(
-            self.model.means.cpu().numpy(), accepted.cpu().numpy(), pose.cpu().numpy(),
-            intrinsics, depth, labels,
+        rows, groups, descriptors = associate_centers(
+            self.model.means, accepted, pose, intrinsics, device_depth, labels, self.memory, proposals
         )
-        compatible, descriptors = self.memory.pool(rows, groups, proposals)
-        self.regions.associate(rows[compatible], groups[compatible], descriptors)
+        self.regions.associate(rows, groups, descriptors)
 
     @torch.no_grad()
     def refresh_regions(self, *, force=False):
@@ -112,29 +115,40 @@ class RegionMapper(OnlineMapper):
             return
         if len(self.window) >= 3 and self.last_refresh != self.regions.updates:
             views = []
-            for camera, batch in list(self.window)[-3:]:
+            for camera, batch in select_views(self.window):
                 grid = self.patch_views.get(id(camera))
                 if grid is not None:
                     views.append(sample_view(
                         _project_tiles(self.model, camera, self.near_plane),
                         self.model.opacities.sigmoid(), batch["depth_image"][..., 0],
-                        grid, self.memory.weight > 0,
+                        grid, self.memory.weight > 0, adaptive=True,
                     ))
             result = refine(self.memory.embedding, views)
             if result is not None:
                 self.refinements.append(result)
-        self.surface_ids = consolidate(
+        current = consolidate(
             self.model.means.cpu().numpy(),
             (self.model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1).cpu().numpy(),
             self.memory.embedding.cpu().numpy(),
             self.regions.ids, self.regions.support, self.surface_ids,
         )
+        shared = (current > 0) & (self.surface_ids > 0)
+        self.region_comparisons += int(shared.sum())
+        self.region_changes += int(np.count_nonzero(shared & (self.surface_ids != current)))
+        self.surface_ids = current
         self.last_refresh = self.regions.updates
 
     def region_summary(self):
         report = self.regions.summary()
         report["feature_refinements"] = self.refinements
-        report["direct_regions"] = report["regions"]
+        report["id_changes"] = self.region_changes
+        report["id_comparisons"] = self.region_comparisons
+        report["id_change_rate"] = (
+            self.region_changes / self.region_comparisons if self.region_comparisons else None
+        )
+        report["contested"] = int(np.count_nonzero(self.regions.evidence))
+        report["codebook_entries"] = len(self.regions.prototypes)
+        report["direct_regions"] = len(np.unique(self.regions.ids[self.regions.ids > 0]))
         report["direct_assigned"] = report["assigned"]
         report["regions"] = len(np.unique(self.surface_ids[self.surface_ids > 0]))
         report["assigned"] = int(np.count_nonzero(self.surface_ids))
@@ -149,10 +163,18 @@ class RegionMapper(OnlineMapper):
         features = np.zeros((len(labels), FEATURE_SHAPE[-1]), np.float32)
         np.add.at(features, index.ravel(), self.memory.embedding.cpu().numpy())
         features /= np.maximum(np.linalg.norm(features, axis=1, keepdims=True), 1e-8)
+        # Direct and competing IDs index the sparse codebook, whereas the
+        # displayed IDs index the separately consolidated surface descriptors.
+        code_ids = np.array(sorted(regions.prototypes), dtype=np.int32)
+        codes = np.asarray([regions.prototypes[i] for i in code_ids], dtype=np.float16)
         return dict(
+            code_id=torch.from_numpy(code_ids),
+            code_descriptor=torch.from_numpy(codes.reshape(-1, FEATURE_SHAPE[-1])),
             region_id=torch.from_numpy(ids),
             direct_region_id=torch.from_numpy(regions.ids),
             support=torch.from_numpy(regions.support),
+            alternative_id=torch.from_numpy(regions.alternative),
+            alternative_support=torch.from_numpy(regions.evidence),
             embedding=self.memory.embedding.half().cpu(),
             feature_weight=self.memory.weight.cpu(),
             prototype_id=torch.from_numpy(labels[labels > 0]),

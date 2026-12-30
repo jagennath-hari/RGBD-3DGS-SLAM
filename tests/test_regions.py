@@ -115,6 +115,35 @@ class RegionTests(unittest.TestCase):
         np.testing.assert_array_equal(self.regions.ids[:12], old)
         self.assertTrue(np.all(self.regions.ids[12:] > old.max()))
 
+    def test_competing_ids_must_repeat_to_erase_strong_evidence(self):
+        rows = np.arange(4)
+        memory = RegionMap(4)
+        groups = np.zeros(4, int)
+        for _ in range(4):
+            memory.associate(rows, groups, np.array([[1., 0., 0.]]))
+        for feature in ([0., 1., 0.], [0., 0., 1.], [0., 1., 0.]):
+            memory.associate(rows, groups, np.array([feature]))
+        np.testing.assert_array_equal(memory.support, 4)
+        challenger = memory.alternative[0]
+        for _ in range(5):
+            memory.associate(rows, groups, np.array([[0., 1., 0.]]))
+        np.testing.assert_array_equal(memory.ids, challenger)
+        np.testing.assert_array_equal(memory.alternative, 0)
+        self.assertGreater(memory.support.min(), 1)
+
+    def test_challenger_survives_resize_and_is_cleared_by_confirmation(self):
+        for _ in range(4):
+            self.observe()
+        left, right = self.regions.ids[[0, -1]]
+        self.regions._vote(np.array([0]), right)
+        self.regions.resize(self.means[:, 0] < 3, 2, np.array([0, 0]), split_count=1)
+        self.assertIn(right, self.regions.prototypes)
+        np.testing.assert_array_equal(self.regions.alternative[-2:], right)
+        np.testing.assert_array_equal(self.regions.evidence[-2:], 1)
+        self.regions._vote(np.array([0, -1, -2]), left)
+        self.assertFalse(self.regions.alternative.any())
+        self.assertFalse(self.regions.evidence.any())
+
     def test_no_visible_points(self):
         self.visible[:] = False
         self.observe()

@@ -64,11 +64,46 @@ class FeatureMemoryChecks(unittest.TestCase):
         mapper.regions = RegionMap(3)
         mapper.regions.ids[:] = [12, 0, 23]
         mapper.regions.support[:] = [2, 0, 1]
+        mapper.regions.prototypes = {12: self.unit[0].cpu().numpy(), 23: self.unit[2].cpu().numpy()}
         mapper.surface_ids = np.array([12, 12, 0], np.int32)
         state = mapper.region_state()
+        np.testing.assert_array_equal(state["code_id"], [12, 23])
+        torch.testing.assert_close(state["code_descriptor"], self.unit[[0, 2]].half().cpu())
         np.testing.assert_array_equal(state["region_id"], [12, 12, 0])
         np.testing.assert_array_equal(state["direct_region_id"], [12, 0, 23])
         np.testing.assert_array_equal(state["support"], [2, 0, 1])
         np.testing.assert_array_equal(state["prototype_id"], [12])
         expected = (self.unit[0] + self.unit[1]).cpu() / (2 ** 0.5)
         torch.testing.assert_close(state["descriptors"], expected[None])
+
+    def test_patch_graph_two_scales_and_long_chain(self):
+        from patch_groups import connected
+
+        a = torch.arange(1609, device="cuda")
+        join = torch.ones((2, len(a)), dtype=torch.bool, device="cuda")
+        join[1, 800] = False
+        roots = connected(1610, a, a + 1, join)
+        self.assertTrue((roots[0] == 0).all())
+        self.assertTrue((roots[1, :801] == 0).all())
+        self.assertTrue((roots[1, 801:] == 801).all())
+
+    def test_guided_subcells_respect_depth_and_color_edges(self):
+        from patch_groups import group_patches
+
+        rgb = torch.zeros(16, 24, 3, device="cuda", dtype=torch.uint8)
+        grid = torch.zeros(4, 6, 64, device="cuda")
+        grid[..., 0] = 1
+        for color_edge in (False, True):
+            depth = torch.ones(16, 24, device="cuda")
+            if color_edge:
+                rgb[:, 11:] = 255
+            else:
+                depth[:, 11:] = 2
+            labels, _, target = group_patches(rgb, depth, grid)
+            self.assertEqual(target.shape, (8, 12, 64))
+            self.assertTrue((labels >= 0).all())
+            self.assertTrue((labels[:, 5] == labels[:, 6]).all())
+            self.assertTrue((labels[:, 4] != labels[:, 5]).all())
+        labels, _, target = group_patches(rgb, depth.zero_(), grid)
+        self.assertFalse(target.any())
+        self.assertTrue((labels == -1).all())

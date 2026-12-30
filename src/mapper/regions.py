@@ -73,11 +73,13 @@ def project_visible(means, visible, pose, intrinsics, depth, labels):
 
 
 class RegionMap:
-    """One compact ID and evidence counter per Gaussian, one descriptor per region."""
+    """Sparse two-entry codebook per Gaussian with shared region descriptors."""
 
     def __init__(self, count):
         self.ids = np.zeros(count, np.int32)
         self.support = np.zeros(count, np.uint8)
+        self.alternative = np.zeros_like(self.ids)
+        self.evidence = np.zeros_like(self.support)
         self.prototypes = {}
         self.next_id = 1
         self.updates = 0
@@ -86,18 +88,43 @@ class RegionMap:
 
     def resize(self, keep, added, parents=None, split_count=0):
         # Parent indices refer to the old table, including retired split rows.
-        if parents is None:
-            ids, votes = np.zeros(added, np.int32), np.zeros(added, np.uint8)
-        else:
-            ids, votes = self.ids[parents], self.support[parents]
-            children = votes[:2 * split_count]
-            children[:] = (children + 1) // 2
-        self.ids = np.concatenate((self.ids[keep], ids))
-        self.support = np.concatenate((self.support[keep], votes))
+        def resized(values, *, discount=False):
+            extra = np.zeros(added, values.dtype) if parents is None else values[parents]
+            if discount:
+                children = extra[:2 * split_count]
+                children[:] = (children + 1) // 2
+            return np.concatenate((values[keep], extra))
+
+        self.ids = resized(self.ids)
+        self.support = resized(self.support, discount=True)
+        self.alternative = resized(self.alternative)
+        self.evidence = resized(self.evidence, discount=True)
         self._compact()
 
     def _compact(self):
-        self.prototypes = {i: self.prototypes[i] for i in np.unique(self.ids) if i}
+        active = np.unique(np.concatenate((self.ids, self.alternative)))
+        self.prototypes = {i: self.prototypes[i] for i in active if i}
+
+    def _vote(self, indices, region):
+        old = self.ids[indices]
+        agree = (old == region) | (old == 0)
+        positive, negative = indices[agree], indices[~agree]
+        # Recover a retired identity only after independent observations.
+        reinforced = self.alternative[positive] == region
+        votes = np.where(reinforced, self.evidence[positive], self.support[positive])
+        self.ids[positive] = region
+        self.support[positive] = np.minimum(8, votes + 1)
+        self.alternative[positive] = self.evidence[positive] = 0
+        if not len(negative):
+            return
+        # Repeated observations of the SAME competitor must beat the incumbent.
+        # Unrelated boundary fragments cannot jointly erase a stable identity.
+        repeat = self.alternative[negative] == region
+        self.evidence[negative] = np.where(repeat, np.minimum(8, self.evidence[negative] + 1), 1)
+        self.alternative[negative] = region
+        weaken = negative[repeat | (self.support[negative] <= 2)]
+        self.support[weaken] -= 1
+        self.ids[weaken[self.support[weaken] == 0]] = 0
 
     def associate(self, rows, groups, descriptors):
         """Vote on spatial overlap using the fused descriptor of each component."""
@@ -134,17 +161,18 @@ class RegionMap:
                 self.reobserved += len(known)
                 self.agreed += int(counts[winner])
             else:
-                region = self.next_id
-                self.next_id += 1
-                self.prototypes[region] = feature
-            # Repeated disagreement retires the assignment before a new ID
-            # can claim the surface. Never weld two persistent regions together.
-            agree = (old == 0) | (old == region)
-            positive, negative = indices[agree], indices[~agree]
-            self.ids[positive] = region
-            self.support[positive] = np.minimum(8, self.support[positive] + 1)
-            self.support[negative] -= 1
-            self.ids[negative[self.support[negative] == 0]] = 0
+                # Reuse a pending hypothesis across keyframes rather than
+                # allocating a different challenger on every disagreement.
+                pending = self.alternative[indices]
+                choices, seen = np.unique(pending[pending > 0], return_counts=True)
+                if (len(choices) and seen.max() >= max(3, .6 * seen.sum())
+                        and self.prototypes[choices[seen.argmax()]] @ feature >= .78):
+                    region = int(choices[seen.argmax()])
+                else:
+                    region = self.next_id
+                    self.next_id += 1
+                    self.prototypes[region] = feature
+            self._vote(indices, region)
         for region, observations in updates.items():
             # Update once using the fragment with the most geometric support.
             _, feature = max(observations, key=lambda item: item[0])

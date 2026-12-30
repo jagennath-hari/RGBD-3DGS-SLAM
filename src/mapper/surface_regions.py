@@ -32,7 +32,7 @@ def _neighbors(xyz, colors, embeddings):
     return nbr, cosine, contact, weight, close
 
 
-def _join_fragments(ids, support, features, nbr, cosine, contact, previous):
+def _join_fragments(ids, support, features, nbr, cosine, contact, previous, colors):
     labels, compact, size = np.unique(ids, return_inverse=True, return_counts=True)
     compact = compact.ravel()
     k = len(labels)
@@ -56,7 +56,13 @@ def _join_fragments(ids, support, features, nbr, cosine, contact, previous):
     similarity = np.einsum("ij,ij->i", center[u], center[v])
     small = np.minimum(size[u], size[v])
     keep = (breadth >= 3) & (count >= np.minimum(50, small * 0.28)) & (border >= 0.81)
-    keep &= similarity >= np.where(small >= 80, 0.89, 0.76)
+    # A continuous, low-contrast border can connect fragments that look
+    # different globally. Apply stricter checks at high-contrast borders.
+    rgb_gap = np.abs(colors[row] - colors[other]).mean(axis=1)
+    gap = np.bincount(group, weights=rgb_gap) / count
+    threshold = np.where(small >= 80, 0.89, 0.76)
+    smooth = (gap < .06) & (border >= .86) & (breadth >= 5)
+    keep &= similarity >= threshold - .04 * smooth + .06 * (gap > .14)
 
     # Star groups only. Every fragment must match its anchor directly, so a
     # chain of plausible links cannot join two unrelated endpoints.
@@ -112,7 +118,7 @@ def consolidate(xyz, colors, features, ids, support, previous=None):
     if len(ids) < 3 or not ids.any():
         return ids.copy()
     nbr, cosine, contact, weight, close = _neighbors(xyz, colors, features)
-    merged = _join_fragments(ids, support, features, nbr, cosine, contact, previous)
+    merged = _join_fragments(ids, support, features, nbr, cosine, contact, previous, colors)
     # Reserve compact index zero for unknown, even on a fully assigned map.
     names, index, count = np.unique(np.r_[0, merged], return_inverse=True, return_counts=True)
     labels = index.ravel()[1:].astype(np.int32)
