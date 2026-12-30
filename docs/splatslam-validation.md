@@ -1,8 +1,8 @@
 # Independent SplatSLAM test
 
 This check runs [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM)
-with [our incremental RGB-D changes](https://github.com/jagennath-hari/SplatSLAM/tree/feat/splatslam-metric-rgbd)
-and UniDepthV2. It uses color images and timestamps to estimate a metric
+with [our incremental RGB-D changes](https://github.com/jagennath-hari/SplatSLAM/tree/2e49bea4ead97384463187fc8ceab42922ae4b7c)
+and FoundationGeo. It uses color images and timestamps to estimate a metric
 trajectory and Gaussian map. The origin is the first camera. During replay,
 the viewer and ROS output publisher read reference poses for the XY plot. The predictor
 and mapper have no access to the reference file. Offline scoring uses both
@@ -22,7 +22,7 @@ cd RGBD-3DGS-SLAM
 ./run.sh
 ```
 
-A recursive clone checks out SplatSLAM and UniDepth at their pinned
+A recursive clone checks out SplatSLAM and FoundationGeo at their pinned
 commits. If you skipped that option, `./run.sh` initializes missing
 submodules automatically.
 
@@ -31,15 +31,15 @@ This skips the viewer build, live map updates and browser launch. ROS 2,
 map export and offline evaluation stay enabled. Share the `evaluation/report.json`
 file printed at the end. Check that the run completed all 613 frames for FR1 Desk.
 
-The first run downloads build dependencies, UniDepthV2 weights and missing
-TUM data, compiles the CUDA extensions and builds a local TensorRT engine.
-The default `trt-tuned-graph` uses FP16 and FP32 in the encoder and replays
+The first run downloads build dependencies, FoundationGeo weights and missing
+TUM data, compiles the CUDA extensions and builds local TensorRT engines.
+The default `foundationgeo-trt` uses FP16 and FP32 in the encoder and replays
 inference with a CUDA graph. No manual conversion or INT8 calibration is
 needed. The launcher uses GPU 0 by default and compiles for its CUDA
 architecture when recognized. If detection fails it uses the project's
 multi-architecture build. An explicit `TORCH_CUDA_ARCH_LIST` takes precedence.
 
-After Docker finishes, the terminal shows UniDepthV2 download progress in
+After Docker finishes, the terminal shows FoundationGeo download progress in
 megabytes. Cached weights go straight to loading. TensorRT compilation shows
 elapsed time because the builder does not report an overall percentage.
 Mapping and scoring bars use actual frame and depth-pair counts. Detailed
@@ -66,13 +66,11 @@ the following steps.
    RGB and axial depth. Exposure fitting and local bundle adjustment are on.
 3. Verify all timestamps, poses, revisions, map counts and updates against
    the RGB index. A missing frame or an incomplete map fails the audit.
-4. Export a 3DGS PLY and two camera trajectories. Evaluate RGB, trajectory
+4. Export a 3DGS PLY, semantic regions and two camera trajectories. Evaluate RGB, trajectory
    and surfaces using the available offline references. For the standard
    test keep the whole downloaded TUM directory, including the references.
 
-FR1 Desk is the default and shortest supported sequence with **613 RGB frames**.
-The other options are `--sequence fr2-desk`, `--sequence fr2-xyz` and
-`--sequence fr3-office`. Validation includes ROS 2 and a separate CPU subscriber.
+FR1 Desk is the default with **613 RGB frames**. Use `./run.sh --help` for the complete [sequence list](inputs.md#datasets). Validation includes ROS 2 and a separate CPU subscriber.
 Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
 rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
@@ -111,7 +109,7 @@ views. A forced kill can prevent saving. If the map and `metrics.json` are prese
 | Location inside the validation folder | What to check |
 | --- | --- |
 | `revision.txt`, `gpu.csv` | Parent commit, GPU model, driver and installed device memory |
-| `images.txt` | Docker image IDs for UniDepthV2 and SplatSLAM in that order |
+| `images.txt` | Docker image IDs for FoundationGeo and SplatSLAM in that order |
 | `check.log`, `replay.log` | Startup, TensorRT engine selection, test output and replay progress |
 | `viewer.log`, `scoring.log` | Dashboard startup when enabled and offline evaluation diagnostics |
 | `samples.csv`, `peak-device-mib.txt` | Whole-device sampling every 500 ms through checks, replay and scoring |

@@ -1,5 +1,7 @@
 # Mapping options and outputs
 
+The `splatslam-rgbd` demo enables [semantic regions](semantic-regions.md) when predicting depth. Use `--no-semantics` for geometry and RGB only.
+
 ## Frame selection and optimization budgets
 
 The demo (`./run.sh`) defaults to FR1 Desk with 613 frames. The standalone
@@ -26,8 +28,8 @@ Use the standalone launcher for `--start` and `--frames`.
 | `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` or `orb-xfeat` and 100 otherwise. |
 | `--revisit` | Off | Recognize places seen before and correct the camera path and the map when they have drifted. Needs `splatslam-rgbd` and `--motion-prior orb-xfeat`. See [Revisited places](revisits.md). |
-| `--fixed-camera` | Off | Use one UniDepthV2 camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
-| `--intrinsics` | Estimated | Use a known `FX,FY,CX,CY` calibration in pixels for a replay instead of the UniDepthV2 camera. Replaces `--fixed-camera`. |
+| `--fixed-camera` | Off | Use one FoundationGeo camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
+| `--intrinsics` | Estimated | Use a known `FX,FY,CX,CY` calibration in pixels for a replay instead of the FoundationGeo camera. Replaces `--fixed-camera`. |
 | `--mapping-steps` | 4 | Gaussian updates per incoming frame, with 60 additional updates on the first frame. In all three keyframe profiles the first frame gets 1,050 updates and ordinary frames default to one. |
 | `--keyframe-steps` | Profile dependent | Total updates on each later keyframe. Defaults to 10 for either joint profile or 150 for `splatslam-keyframes`. Must cover `--mapping-steps`. |
 | `--steps` | Unset | Legacy total mapping budget for explicit `--frames` runs. Replaces the per-frame budget including warmup. The earliest frames receive any remainder. |
@@ -56,12 +58,10 @@ They are independent. See the [full-sequence experiments](splatslam-refinements.
 for the measured combinations and reproduction commands.
 
 See the [motion and map density experiments](monogs-optimization.md)
-for the accuracy and timing tradeoffs. The motion prior uses only earlier
-poses estimated by Gaussian rasterization. Every pose after initialization
-still requires RGB and UniDepthV2 depth supervision.
+for the accuracy and timing tradeoffs. The optional `orb-xfeat` prior uses XFeat and LighterGlue when ORB fails to produce a pose or returns fewer than 100 PnP inliers. Every tracked pose is refined against Gaussian RGB and depth renders.
 
 The first frame defines the world origin. Each later image gets one depth
-prediction and one output pose. At the default `--tracking-steps 12`, the
+prediction and one output pose. With the standalone `splatslam` default of `--tracking-steps 12`, the
 tracker can refine its pose estimate 12 times against the same RGB and
 predicted depth. It scores the final correction with one more render and
 keeps the lowest supported loss. See the [tracking benchmarks](raster-tracking.md).
@@ -93,9 +93,9 @@ stop the run. The tracker has no fallback to external poses.
 | --- | --- |
 | `map.pt` | Gaussian model, step, timestamp, estimated intrinsics and camera-to-world pose. Replaced atomically at frame indices 0, 50, 100 and so on, and at completion. A render snapshot excludes optimizer and replay state. |
 | `trajectory.jsonl` | One entry per processed frame with online pose, intrinsics, tracking residuals, map size, additions, removals and losses. Adjusted runs also record active keyframes and subsequent revisions. The `ms` array records prediction, packet wait, tracking and mapping in that order. |
-| `metrics.json` | Revisions, frame and update counts, GPU usage, median stage times excluding startup, final-frame reconstruction and agreement with UniDepthV2 |
+| `metrics.json` | Revisions, frame and update counts, GPU usage, median stage times excluding startup, final-frame reconstruction and agreement with FoundationGeo |
 | `last-frame.png` | Final input image on the left and reloaded map render on the right |
-| `last-frame-depth.png` | UniDepthV2 prediction on the left and rendered depth on the right, black to white over 0–5 m |
+| `last-frame-depth.png` | FoundationGeo prediction on the left and rendered depth on the right, black to white over 0–5 m |
 | `last-frame-depth-m.npy` | Rendered float32 axial depth in metres, zero where invalid or opacity below 0.5 |
 | `packages.txt` | Mapper Python dependencies |
 

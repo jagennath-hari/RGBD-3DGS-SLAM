@@ -4,6 +4,7 @@ set -euo pipefail
 base=$(realpath "${1:?Pass a writable scratch directory}")
 cd "$(dirname "$0")/.."
 unset PYTHONHOME PYTHONPATH VIRTUAL_ENV
+export PYTHONDONTWRITEBYTECODE=1
 export UV_PYTHON_INSTALL_DIR="$base/python" UV_CACHE_DIR="$base/uv" UV_HTTP_TIMEOUT=600
 export CUDA_HOME="$base/cuda" TORCH_EXTENSIONS_DIR="$base/extensions" MAX_JOBS=2
 export PATH="$base/bootstrap/bin:$CUDA_HOME/bin:$PATH"

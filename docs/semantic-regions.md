@@ -1,41 +1,28 @@
-# Experimental feature regions
+# Semantic feature regions
 
-Run `./run.sh --semantics` for FR1 Desk with the normal RGB tracking
-defaults. In Viser, **Feature regions** switches between region colors and
-the original RGB appearance. Gray means the Gaussian has no current assignment.
-The toggle also works after mapping finishes.
+`./run.sh` builds persistent regions by default. In Viser, **Feature regions**
+switches between region colors and RGB. Gray means a Gaussian has no
+assignment. A region can cover part of an object or span several objects.
 
-For a paired experiment on one GPU, run the following commands sequentially.
+Compare the two modes with identical tracking settings.
 
 ```bash
-./run.sh --headless --no-ros --motion-prior orb-pnp
-./run.sh --headless --no-ros --motion-prior orb-pnp --semantics
+./run.sh --headless --no-ros --motion-prior orb-xfeat
+./run.sh --headless --no-ros --motion-prior orb-xfeat --no-semantics
 ```
 
-The experiment uses the Docker RGB-D profile with predicted depth and the
-default UniDepthV2 TensorRT CUDA graph. A supplied camera calibration is supported.
-Omit `--semantics` when using an external depth topic. The existing sensor
-path can skip the encoder completely. The Kaggle notebooks keep their pinned
-runner and recorded results.
-
-If you already have a checkout, run `git submodule update --init --recursive`
-after updating this branch. The feature pass requires the pinned SplatSLAM
-CUDA extension. The launcher rebuilds it when the source changes.
+Supplied intrinsics work in both modes. Supplying a depth topic disables
+regions. The mapper keeps descriptors separate from view-dependent appearance.
+The [semantic package](../src/mapper/semantics) handles patch grouping,
+feature refinement, region voting and surface consolidation.
 
 ## FoundationGeo v1.1
 
-```bash
-./run.sh --depth-backend foundationgeo --semantics
-```
-
-For the [optimized encoder, decoder and CUDA graph](depth-scale-lab.md#foundationgeo-tensorrt-camera)
-use `./run.sh --depth-backend foundationgeo-trt --semantics`.
-
-The `foundationgeo` backend selects a separate PyTorch camera image. The first run downloads the
+The default [TensorRT encoder and decoder](depth-scale-lab.md#foundationgeo-tensorrt-camera)
+use mixed precision and CUDA graph replay. Use `./run.sh --depth-backend foundationgeo`
+for the PyTorch implementation. Both download the
 [pinned model](https://huggingface.co/mxliu-hku/FoundationGeo-1.1/tree/d2d95d9e8c1c7484b3097292138e4354aee340e2)
-to the Docker cache. It skips UniDepthV2 and TensorRT. Omit `--semantics` for
-depth and camera estimation alone. For a sensor depth topic, leave out both
-options to use the existing RGB-D path.
+to the Docker cache.
 
 The adapter uses the [FoundationGeo inference code](https://github.com/mx-liu6/FoundationGeo/blob/66cf25886b34808405049a8b4579ed9c583a22e9/foundationgeo/model/v1.py)
 with FP16 autocast and a 1,640-token budget. It reads axial Z in metres from
@@ -51,40 +38,10 @@ The [checkpoint card](https://huggingface.co/mxliu-hku/FoundationGeo-1.1)
 lists MIT. The DINOv3 backbone has [separate terms](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md).
 The image includes a copy at `/opt/geo/DINOV3-LICENSE.md`.
 
-## DepthMaster
-
-**License review is pending.** PolyU lists its [code](https://github.com/PolyU-VCLab/DepthMaster)
-and [checkpoint](https://huggingface.co/VCLab-PolyU/DepthMaster) as MIT.
-Its [Mirror module](https://github.com/PolyU-VCLab/DepthMaster/tree/b6a80836343438f63c1b55883a8e7da94e29e6bc/depthmaster/model/mirror_vgt)
-identifies code adapted from HunyuanWorld-Mirror.
-[Tencent's terms](https://github.com/Tencent-Hunyuan/HunyuanWorld-Mirror/blob/main/License.txt)
-exclude the EU, UK and South Korea. Confirm applicable permissions with
-the authors before deployment or redistribution. The default image skips
-this model entirely.
-
-```bash
-./run.sh --depth-backend depthmaster --semantics
-```
-
-The launcher builds a separate camera image and caches the 1.54 GB
-checkpoint. It uses perspective mode, a 1,610-token budget and PyTorch
-scaled dot product attention. The model estimates metric axial depth
-and a centered pinhole camera from RGB. With ROS CameraInfo, as for
-FoundationGeo, only the horizontal field of view conditions the depth
-prediction. The mapper uses all four supplied camera parameters.
-
-For regions, the adapter taps MirrorLite block 18, drops the camera and
-conditioning tokens and subtracts the mean patch vector for each image.
-Without centering, 42,446 of 47,292 labeled Gaussians shared one ID in
-the first FR1 Desk run. After centering, the largest ID covered 3,196 of
-27,159 labeled Gaussians. The new map still has many small fragments,
-including 322 singletons across 1,514 regions. These were independent
-replays. The feature changes do not feed into pose estimation.
-
 ## How IDs persist
 
-1. Reuse layer 18 of UniDepthV2 ViT-L/14, FoundationGeo DINOv3 ViT-L/16 or DepthMaster MirrorLite ViT-L/14
-   during depth prediction. Project each patch to
+1. Combine normalized DINOv3 features from blocks 5, 12, 18 and 24
+   during depth prediction. [PatchProjection](../src/camera/semantic_projection.py) weights block 18 most heavily. Project each patch to
    64 dimensions with a fixed random matrix, normalize it and transmit a
    35 × 46 FP16 grid with each RGB-D frame. The mapper decides which frames
    are keyframes downstream, so the extra 206,080 bytes travel on every frame.
@@ -216,11 +173,8 @@ increase when unrelated objects merge.
 
 ### Depth backend comparison
 
-```bash
-./run.sh --headless --no-ros --motion-prior orb-pnp --semantics
-./run.sh --headless --no-ros --motion-prior orb-pnp --semantics --depth-backend foundationgeo
-./run.sh --headless --no-ros --motion-prior orb-pnp --semantics --depth-backend depthmaster
-```
+These historical benchmarks used separate revisions. UniDepthV2 and DepthMaster are no longer available in the launcher.
+
 
 One run per listed revision on the same RTX A6000 with all 613 RGB frames,
 per-Gaussian feature memory and up to 60 tracking steps. The first two

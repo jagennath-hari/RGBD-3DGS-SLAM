@@ -20,6 +20,7 @@ any reference data.
 | File in `$run/evaluation/` | Contents |
 | --- | --- |
 | `gaussians.ply` | Binary little-endian 3DGS vertices in the map frame. Each record includes XYZ in metres, zero normals, spherical harmonics, opacity logit, log scales and a normalized WXYZ rotation. |
+| `regions.npz` | [Semantic IDs, evidence and features](semantic-regions.md#outputs) in PLY row order, when regions were enabled. |
 | `trajectory-online.txt` | Camera poses as first tracked, in the original map frame. |
 | `trajectory-final.txt` | Same timestamps with the last saved correction for each adjusted keyframe. |
 

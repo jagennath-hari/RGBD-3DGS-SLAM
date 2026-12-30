@@ -6,7 +6,7 @@ The demo runs independently of this suite. Run checks from the repository root.
 | --- | --- |
 | `python3 -m unittest discover -s tests` | Camera input, stream integrity, ROS synchronization, viewer transforms, Ctrl+C, scoring and exports |
 | `bash tests/test-docker-launchers.sh` | Docker arguments and mount isolation with a simulated Docker CLI |
-| `./scripts/start-splatslam.sh --check --profile splatslam-rgbd` | UniDepthV2 inference, CUDA gradients, tracking and mapping on synthetic data |
+| `./scripts/start-splatslam.sh --check --profile splatslam-rgbd` | FoundationGeo inference, CUDA gradients, tracking and mapping on synthetic data |
 | `./tests/integration/camera.sh /path/to/640x480.png` | Live ROS 2 camera, mapping and output on an isolated ROS domain |
 
 The first two commands run on Linux without a GPU. Use Python 3.10+ with

@@ -9,6 +9,8 @@ and refines recent camera poses together with the map.
 | Run a fresh checkout or stop early | [Validation and troubleshooting](splatslam-validation.md) |
 | Inspect the scene and camera path | [Browser viewer](splatslam-viewer.md) |
 | Use a ROS 2 camera or replay your own images | [Input formats and topics](inputs.md#datasets) |
+| Explore persistent feature regions | [Semantics](semantic-regions.md) |
+| Run or view results on Kaggle | [Notebooks](../notebooks/README.md) |
 | Adjust tracking, mapping and keyframes | [Mapping options](mapping.md) |
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
@@ -36,15 +38,17 @@ Run these from the repository root after the demo has initialized the submodules
 ## Dependencies
 
 The recursive clone in the [quick start](../README.md#run-the-demo) checks out
-[SplatSLAM](https://github.com/jagennath-hari/SplatSLAM/tree/feat/splatslam-metric-rgbd)
-and [UniDepth](https://github.com/jagennath-hari/UniDepth) at pinned commits.
+[SplatSLAM](https://github.com/jagennath-hari/SplatSLAM/tree/2e49bea4ead97384463187fc8ceab42922ae4b7c)
+and [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) at pinned commits.
 After pulling changes to those pins, run `git submodule update --init --recursive`.
 
 The [original MonoGS implementation](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/feat/docker)
 lives on `feat/docker`. This branch keeps the [benchmark results](tum-comparison.md)
 and links to the [archived comparison tools](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/bd7cfac8f989f6e19767733575d5d7046e9533a9/tests).
 
-## Design and experiments
+## Design and earlier experiments
+
+The UniDepthV2 benchmarks below document earlier commits. For current depth and semantic mapping, see [FoundationGeo](semantic-regions.md#foundationgeo-v11).
 
 - [Mapper architecture](splatslam.md) and [RGB-D profile](monogs-native.md)
 - [UniDepthV2 precision](unidepth-precision.md) and [TensorRT tuning](tensorrt-tuning.md)
@@ -54,7 +58,7 @@ and links to the [archived comparison tools](https://github.com/jagennath-hari/R
 
 ## Credits
 
-See the [SplatSLAM citation](../README.md#citation) and the
+See the [SplatSLAM and FoundationGeo citations](../README.md#citation) and the
 [UniDepthV2 paper](https://arxiv.org/abs/2502.20110). The integration uses
 [Nerfstudio](https://github.com/nerfstudio-project/nerfstudio),
 [gsplat](https://github.com/nerfstudio-project/gsplat),

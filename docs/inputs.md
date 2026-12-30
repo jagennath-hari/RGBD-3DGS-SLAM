@@ -9,12 +9,20 @@ replay all 2,965 RGB frames of FR2 Desk. The standalone
 
 | Name | Folder | RGB frames |
 | --- | --- | ---: |
-| `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
+| `fr1-360` | `rgbd_dataset_freiburg1_360` | 756 |
 | `fr1-desk` | `rgbd_dataset_freiburg1_desk` | 613 |
 | `fr1-desk2` | `rgbd_dataset_freiburg1_desk2` | 640 |
+| `fr1-plant` | `rgbd_dataset_freiburg1_plant` | 1,141 |
 | `fr1-room` | `rgbd_dataset_freiburg1_room` | 1,362 |
+| `fr1-teddy` | `rgbd_dataset_freiburg1_teddy` | 1,419 |
+| `fr2-coke` | `rgbd_dataset_freiburg2_coke` | 2,521 |
 | `fr2-desk` | `rgbd_dataset_freiburg2_desk` | 2,965 |
+| `fr2-flowerbouquet` | `rgbd_dataset_freiburg2_flowerbouquet` | 2,972 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
+| `fr3-large-cabinet` | `rgbd_dataset_freiburg3_large_cabinet` | 1,011 |
+| `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
+| `fr3-teddy` | `rgbd_dataset_freiburg3_teddy` | 2,409 |
+| `fr3-walking-xyz` | `rgbd_dataset_freiburg3_walking_xyz` | 859 |
 
 For a custom sequence use `--sequence-dir DIR` with 640 × 480 images in
 `DIR/rgb/` and a `DIR/rgb.txt` containing increasing timestamps in seconds
@@ -32,7 +40,7 @@ works even if the TUM archive also contains reference depth and poses.
 
 ## Supplied calibration
 
-By default UniDepthV2 estimates the camera of a replay. If you know the
+By default FoundationGeo estimates the camera of a replay. If you know the
 calibration, pass it in pixels with `--intrinsics FX,FY,CX,CY`:
 
 ```bash
@@ -41,9 +49,11 @@ calibration, pass it in pixels with `--intrinsics FX,FY,CX,CY`:
   --intrinsics 517.3,516.5,318.6,255.3
 ```
 
-UniDepthV2, tracking and mapping then share it, as they do with
+FoundationGeo uses the horizontal field of view. The tracker and mapper retain all four supplied values, as they do with
 `--camera-info-topic` on a live camera. Distortion is not corrected, so use
 rectified images when you have them. The TUM Freiburg 1 and 2 images below are not.
+
+### Historical UniDepthV2 calibration results
 
 On TUM the estimated focal length is 9 to 17% too long on Freiburg 1, 6% too
 long on Freiburg 2 and 5% too short on Freiburg 3. All runs below are on a T4
@@ -151,6 +161,8 @@ about 4% long against the reference motion, which explains part of the error the
 
 ## ROS 2 and camera input
 
+Feature regions run automatically with predicted depth. Providing `--depth-topic` disables them, even when the model estimates intrinsics.
+
 Set `ROS_DOMAIN_ID` to match your camera driver (default 0). Use a fixed
 lens, rectified 640 × 480 `rgb8` or `bgr8` images and increasing RGB
 timestamps. Replace the example topics with your driver's absolute names.
@@ -167,9 +179,9 @@ timestamps. Replace the example topics with your driver's absolute names.
 
 | Topics supplied | Intrinsics | Metric depth |
 | --- | --- | --- |
-| RGB | UniDepthV2, first five frames | UniDepthV2 |
-| RGB + CameraInfo | Camera | UniDepthV2 using the supplied calibration |
-| RGB + depth | UniDepthV2, first five frames | Camera |
+| RGB | FoundationGeo, first five frames | FoundationGeo |
+| RGB + CameraInfo | Camera | FoundationGeo using the supplied calibration |
+| RGB + depth | FoundationGeo, first five frames | Camera |
 | RGB + CameraInfo + depth | Camera | Camera |
 
 - `--camera-info-topic` accepts `sensor_msgs/CameraInfo` for the RGB stream.

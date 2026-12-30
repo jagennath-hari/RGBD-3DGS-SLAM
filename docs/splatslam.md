@@ -1,7 +1,7 @@
 # SplatSLAM architecture and dependency review
 
 During dataset replay, the [online launcher](../scripts/start-splatslam.sh) consumes RGB frames and
-timestamps, estimates poses and uses UniDepthV2 supervision on every update.
+timestamps, estimates poses and uses FoundationGeo depth supervision on every update.
 For [live ROS 2 input](inputs.md#ros-2-and-camera-input), the camera can supply intrinsics, registered depth or both.
 See the [Docker instructions](../docker/README.md#online-splatslam) to reproduce
 the experiment. The [previous offline experiments](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/e0e380575f70adfe6dcfb03836277aeef4baf07c/docs/splatslam.md#stage-5-metric-depth)
@@ -20,8 +20,8 @@ Preserve the attribution and obtain the upstream notice before redistributing co
 Existing checkouts can initialize the two required submodules from the repository root.
 
 ```bash
-git submodule update --init -- SplatSLAM UniDepth
-git submodule status -- SplatSLAM UniDepth
+git submodule update --init -- SplatSLAM FoundationGeo
+git submodule status -- SplatSLAM FoundationGeo
 ```
 
 The parent records each submodule commit, so
@@ -40,7 +40,7 @@ refines recent poses and exposure during mapping.
 
 ### Prediction and camera tracking
 
-The [predictor](../src/camera/predict.py) passes the current RGB image
+In the historical baseline the [predictor](../src/camera/predict.py) passed the current RGB image
 alone to [UniDepthV2 ViT-L/14](https://huggingface.co/lpiccinelli/unidepth-v2-vitl14/tree/52b349b514bd8b47642f67ac78cb7b5dc5c51dd9).
 The [packet](../src/shared/stream.py) contains RGB8, float32 axial depth
 in metres and estimated focal lengths and principal point. The tracker and

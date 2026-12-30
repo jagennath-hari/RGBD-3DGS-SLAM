@@ -12,6 +12,7 @@ The default demo uses FR1 Desk.
 
 [![TUM FR3 Office Gaussian map with RGB, depth and camera paths](../assets/splatslam-fr3-office-gaussians.png)](../assets/splatslam-fr3-office-gaussians.png)
 
+- **Feature regions** shows persistent IDs by default with predicted depth. Gray marks unassigned splats. Turn it off to inspect RGB without changing the saved map.
 - Drag to orbit, right-drag to pan and scroll to zoom. **Reset orbit**
   returns to the overview. **Follow camera** moves with the estimated pose.
   **Camera and path** toggles the frustum and the blue 3D trajectory.
@@ -50,4 +51,4 @@ The exported trajectory and offline evaluation use every mapped frame.
 The browser composites the interactive view with WebGL. The paired previews
 use SplatSLAM's CUDA rasterizer at 320 × 240. The two renderers can differ
 in projection, blending and precision. Use the offline report for scores.
-Only SplatSLAM and UniDepth are needed for the default demo.
+Only SplatSLAM and FoundationGeo are needed for the default demo.
