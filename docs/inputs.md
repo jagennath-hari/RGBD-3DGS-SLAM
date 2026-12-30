@@ -92,6 +92,11 @@ from 83% to 76%. Surface F1 at 10 cm stays at 98%.
 
 ## Depth scale
 
+**Check transfer before reuse.** The Freiburg 1 example below does not
+generalize to every scene. [Alessandro’s measurements](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/pull/16)
+range from 0.98 to 1.23 on Freiburg 2 with the same camera. Save the
+calibration for the operating conditions in which you measured it.
+
 See the [FoundationGeo calibration experiment](depth-scale-lab.md) for saved
 profiles, the TensorRT encoder, wheel odometry and independent A6000 runs.
 

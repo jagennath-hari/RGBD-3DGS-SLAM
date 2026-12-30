@@ -57,7 +57,7 @@ The Gaussian tracker then refines the pose for up to 60 steps.
 ## RGB and semantic maps
 
 Each pair shows the same map at the same tracked pose. Left is RGB, right is
-[semantic region color](docs/semantic-regions.md). The clips use sampled frames for playback.
+[semantic region color](docs/semantic-regions.md). The clips show excerpts from two ORB-XFeat runs.
 
 **TUM FR1 Plant** · Every fourth input frame
 
@@ -76,7 +76,7 @@ Each pair shows the same map at the same tracked pose. Left is RGB, right is
 | [Explore saved results](notebooks/kaggle-results.ipynb) | None | Download an interactive 3D replay, report, trajectory, Gaussian map and semantic regions. |
 | [Run the full pipeline](notebooks/kaggle.ipynb) | T4 GPU | Enable Internet and choose **Run All** for FR1 Desk with FoundationGeo, TensorRT, ORB-XFeat and semantic mapping. |
 
-Import the repository notebooks for the current version. The Kaggle pages
+Download the [recorded 3D replay and report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251) or import the repository notebooks for the current version. The Kaggle pages
 above may still show an earlier release. [Notebook instructions](notebooks/README.md)
 cover setup, downloads and the temporary public Viser link.
 

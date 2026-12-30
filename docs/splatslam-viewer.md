@@ -8,7 +8,7 @@ runs skip the browser and its Docker build.
 
 Both screenshots show frame 282 of TUM FR3 Office. Run
 `./run.sh --sequence fr3-office` to follow the same scene.
-The default demo uses FR1 Desk.
+The default demo uses FR1 Desk. See the [earlier FR3 Office RGB recording](../assets/splatslam-fr3-office.gif) for a walkthrough.
 
 [![TUM FR3 Office Gaussian map with RGB, depth and camera paths](../assets/splatslam-fr3-office-gaussians.png)](../assets/splatslam-fr3-office-gaussians.png)
 

@@ -12,6 +12,7 @@ the current branch, local edits and dependency revisions.
 | Input | [Camera](src/camera/) handles ROS 2 input and FoundationGeo inference. [Stream](src/shared/stream.py) defines the frame format shared with the mapper. |
 | Pose | [Scene](src/mapper/scene.py) selects the starting pose. Optional [ORB + PnP](src/mapper/orb_pnp.py) uses consecutive observations before Gaussian refinement. |
 | Map | [Experiment](src/mapper/experiment.py) drives incremental mapping with the [SplatSLAM submodule](SplatSLAM). |
+| Regions | [Semantic mapping](src/mapper/semantics/) combines multiview evidence from the [camera features](src/camera/semantic_projection.py). |
 | Display and scoring | [Viewer](src/viewer/) displays live results. [Evaluation](evaluation/) scores the saved run and exports the map. |
 
 ## Example task

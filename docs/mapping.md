@@ -37,7 +37,7 @@ Use the standalone launcher for `--start` and `--frames`.
 All SplatSLAM profiles run without MonoGS. The launcher still accepts
 `monogs-native`, `monogs-window` and `monogs` as aliases for
 `splatslam-rgbd`, `splatslam-window` and `splatslam-keyframes`, respectively.
-Without ROS the default remains `splatslam`.
+The standalone script defaults to `splatslam` without ROS. The demo uses `splatslam-rgbd` even with `--no-ros`.
 
 Use `./scripts/start-splatslam.sh --profile splatslam-rgbd` to run the
 [benchmark preset](monogs-native.md) with exposure adjustment,

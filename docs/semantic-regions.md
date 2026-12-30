@@ -32,7 +32,7 @@ with centered principal point and equal focal lengths in pixels. With ROS
 CameraInfo, the depth model uses the horizontal field of view derived from
 the supplied focal length. The mapper keeps the full supplied calibration.
 
-Its metric scale needs one correction per camera. See [Depth scale](inputs.md#depth-scale).
+Its metric scale needs a measured correction. See [Depth scale](inputs.md#depth-scale).
 
 The [checkpoint card](https://huggingface.co/mxliu-hku/FoundationGeo-1.1)
 lists MIT. The DINOv3 backbone has [separate terms](https://github.com/facebookresearch/dinov3/blob/6876159a11b4df116f30f667f8c9888617df0751/LICENSE.md).
@@ -174,7 +174,6 @@ increase when unrelated objects merge.
 ### Depth backend comparison
 
 These historical benchmarks used separate revisions. UniDepthV2 and DepthMaster are no longer available in the launcher.
-
 
 One run per listed revision on the same RTX A6000 with all 613 RGB frames,
 per-Gaussian feature memory and up to 60 tracking steps. The first two
