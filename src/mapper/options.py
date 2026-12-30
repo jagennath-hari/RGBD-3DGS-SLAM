@@ -28,7 +28,7 @@ def parse_args(argv=None):
     parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
     parser.add_argument(
         "--motion-prior",
-        choices=["last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
+        choices=["none", "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
     )
     parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--seed-spacing", type=int, default=8)
@@ -43,6 +43,10 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
+    if args.motion_prior is None and args.rgbd_preset:
+        args.motion_prior = "orb-xfeat"
+    elif args.motion_prior == "none":
+        args.motion_prior = None
     if args.semantics and not args.rgbd_preset:
         parser.error("Semantic regions require splatslam-rgbd")
     if (args.exposure or args.local_ba) and not args.joint_window:

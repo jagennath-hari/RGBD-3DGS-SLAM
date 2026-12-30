@@ -337,24 +337,32 @@ esac
             checkout(root)
             (root / "complete").touch()
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
-            cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
+            cmd = ["./run.sh", "--headless", "--no-ros"]
             for extra, steps, stride in (
                 ([], 60, 1),
-                (["--motion-prior", "orb-xfeat"], 60, 1),
+                (["--motion-prior", "orb-pnp"], 60, 1),
+                (["--motion-prior", "none"], 100, 1),
                 (["--tracking-steps", "20", "--stride", "8"], 20, 8),
             ):
                 subprocess.run(
                     cmd + extra, cwd=root, env=env, check=True, capture_output=True, timeout=8
                 )
                 args = (root / "mapper-args").read_text().split()
+                expected_prior = extra[1] if "--motion-prior" in extra else "orb-xfeat"
+                self.assertEqual(args[args.index("--motion-prior") + 1], expected_prior)
                 for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
                     self.assertEqual(args[args.index(flag) + 1], str(expected))
             self.assertNotIn("--revisit", args)
-            invalid = subprocess.run(cmd + ["--revisit"], cwd=root, env=env, capture_output=True)
+            invalid = subprocess.run(
+                cmd + ["--motion-prior", "orb-pnp", "--revisit"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+            )
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn(b"orb-xfeat", invalid.stderr)
             subprocess.run(
-                cmd + ["--motion-prior", "orb-xfeat", "--revisit"],
+                cmd + ["--revisit"],
                 cwd=root,
                 env=env,
                 check=True,

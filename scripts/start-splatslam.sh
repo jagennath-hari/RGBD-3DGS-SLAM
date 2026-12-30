@@ -25,7 +25,7 @@ Usage: scripts/start-splatslam.sh [options]
   --local-ba     Jointly optimize recent keyframe poses and Gaussians in splatslam-window
   splatslam-rgbd enables both plus keyframe-only insertion and density control
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
-  --motion-prior NAME  raster, orb-pnp or orb-xfeat for RGB-D. Keyframe/window profiles
+  --motion-prior NAME  orb-xfeat (RGB-D default), orb-pnp, raster or none. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
   --revisit      Correct drift at places seen before (splatslam-rgbd with orb-xfeat)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
@@ -139,7 +139,7 @@ while (($#)); do
                 --seed-spacing) seed_spacing="$2" ;;
                 --motion-prior)
                     case "$2" in
-                        last|smooth|regularized|raster|orb-pnp|orb-xfeat) prior=(--motion-prior "$2") ;;
+                        none|last|smooth|regularized|raster|orb-pnp|orb-xfeat) prior=(--motion-prior "$2") ;;
                         *) fail 'Unknown motion prior (see --help)' ;;
                     esac ;;
                 --profile) profile="$2" ;;
@@ -221,7 +221,8 @@ case "$profile" in
     monogs-native) profile=splatslam-rgbd ;;
 esac
 if [[ $profile == splatslam-rgbd ]]; then
-    [[ $seed_spacing == 8 && ( $sequence == live || ${#prior[@]} == 0 || ${prior[1]:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
+    if ((${#prior[@]} == 0)); then prior=(--motion-prior orb-xfeat); fi
+    [[ $seed_spacing == 8 && ( $sequence == live || ${prior[1]} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ) && ${#rotation[@]} == 0 && ${#refinements[@]} == 0 ]] || fail 'Use splatslam-window to override the RGB-D camera, sampling or density settings'
     adjustments=(--exposure --local-ba --adaptive-seeds --densify --raster-overlap --scheduled-pruning --near-plane 0.2 --stable-projection)
 fi
 ((${#revisit[@]} == 0)) || [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat ]] \

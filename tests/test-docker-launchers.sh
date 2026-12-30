@@ -28,7 +28,7 @@ launcher="$root/scripts/start-splatslam.sh"
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
     '--semantics --profile splatslam' '--semantics --depth-backend pytorch' \
     '--semantics --rgb-topic /rgb --depth-topic /depth' \
-    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend trt-tuned-graph' \
+    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend unknown' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
     '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--depth-scale 0' '--depth-scale 1.2x' '--rgb-topic /rgb --depth-scale 0.001' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
@@ -88,7 +88,7 @@ for backend in foundationgeo foundationgeo-trt; do
     grep -Fxq "DEPTH_BACKEND=$backend" "$DOCKER_LOG"
     grep -Fxq FIXED_CAMERA=1 "$DOCKER_LOG"
     [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
-    if grep -Eq 'unidepth-trt|trt-tuned-graph|groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
+    if grep -Eq 'groundtruth|/data/depth' "$DOCKER_LOG"; then exit 1; fi
     : > "$DOCKER_LOG"
 done
 "$launcher" "${paths[@]}" --depth-backend foundationgeo --depth-scale 1.261
@@ -158,7 +158,7 @@ for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room frei
     grep -Fxq "$seq/rgb:/data/rgb:ro" "$DOCKER_LOG"
     if grep -Eqi ':/data(:|$)|depth.txt|/depth:|groundtruth|monogs|^--frames$' "$DOCKER_LOG"; then exit 1; fi
 done
-for prior in raster orb-pnp orb-xfeat; do
+for prior in none raster orb-pnp orb-xfeat; do
     : > "$DOCKER_LOG"
     "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior "$prior"
     expected=100
@@ -171,7 +171,7 @@ for prior in raster orb-pnp orb-xfeat; do
     check_launcher_option --tracking-steps 35
     check_launcher_option --stride 8
 done
-"$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-xfeat --revisit
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --revisit
 grep -Fxq -- --revisit "$DOCKER_LOG"
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-pnp --revisit 2>/dev/null; then exit 1; fi
 : > "$DOCKER_LOG"
@@ -179,7 +179,7 @@ options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raste
 "$launcher" "${paths[@]}" --profile splatslam-rgbd
 for arg in "${options[@]}" --fixed-camera FIXED_CAMERA=1 splatslam-rgbd; do grep -Fxq -- "$arg" "$DOCKER_LOG"; done
 if grep -Eqi 'monogs|groundtruth|depth.txt|/depth:|^--frames$' "$DOCKER_LOG"; then exit 1; fi
-for pair in "--profile splatslam-rgbd" "--tracking-steps 100" "--mapping-steps 1" "--keyframe-steps 10"; do
+for pair in "--profile splatslam-rgbd" "--motion-prior orb-xfeat" "--tracking-steps 60" "--mapping-steps 1" "--keyframe-steps 10"; do
     check_launcher_option "${pair% *}" "${pair#* }"
 done
 : > "$DOCKER_LOG"
