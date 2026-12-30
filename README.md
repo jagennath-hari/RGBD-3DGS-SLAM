@@ -15,7 +15,9 @@ Its features group Gaussians into persistent regions without class labels.
 
 ![TUM FR1 Desk from above, with RGB and semantic maps side by side and the moving camera following its estimated path](assets/fr1-desk-regions.gif)
 
-*FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.* [More recordings](docs/splatslam-viewer.md#third-person-recordings)
+*FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
+
+[First-person clips](docs/splatslam-viewer.md#first-person-recordings) · [Third-person clips](docs/splatslam-viewer.md#third-person-recordings)
 
 ## Run the demo
 
