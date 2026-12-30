@@ -75,15 +75,14 @@ Use an idle ROS domain, for example by prefixing the command with
 `ROS_DOMAIN_ID=81`. For concurrent runs use different domains. The observer
 rejects unknown stamps or duplicate samples. Use `--no-ros` to disable both
 publishing and observation. The mapping input stays RGB-only.
-See [TUM results](tum-comparison.md) for the separate MonoGS comparison. The optional
-`--motion-prior raster` tests pose hypotheses with downsampled RGB-D
-renders when successive timestamps are at least 1/15 second apart.
-The experimental [`--motion-prior orb-pnp`](orb-pnp.md) uses matched
-features and predicted depth to initialize Gaussian tracking. Its maximum
-is 60 pose updates per tracked frame. Override it with `--tracking-steps N`.
+
+The [default tracker](orb-pnp.md) tries ORB and PnP first and falls back to
+XFeat and LighterGlue on weak matches. Use `--motion-prior orb-pnp` to disable
+learned matching, or `--motion-prior none` to start from the last pose.
+The default budget is 60 pose updates with feature matching and 100 without.
+Override it with `--tracking-steps N`.
 Use `--stride 8` to test dropped frames. The audit checks every selected
 timestamp, starting at RGB row zero. Coverage refers to the selected rows.
-The standard benchmark leaves the motion prior off.
 
 ## Stop early and keep the metrics
 
@@ -124,16 +123,12 @@ the mapping loop duration. A factor of 1 means the loop kept pace on average.
 Dataset replay retains every frame and runs at processing speed. In
 `ros_delivery`, `delivery_skew_ms` measures the absolute difference between
 receipt of a pose and its matching RGB or depth. This measures dashboard
-synchronization. For camera-to-odometry latency, use the live stress test
-described in the [comparison](tum-comparison.md).
+synchronization.
 
-On Freiburg 3 office, expect **2,585 frames and 2,584 tracked poses after
-initialization**. The [integration tests](splatslam-integration-results.md) measured
-12.27 cm online ATE and 17.82 dB PSNR on an RTX A6000. The
-[earlier comparison](monogs-native.md) measured 12.74 cm and 17.66 dB.
-Use these observations as a reference when interpreting your results. Floating-point reductions, hardware and TensorRT tactics can
-change the result. The system performs local camera refinement without
-global loop closure. The image metrics include training views.
+See the [FoundationGeo results](tum-comparison.md) for frame coverage and
+measured scores. Floating-point reductions, hardware and TensorRT tactics
+can change the result. Global loop closure is opt-in with `--revisit`.
+The image metrics include training views.
 
 The independent tester can record the command, revision, whether the run
 finished, visual observations, failures and the files above. The validation

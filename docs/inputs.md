@@ -51,44 +51,7 @@ calibration, pass it in pixels with `--intrinsics FX,FY,CX,CY`:
 
 FoundationGeo uses the horizontal field of view. The tracker and mapper retain all four supplied values, as they do with
 `--camera-info-topic` on a live camera. Distortion is not corrected, so use
-rectified images when you have them. The TUM Freiburg 1 and 2 images below are not.
-
-### Historical UniDepthV2 calibration results
-
-On TUM the estimated focal length is 9 to 17% too long on Freiburg 1, 6% too
-long on Freiburg 2 and 5% too short on Freiburg 3. All runs below are on a T4
-with `splatslam-rgbd` and the PyTorch depth backend, three seeds per case.
-
-The default demo, all 613 frames of FR1 Desk, mean (min to max):
-
-| | Estimated | Supplied |
-|---|---:|---:|
-| ATE (cm) | 4.0 (3.8 to 4.5) | 2.5 (2.3 to 2.7) |
-| ARE (°) | 2.4 (2.4 to 2.5) | 2.4 (2.2 to 2.6) |
-| PSNR (dB) | 17.8 (17.7 to 18.0) | 18.8 (18.8 to 18.9) |
-| Surface F1 at 10 cm (%) | 74 (73 to 76) | 87 (85 to 91) |
-
-With skipped frames, `orb-xfeat` and 60 tracking steps, ATE in cm:
-
-| Sequence | Stride | Estimated | Supplied |
-|---|---:|---:|---:|
-| fr1-room | 8 | 17.0 (15.8 to 18.0) | 12.4 (8.6 to 17.9) |
-| fr1-room | 16 | 46.9 (42.5 to 51.7) | 31.8 (27.3 to 37.9) |
-| fr1-360 | 8 | 21.3 (18.6 to 23.1) | 15.0 (11.3 to 21.4) |
-| fr1-desk2 | 8 | 5.6 (5.6 to 5.6) | 4.1 (3.7 to 4.6) |
-| fr1-desk2 | 16 | 8.4 (7.9 to 9.1) | 9.0 (7.6 to 11.5) |
-| fr1-desk | 16 | 5.1 (4.8 to 5.3) | 5.0 (4.9 to 5.0) |
-| fr2-desk | 16 | 3.3 (3.2 to 3.4) | 2.7 (2.6 to 2.9) |
-| fr3-office | 8 | 11.5 (10.7 to 12.0) | 11.9 (11.7 to 12.1) |
-
-Room, 360 and Desk2 are other TUM downloads, replayed with `--sequence-dir`.
-Changes under 1 cm are within the noise. A second round of the last three rows
-gave 4.7 and 5.0, 3.2 and 2.7, 11.9 and 12.3.
-
-Not everything improves. Rotation error rises from 1.3° to 1.6° on FR2 Desk and
-from 19.9° to 21.3° on Room at stride 16. On FR2 Desk the rendered depth also
-ends up about 5 cm shorter than the sensor, so the pixels within 10 cm of it drop
-from 83% to 76%. Surface F1 at 10 cm stays at 98%.
+rectified images when you have them. The TUM Freiburg 1 and 2 images are unrectified.
 
 ## Depth scale
 
@@ -113,56 +76,52 @@ and measure it once:
 ```
 
 It prints the factor from the first ten selected images, with its range, and
-never reads the reference trajectory. Pass it to every run that predicts depth for
+never reads the reference trajectory. Reuse a verified factor under the same conditions for
 that camera, with the same backend and `--intrinsics`:
 
 ```bash
 ./run.sh --depth-backend foundationgeo --intrinsics 517.3,516.5,318.6,255.3 \
-  --depth-scale 1.261 --motion-prior orb-xfeat
+  --depth-scale 1.261
 ```
 
 `--depth-scale` multiplies the predicted depth before tracking and mapping. It
 works with any depth backend and with a live RGB camera. With `--depth-topic` the
 same option keeps its old meaning, metres per raw sensor unit.
 
-ATE in cm on a T4 with the PyTorch depth backends, mean of three seeds (min to
-max), `orb-xfeat` with 60 steps:
+ATE in cm on a T4 with FoundationGeo PyTorch, supplied intrinsics and calibrated
+scale. Results show the mean and range across three seeds with `orb-xfeat`
+and up to 60 tracking steps, except where indicated.
 
-| Sequence | Stride | UniDepthV2 | UniDepthV2, supplied camera | FoundationGeo, supplied camera and scale |
-|---|---:|---:|---:|---:|
-| fr1-desk2 | 8 | 5.6 (5.6 to 5.6) | 4.1 (3.7 to 4.6) | 6.7 (6.1 to 7.1) |
-| fr1-desk2† | 16 | 8.4 (7.9 to 9.1) | 9.0 (7.6 to 11.5) | 9.8 (6.6 to 12.8) |
-| fr1-room | 8 | 17.0 (15.8 to 18.0) | 12.4 (8.6 to 17.9) | 17.0 (11.0 to 25.3) |
-| fr1-room | 16 | 46.9 (42.5 to 51.7) | 31.8 (27.3 to 37.9) | 37.9 (24.7 to 46.5) |
-| fr1-360 | 8 | 21.3 (18.6 to 23.1) | 15.0 (11.3 to 21.4) | 17.5 (16.4 to 19.0) |
-| fr1-desk* | 16 | 5.1 (4.8 to 5.3) | 5.0 (4.9 to 5.0) | 2.8 (2.5 to 3.0) |
-| fr2-desk* | 16 | 3.3 (3.2 to 3.4) | 2.7 (2.6 to 2.9) | 7.4 (7.0 to 7.8) |
-| fr3-office* | 8 | 11.5 (10.7 to 12.0) | 11.9 (11.7 to 12.1) | 6.6 (6.5 to 6.9) |
+| Sequence | Stride | FoundationGeo |
+|---|---:|---:|
+| fr1-desk2 | 8 | 6.7 (6.1 to 7.1) |
+| fr1-desk2† | 16 | 9.8 (6.6 to 12.8) |
+| fr1-room | 8 | 17.0 (11.0 to 25.3) |
+| fr1-room | 16 | 37.9 (24.7 to 46.5) |
+| fr1-360 | 8 | 17.5 (16.4 to 19.0) |
+| fr1-desk* | 16 | 2.8 (2.5 to 3.0) |
+| fr2-desk* | 16 | 7.4 (7.0 to 7.8) |
+| fr3-office* | 8 | 6.6 (6.5 to 6.9) |
 
 \* The factor was measured on the same sequence: 1.261, 1.199 and 1.088. The
 other five rows reuse the FR1 Desk factor.
 
-† Twelve runs for the last column, three for the others. Its first three gave
+† Twelve runs for this sequence and stride. The first three gave
 7.7 to 9.1, so three seeds understate the spread here.
 
 Every frame, same settings:
 
-| Sequence | Measure | UniDepthV2 | UniDepthV2, supplied camera | FoundationGeo, supplied camera and scale |
-|---|---|---:|---:|---:|
-| fr1-desk2 | ATE (cm) | 6.1 (5.3 to 6.5) | 5.7 (3.8 to 7.5) | 5.9 (5.5 to 6.4) |
-| fr1-desk2 | ARE (°) | 3.8 (3.4 to 4.0) | 3.8 (3.2 to 4.2) | 4.0 (3.8 to 4.1) |
-| fr1-desk* | ATE (cm) | 3.8 (3.7 to 4.0) | 2.7 (2.5 to 2.8) | 1.7 (1.6 to 1.7) |
-| fr1-desk* | ARE (°) | 2.2 (2.1 to 2.2) | 2.5 (2.4 to 2.6) | 2.2 (2.2 to 2.3) |
-| fr1-desk* | PSNR (dB) | 18.1 (18.0 to 18.1) | 18.8 (18.7 to 18.9) | 19.0 (19.0 to 19.1) |
-| fr1-desk* | Surface F1 at 10 cm (%) | 73 (71 to 75) | 87 (87 to 87) | 76 (73 to 79) |
+| Sequence | Measure | FoundationGeo |
+|---|---|---:|
+| fr1-desk2 | ATE (cm) | 5.9 (5.5 to 6.4) |
+| fr1-desk2 | ARE (°) | 4.0 (3.8 to 4.1) |
+| fr1-desk* | ATE (cm) | 1.7 (1.6 to 1.7) |
+| fr1-desk* | ARE (°) | 2.2 (2.2 to 2.3) |
+| fr1-desk* | PSNR (dB) | 19.0 (19.0 to 19.1) |
+| fr1-desk* | Surface F1 at 10 cm (%) | 76 (73 to 79) |
 
-FR1 Desk2 was not used to measure the factor, and there the three are level. The
-lower error on FR1 Desk should not be expected on other sequences.
-
-UniDepthV2 with the supplied camera is more accurate in six of the eight cases
-with skipped frames, so choose FoundationGeo for its license, not for accuracy.
-The factor is as good as the sensor behind it. On FR2 Desk the sensor itself reads
-about 4% long against the reference motion, which explains part of the error there.
+FR1 Desk2 was held out from calibration. The sensor used for calibration
+can itself have scale error, so evaluate transfer on the target scene.
 
 ## ROS 2 and camera input
 

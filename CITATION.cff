@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "Please cite this project, SplatSLAM and FoundationGeo. For earlier UniDepthV2 experiments, cite UniDepthV2 as well."
+message: "Please cite this project, SplatSLAM and FoundationGeo."
 title: "RGBD-3DGS-SLAM"
 authors:
   - family-names: "Hari"
@@ -16,20 +16,6 @@ references:
     year: 2024
     repository-code: "https://github.com/alepot55/SplatSLAM"
     notes: "Bachelor's thesis, Sapienza University of Rome"
-  - type: article
-    journal: "arXiv"
-    title: "UniDepthV2: Universal Monocular Metric Depth Estimation Made Simpler"
-    authors:
-      - {family-names: Piccinelli, given-names: Luigi}
-      - {family-names: Sakaridis, given-names: Christos}
-      - {family-names: Yang, given-names: Yung-Hsu}
-      - {family-names: Segu, given-names: Mattia}
-      - {family-names: Li, given-names: Siyuan}
-      - {family-names: Abbeloos, given-names: Wim}
-      - {family-names: Van Gool, given-names: Luc}
-    year: 2025
-    doi: "10.48550/arXiv.2502.20110"
-    url: "https://arxiv.org/abs/2502.20110"
   - type: conference-paper
     title: "FoundationGeo: Learning Spatial Pixel-Wise Fields for Monocular Metric Geometry"
     conference:

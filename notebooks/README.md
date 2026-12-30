@@ -34,7 +34,7 @@ sharing. If Viser is unavailable, follow the inline preview and use the
 download links in the final cell.
 
 The runner uses FoundationGeo, feature regions and the ORB-XFeat prior.
-The comparable Docker command is `./run.sh --motion-prior orb-xfeat --no-ros`.
+The comparable Docker command is `./run.sh --no-ros`.
 Both process every RGB image. No reference pose, sensor depth or fitted
 scale is supplied to the tracker. Outputs vary across runs and GPUs.
 

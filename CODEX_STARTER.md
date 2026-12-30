@@ -22,7 +22,8 @@ the current branch, local edits and dependency revisions.
 > the relevant CPU checks. Leave the tracking defaults unchanged.
 
 For a GPU comparison, follow the [FR2 Desk stride-8 experiment](docs/orb-pnp.md).
-The default desktop demo uses up to 100 pose updates per tracked frame.
-ORB + PnP defaults to 60. The [GPU notebook](notebooks/kaggle.ipynb) runs
+The desktop demo and GPU notebook both use ORB with XFeat fallback and
+up to 60 pose updates per frame. Use `--motion-prior none` for the previous
+desktop settings (no prior, up to 100 updates). The [GPU notebook](notebooks/kaggle.ipynb) runs
 SLAM, while the [CPU notebook](notebooks/kaggle-results.ipynb) displays
 recorded results. Check the revision pinned in each notebook before comparing runs.

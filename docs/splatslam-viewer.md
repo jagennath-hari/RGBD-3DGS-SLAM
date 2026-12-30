@@ -52,3 +52,21 @@ The browser composites the interactive view with WebGL. The paired previews
 use SplatSLAM's CUDA rasterizer at 320 × 240. The two renderers can differ
 in projection, blending and precision. Use the offline report for scores.
 Only SplatSLAM and FoundationGeo are needed for the default demo.
+
+## Third-person recordings
+
+These time-lapses render saved Gaussian snapshots from a fixed external
+view. Both panels use the same pose and map at each step. Yellow shows
+the estimated camera orientation and position. Cyan traces its path.
+Distant surfaces and foreground obstructions are clipped for display only.
+The recordings use the [FoundationGeo demo runs](tum-comparison.md#recorded-maps).
+
+**[FR1 Desk](../assets/fr1-desk-regions.gif)** · All 613 input frames
+
+**FR1 Plant** · Every fourth input frame
+
+![FR1 Plant with the tracked camera moving through aligned RGB and semantic maps](../assets/fr1-plant-regions.gif)
+
+**FR3 Office** · Every eighth input frame
+
+![FR3 Office with the tracked camera moving through aligned RGB and semantic maps](../assets/fr3-office-regions.gif)
