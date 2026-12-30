@@ -21,10 +21,12 @@ class FeatureMemoryChecks(unittest.TestCase):
         torch.testing.assert_close(self.memory.weight, self.mass * 8)
         # An unseen row, a footprint crossing a boundary and a contradictory view.
         proposals = torch.stack((0 * self.unit[0], 0.4 * self.unit[1], self.unit[0]))
-        accepted = self.memory.fuse(proposals, torch.tensor([0., 1., 1.], device="cuda"))
+        accepted = self.memory.fuse(proposals, torch.tensor([0.0, 1.0, 1.0], device="cuda"))
         self.assertFalse(accepted.any())
         torch.testing.assert_close(self.memory.embedding, self.unit)
-        torch.testing.assert_close(self.memory.weight, torch.tensor([8., 8., 7.75], device="cuda"))
+        torch.testing.assert_close(
+            self.memory.weight, torch.tensor([8.0, 8.0, 7.75], device="cuda")
+        )
 
     def test_repeated_conflict_allows_recovery(self):
         self.memory.fuse(self.unit, self.mass)
@@ -39,8 +41,9 @@ class FeatureMemoryChecks(unittest.TestCase):
         self.memory.fuse(self.unit, self.mass)
         proposal = 0.8 * self.unit[0] + 0.6 * self.unit[1]
         self.memory.fuse(proposal.expand_as(self.unit), self.mass)
-        compatible, pooled = self.memory.pool(np.array([0, 2]), np.array([0, 0]),
-                                              proposal[None].cpu().numpy())
+        compatible, pooled = self.memory.pool(
+            np.array([0, 2]), np.array([0, 0]), proposal[None].cpu().numpy()
+        )
         np.testing.assert_array_equal(compatible, [True, False])
         np.testing.assert_allclose(pooled[0], self.memory.embedding[0].cpu().numpy(), atol=1e-6)
         self.assertGreater(pooled[0, 0], 0.8)
@@ -48,10 +51,16 @@ class FeatureMemoryChecks(unittest.TestCase):
 
     def test_parent_rows_before_compaction_and_new_insertions(self):
         self.memory.fuse(self.unit, self.mass)
-        self.memory.resize(torch.tensor([False, True, False], device="cuda"), 3,
-                           torch.tensor([2, 2, 1], device="cuda"), 1)
+        self.memory.resize(
+            torch.tensor([False, True, False], device="cuda"),
+            3,
+            torch.tensor([2, 2, 1], device="cuda"),
+            1,
+        )
         torch.testing.assert_close(self.memory.embedding, self.unit[[1, 2, 2, 1]])
-        torch.testing.assert_close(self.memory.weight, torch.tensor([1., .5, .5, 1.], device="cuda"))
+        torch.testing.assert_close(
+            self.memory.weight, torch.tensor([1.0, 0.5, 0.5, 1.0], device="cuda")
+        )
         self.memory.resize(torch.tensor([True, False, True, False], device="cuda"), 2)
         torch.testing.assert_close(self.memory.embedding[:2], self.unit[[1, 2]])
         self.assertFalse(self.memory.embedding[2:].any())
@@ -73,7 +82,7 @@ class FeatureMemoryChecks(unittest.TestCase):
         np.testing.assert_array_equal(state["direct_region_id"], [12, 0, 23])
         np.testing.assert_array_equal(state["support"], [2, 0, 1])
         np.testing.assert_array_equal(state["prototype_id"], [12])
-        expected = (self.unit[0] + self.unit[1]).cpu() / (2 ** 0.5)
+        expected = (self.unit[0] + self.unit[1]).cpu() / (2**0.5)
         torch.testing.assert_close(state["descriptors"], expected[None])
 
     def test_patch_graph_two_scales_and_long_chain(self):

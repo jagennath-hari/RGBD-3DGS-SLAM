@@ -298,10 +298,23 @@ esac
                 root = Path(directory)
                 checkout(root)
                 (root / "complete").touch()
-                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend)
+                env = dict(
+                    os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend
+                )
                 subprocess.run(
-                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
-                    cwd=root, env=env, check=True, capture_output=True, timeout=8,
+                    [
+                        "./run.sh",
+                        "--headless",
+                        "--no-ros",
+                        "--depth-backend",
+                        backend,
+                        "--semantics",
+                    ],
+                    cwd=root,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    timeout=8,
                 )
                 self.assertTrue((root / "FoundationGeo/foundationgeo/model/v1.py").is_file())
                 self.assertIn(f"--target {backend}", (root / "builds").read_text())

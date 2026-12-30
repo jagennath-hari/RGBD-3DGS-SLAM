@@ -14,8 +14,12 @@ def identity(camera, backend, intrinsics):
     # stream.py pins image size, model weights and token budgets. Conservative
     # invalidation also works on launch hosts that have no NumPy installation.
     spec = Path(__file__).with_name("stream.py").read_bytes()
-    return dict(camera=camera, backend=backend, intrinsics=values,
-                model_spec=hashlib.sha256(spec).hexdigest())
+    return dict(
+        camera=camera,
+        backend=backend,
+        intrinsics=values,
+        model_spec=hashlib.sha256(spec).hexdigest(),
+    )
 
 
 def profile_path(cache, key):

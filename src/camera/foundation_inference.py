@@ -82,11 +82,20 @@ def finalize(prediction, focal, shift):
     fy = focal / 2 * _DIAGONAL
     fx = fy / _ASPECT
     zero, one = torch.zeros_like(focal), torch.ones_like(focal)
-    k = torch.stack((
-        fx * WIDTH, zero, one * (WIDTH / 2),
-        zero, fy * HEIGHT, one * (HEIGHT / 2),
-        zero, zero, one,
-    ), dim=-1).reshape(-1, 3, 3)
+    k = torch.stack(
+        (
+            fx * WIDTH,
+            zero,
+            one * (WIDTH / 2),
+            zero,
+            fy * HEIGHT,
+            one * (HEIGHT / 2),
+            zero,
+            zero,
+            one,
+        ),
+        dim=-1,
+    ).reshape(-1, 3, 3)
     result = dict(depth=torch.where(valid, depth, 0.0).unsqueeze(1), intrinsics=k)
     if "features" in prediction:
         result["features"] = prediction["features"]

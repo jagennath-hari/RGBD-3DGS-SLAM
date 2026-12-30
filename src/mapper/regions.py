@@ -66,8 +66,9 @@ def project_visible(means, visible, pose, intrinsics, depth, labels):
     u, v = u[inside], v[inside]
     observed = depth[v, u]
     # Match the pixel-center lookup in the CUDA footprint accumulator.
-    match = labels[(2 * v + 1) * labels.shape[0] // (2 * h),
-                   (2 * u + 1) * labels.shape[1] // (2 * w)]
+    match = labels[
+        (2 * v + 1) * labels.shape[0] // (2 * h), (2 * u + 1) * labels.shape[1] // (2 * w)
+    ]
     valid = (match >= 0) & (observed > 0) & (np.abs(z[inside] - observed) < 0.03 + 0.06 * observed)
     return rows[inside][valid], match[valid]
 
@@ -91,7 +92,7 @@ class RegionMap:
         def resized(values, *, discount=False):
             extra = np.zeros(added, values.dtype) if parents is None else values[parents]
             if discount:
-                children = extra[:2 * split_count]
+                children = extra[: 2 * split_count]
                 children[:] = (children + 1) // 2
             return np.concatenate((values[keep], extra))
 
@@ -165,8 +166,11 @@ class RegionMap:
                 # allocating a different challenger on every disagreement.
                 pending = self.alternative[indices]
                 choices, seen = np.unique(pending[pending > 0], return_counts=True)
-                if (len(choices) and seen.max() >= max(3, .6 * seen.sum())
-                        and self.prototypes[choices[seen.argmax()]] @ feature >= .78):
+                if (
+                    len(choices)
+                    and seen.max() >= max(3, 0.6 * seen.sum())
+                    and self.prototypes[choices[seen.argmax()]] @ feature >= 0.78
+                ):
                     region = int(choices[seen.argmax()])
                 else:
                     region = self.next_id

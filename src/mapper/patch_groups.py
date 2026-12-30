@@ -55,7 +55,9 @@ def group_patches(rgb, depth, grid):
     cells, reliable = guided_cells(rgb, depth, (h, w), color, z)
     features = grid.float().view(-1, d)
     contrast = (color[a] - color[b]).abs().mean(1)
-    score = (features[a] * features[b]).sum(1) - 0.18 * contrast - 0.65 * (contrast - 0.12).clamp_min(0)
+    score = (
+        (features[a] * features[b]).sum(1) - 0.18 * contrast - 0.65 * (contrast - 0.12).clamp_min(0)
+    )
     front = torch.minimum(z[a], z[b])
     adjacent = (front > 0) & (contrast < 0.26) & ((z[a] - z[b]).abs() < 0.025 + 0.05 * front)
     thresholds = features.new_tensor([0.91, 0.83])[:, None]
@@ -86,8 +88,12 @@ def associate_centers(means, accepted, pose, intrinsics, depth, labels, memory, 
     inside = accepted & (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
     u, v = u.clamp(0, w - 1), v.clamp(0, h - 1)
     obs = depth[v, u]
-    groups = labels[(2 * v + 1) * labels.shape[0] // (2 * h), (2 * u + 1) * labels.shape[1] // (2 * w)]
-    rows = torch.where(inside & (groups >= 0) & (obs > 0) & ((z - obs).abs() < 0.03 + 0.06 * obs))[0]
+    groups = labels[
+        (2 * v + 1) * labels.shape[0] // (2 * h), (2 * u + 1) * labels.shape[1] // (2 * w)
+    ]
+    rows = torch.where(inside & (groups >= 0) & (obs > 0) & ((z - obs).abs() < 0.03 + 0.06 * obs))[
+        0
+    ]
     groups = groups[rows]
     compatible, descriptors = memory.pool(rows, groups, proposals)
     pairs = torch.stack((rows, groups), dim=1).cpu().numpy()[compatible]

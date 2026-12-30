@@ -8,7 +8,15 @@ from contextlib import ExitStack, nullcontext
 from itertools import chain, islice
 from pathlib import Path
 
-from stream import DEPTH_BACKENDS, HEIGHT, WIDTH, finish, valid_count, validate_intrinsics, write_frame
+from stream import (
+    DEPTH_BACKENDS,
+    HEIGHT,
+    WIDTH,
+    finish,
+    valid_count,
+    validate_intrinsics,
+    write_frame,
+)
 
 
 def images(args):
@@ -62,7 +70,9 @@ def main(pipe):
     parser.add_argument("--frames", type=int, default=None)
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
-    parser.add_argument("--backend", choices=(*DEPTH_BACKENDS, "sensor"), default="foundationgeo-trt")
+    parser.add_argument(
+        "--backend", choices=(*DEPTH_BACKENDS, "sensor"), default="foundationgeo-trt"
+    )
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--fixed-camera", action="store_true")
     camera.add_argument("--intrinsics", type=calibration, metavar="FX,FY,CX,CY")
@@ -203,8 +213,14 @@ def calibrate_depth(args):
         from depth_profiles import identity, save
 
         key = identity(camera_id, args.backend, args.intrinsics)
-        stats = dict(images=len(scales), minimum=float(min(scales)), maximum=float(max(scales)),
-                     stride=args.stride, start=args.start, source="registered sensor depth")
+        stats = dict(
+            images=len(scales),
+            minimum=float(min(scales)),
+            maximum=float(max(scales)),
+            stride=args.stride,
+            start=args.start,
+            source="registered sensor depth",
+        )
         save(os.getenv("XDG_CACHE_HOME", "/cache"), key, round(float(np.median(scales)), 3), stats)
         print(f"Saved {camera_id} profile for {args.backend}. Reuse with --depth-scale auto")
     elif camera_id:

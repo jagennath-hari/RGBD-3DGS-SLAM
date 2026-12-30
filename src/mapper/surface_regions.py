@@ -61,8 +61,8 @@ def _join_fragments(ids, support, features, nbr, cosine, contact, previous, colo
     rgb_gap = np.abs(colors[row] - colors[other]).mean(axis=1)
     gap = np.bincount(group, weights=rgb_gap) / count
     threshold = np.where(small >= 80, 0.89, 0.76)
-    smooth = (gap < .06) & (border >= .86) & (breadth >= 5)
-    keep &= similarity >= threshold - .04 * smooth + .06 * (gap > .14)
+    smooth = (gap < 0.06) & (border >= 0.86) & (breadth >= 5)
+    keep &= similarity >= threshold - 0.04 * smooth + 0.06 * (gap > 0.14)
 
     # Star groups only. Every fragment must match its anchor directly, so a
     # chain of plausible links cannot join two unrelated endpoints.

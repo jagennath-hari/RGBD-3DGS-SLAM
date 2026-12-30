@@ -26,7 +26,7 @@ class FeatureMemory:
             weights = self.weight.new_zeros(added)
         else:
             features, weights = self.embedding[parents], self.weight[parents]
-            weights[:2 * split_count] *= 0.5
+            weights[: 2 * split_count] *= 0.5
         self.embedding = torch.cat((self.embedding[keep], features))
         self.weight = torch.cat((self.weight[keep], weights))
 
@@ -98,12 +98,22 @@ class RegionMapper(OnlineMapper):
         )
         # Retain targets only for cameras in the bounded mapper window.
         self.patch_views[id(camera)] = patches
-        self.patch_views = {id(view): self.patch_views[id(view)] for view, _ in self.window
-                            if id(view) in self.patch_views}
+        self.patch_views = {
+            id(view): self.patch_views[id(view)]
+            for view, _ in self.window
+            if id(view) in self.patch_views
+        }
         sums, mass = raster_features(self.model, camera, self.near_plane, device_depth, patches)
         accepted = self.memory.fuse(sums, mass)
         rows, groups, descriptors = associate_centers(
-            self.model.means, accepted, pose, intrinsics, device_depth, labels, self.memory, proposals
+            self.model.means,
+            accepted,
+            pose,
+            intrinsics,
+            device_depth,
+            labels,
+            self.memory,
+            proposals,
         )
         self.regions.associate(rows, groups, descriptors)
 
@@ -111,18 +121,27 @@ class RegionMapper(OnlineMapper):
     def refresh_regions(self, *, force=False):
         # Independent of the raw association state. A wrong grouping can be
         # undone on a later refresh without destroying past feature evidence.
-        if not force and self.last_refresh and self.regions.updates - self.last_refresh < REFRESH_INTERVAL:
+        if (
+            not force
+            and self.last_refresh
+            and self.regions.updates - self.last_refresh < REFRESH_INTERVAL
+        ):
             return
         if len(self.window) >= 3 and self.last_refresh != self.regions.updates:
             views = []
             for camera, batch in select_views(self.window):
                 grid = self.patch_views.get(id(camera))
                 if grid is not None:
-                    views.append(sample_view(
-                        _project_tiles(self.model, camera, self.near_plane),
-                        self.model.opacities.sigmoid(), batch["depth_image"][..., 0],
-                        grid, self.memory.weight > 0, adaptive=True,
-                    ))
+                    views.append(
+                        sample_view(
+                            _project_tiles(self.model, camera, self.near_plane),
+                            self.model.opacities.sigmoid(),
+                            batch["depth_image"][..., 0],
+                            grid,
+                            self.memory.weight > 0,
+                            adaptive=True,
+                        )
+                    )
             result = refine(self.memory.embedding, views)
             if result is not None:
                 self.refinements.append(result)
@@ -130,7 +149,9 @@ class RegionMapper(OnlineMapper):
             self.model.means.cpu().numpy(),
             (self.model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1).cpu().numpy(),
             self.memory.embedding.cpu().numpy(),
-            self.regions.ids, self.regions.support, self.surface_ids,
+            self.regions.ids,
+            self.regions.support,
+            self.surface_ids,
         )
         shared = (current > 0) & (self.surface_ids > 0)
         self.region_comparisons += int(shared.sum())
@@ -152,7 +173,9 @@ class RegionMapper(OnlineMapper):
         report["direct_assigned"] = report["assigned"]
         report["regions"] = len(np.unique(self.surface_ids[self.surface_ids > 0]))
         report["assigned"] = int(np.count_nonzero(self.surface_ids))
-        report["confirmed"] = int(np.count_nonzero((self.surface_ids > 0) & (self.regions.support >= 2)))
+        report["confirmed"] = int(
+            np.count_nonzero((self.surface_ids > 0) & (self.regions.support >= 2))
+        )
         return report
 
     def region_state(self):

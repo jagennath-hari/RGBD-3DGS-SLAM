@@ -94,8 +94,10 @@ class Dashboard:
         gui.add_markdown("**RGB** · Input / Map render")
         blank = np.zeros((240, 640, 3), dtype=np.uint8)
         self.rgb = gui.add_image(blank)
-        depth_source = "Sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else os.environ.get(
-            "SPLATSLAM_DEPTH_NAME", "FoundationGeo"
+        depth_source = (
+            "Sensor"
+            if os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+            else os.environ.get("SPLATSLAM_DEPTH_NAME", "FoundationGeo")
         )
         gui.add_markdown(f"**Depth** · {depth_source} / Map render")
         self.depth = gui.add_image(blank)

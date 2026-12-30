@@ -173,9 +173,8 @@ def train(args, run, report, output):
         mapping_steps=args.mapping_steps if not args.steps else None,
         start=args.start,
         stride=args.stride,
-        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or (
-            f"{depth_name} {FOUNDATIONGEO.encoder}"
-        ),
+        depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+        or (f"{depth_name} {FOUNDATIONGEO.encoder}"),
         depth_backend=backend,
         weights=FOUNDATIONGEO.revision if backend != "sensor" else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
@@ -226,7 +225,9 @@ def train(args, run, report, output):
                 image=torch.from_numpy(rgb).cuda(),
                 depth_image=torch.from_numpy(depth).cuda()[..., None],
             )
-            camera, stats = tracker.update(mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth))
+            camera, stats = tracker.update(
+                mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth)
+            )
             pose = tracker.pose.tolist()
             tracked = time.perf_counter()
             if args.steps:
@@ -251,7 +252,12 @@ def train(args, run, report, output):
             if args.semantics and entry["keyframe"]:
                 begin_regions = time.perf_counter()
                 mapper.observe_regions(
-                    camera, tracker.pose, intrinsics, batch["image"], grids[0], batch["depth_image"][..., 0]
+                    camera,
+                    tracker.pose,
+                    intrinsics,
+                    batch["image"],
+                    grids[0],
+                    batch["depth_image"][..., 0],
                 )
                 region_ms = (time.perf_counter() - begin_regions) * 1000
             if places:

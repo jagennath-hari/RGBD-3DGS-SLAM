@@ -34,7 +34,9 @@ def select_views(window):
     anchors = torch.cat((centers, centers + 0.5 * poses[:, :, 1:3]), dim=2).flatten(1)
     distance = torch.cdist(anchors, anchors)
     first = distance[:-1, -1].argmax()
-    diversity = torch.minimum(distance[:-1, -1], distance[:-1].index_select(1, first.view(1)).flatten())
+    diversity = torch.minimum(
+        distance[:-1, -1], distance[:-1].index_select(1, first.view(1)).flatten()
+    )
     diversity.scatter_(0, first.view(1), -1)
     a, b = torch.stack((first, diversity.argmax())).tolist()
     return [views[a], views[b], views[-1]]
@@ -87,7 +89,9 @@ def sample_view(projection, opacity, depth, grid, known, *, adaptive=False):
     if not valid.any():
         return None
     index = use.long().cumsum(0) - 1
-    return FeatureView(index[patch[valid]], row[valid], weight[valid], normalize(target[use], dim=1))
+    return FeatureView(
+        index[patch[valid]], row[valid], weight[valid], normalize(target[use], dim=1)
+    )
 
 
 @torch.no_grad()

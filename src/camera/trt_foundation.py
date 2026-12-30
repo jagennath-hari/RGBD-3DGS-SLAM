@@ -76,8 +76,11 @@ def enable_foundation_trt(model, spec):
                 directory = Path(tmp)
                 blocks = FoundationBlocks(backbone, layers).eval()
                 torch.onnx.export(
-                    blocks, torch.zeros(shape, device="cuda"), str(directory / "blocks.onnx"),
-                    input_names=["tokens"], output_names=[f"tap_{i}" for i in layers],
+                    blocks,
+                    torch.zeros(shape, device="cuda"),
+                    str(directory / "blocks.onnx"),
+                    input_names=["tokens"],
+                    output_names=[f"tap_{i}" for i in layers],
                     opset_version=17,
                 )
                 blocks.cpu()
