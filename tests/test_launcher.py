@@ -52,9 +52,9 @@ if [[ $1 == submodule ]]; then
         touch SplatSLAM/gaussian_splatting_slam/online.py
         exit 0
     fi
-    [[ "$*" == 'submodule update --init -- SplatSLAM UniDepth' ]]
-    mkdir -p SplatSLAM/gaussian_splatting_slam UniDepth
-    touch SplatSLAM/gaussian_splatting_slam/online.py UniDepth/hubconf.py
+    [[ "$*" == 'submodule update --init -- SplatSLAM FoundationGeo' ]]
+    mkdir -p SplatSLAM/gaussian_splatting_slam FoundationGeo/foundationgeo/model
+    touch SplatSLAM/gaussian_splatting_slam/online.py FoundationGeo/foundationgeo/model/v1.py
 else
     echo abc123
 fi
@@ -163,7 +163,7 @@ JSON
         echo saved ;;
     *)
         [[ "$*" != *groundtruth* ]]
-        [[ "$*" == *"--backend ${EXPECTED_BACKEND:-trt-tuned-graph}"* ]]
+        [[ "$*" == *"--backend ${EXPECTED_BACKEND:-foundationgeo-trt}"* ]]
         trap 'echo interrupted; exit 0' INT
         echo frame
         if [[ -f complete ]]; then echo complete; exit 0; fi
@@ -193,11 +193,11 @@ class ValidationLauncher(unittest.TestCase):
             with blob.with_suffix(".incomplete").open("wb") as partial:
                 partial.truncate(progress["WEIGHT_BYTES"] // 2)
             lines = (
-                "Preparing UniDepthV2 weights ...\n"
+                "Preparing FoundationGeo weights ...\n"
                 "hidden diagnostic\n"
-                "Building mixed-precision TensorRT ViT engine on this GPU\n"
-                "Loading TensorRT 10 engine example.plan\n"
-                "UniDepthV2 inference passed\n"
+                "Building FoundationGeo TensorRT DINOv3 engine on this GPU\n"
+                "Loading FoundationGeo TensorRT 10 engine example.plan\n"
+                "FoundationGeo inference passed\n"
                 "Building FoundationGeo TensorRT decoder on this GPU\n"
                 "Loaded foundationgeo-decoder-demo.plan with 210 MiB context\n"
                 "FoundationGeo CUDA graph verified against eager predictions\n"
@@ -220,8 +220,8 @@ class ValidationLauncher(unittest.TestCase):
                 return os.read(master, 4096).decode()
 
             display = render(100)
-            self.assertIn("Downloading UniDepthV2 [########--------]  50%", display)
-            self.assertIn("00:00  Building TensorRT engine on this GPU", display)
+            self.assertIn("Downloading FoundationGeo [########--------]  50%", display)
+            self.assertIn("00:00  Building the FoundationGeo encoder on this GPU", display)
             self.assertIn("Building the FoundationGeo decoder on this GPU", display)
             self.assertIn("Preparing FoundationGeo CUDA graph", display)
             self.assertIn("Downloading LPIPS weights [####------------] 25%", display)
@@ -230,29 +230,19 @@ class ValidationLauncher(unittest.TestCase):
             self.assertIn("[####------------] Depth pairs scored 1/4", display)
             self.assertNotIn("hidden diagnostic", display)
             narrow = render(40).replace("\x1b[K", "")
-            self.assertIn("00:00  Downloading UniDepthV2  50%", narrow)
-            self.assertIn("00:00  Building TensorRT", narrow)
+            self.assertIn("00:00  Downloading FoundationGeo  50%", narrow)
+            self.assertIn("00:00  Building the FoundationGeo", narrow)
             self.assertTrue(all(len(row) < 40 for row in narrow.splitlines()))
             blob.touch()
             plain = subprocess.check_output(
                 ["python3", script], cwd=directory, input=lines, text=True
             )
-            self.assertIn("Loading UniDepthV2 weights", plain)
-            self.assertNotIn("Downloading UniDepthV2", plain)
+            self.assertIn("Loading FoundationGeo weights", plain)
+            self.assertNotIn("Downloading FoundationGeo", plain)
             self.assertNotIn("\x1b", plain)
-            for name in ("FoundationGeo", "DepthMaster"):
-                checkpoint = Path(directory) / progress["CHECKPOINTS"][name][0]
-                checkpoint.parent.mkdir(parents=True)
-                checkpoint.touch()
-                lines = f"Preparing {name} weights ...\n{name} inference passed\n"
-                plain = subprocess.check_output(
-                    ["python3", script], cwd=directory, input=lines, text=True
-                )
-                self.assertIn(f"Loading {name} weights", plain)
-                self.assertIn(f"{name} ready", plain)
-                self.assertNotIn("UniDepthV2", plain)
+            self.assertIn("FoundationGeo ready", plain)
 
-    def test_calibrated_camera_starts_without_unidepth_or_dataset(self):
+    def test_calibrated_camera_starts_without_predictor_or_dataset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout(root)
@@ -299,11 +289,11 @@ esac
             )
             self.assertIn("--target sensor", (root / "builds").read_text())
             self.assertIn("Saved live map", log)
-            self.assertFalse((root / "UniDepth").exists())
+            self.assertFalse((root / "FoundationGeo").exists())
             self.assertFalse((root / "data").exists())
 
-    def test_geometry_replay_without_unidepth(self):
-        for backend in ("foundationgeo", "depthmaster"):
+    def test_foundationgeo_replay(self):
+        for backend in ("foundationgeo", "foundationgeo-trt"):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 checkout(root)
@@ -313,7 +303,7 @@ esac
                     ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
                     cwd=root, env=env, check=True, capture_output=True, timeout=8,
                 )
-                self.assertFalse((root / "UniDepth").exists())
+                self.assertTrue((root / "FoundationGeo/foundationgeo/model/v1.py").is_file())
                 self.assertIn(f"--target {backend}", (root / "builds").read_text())
                 args = (root / "mapper-args").read_text().split()
                 self.assertIn(f"DEPTH_BACKEND={backend}", args)

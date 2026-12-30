@@ -28,7 +28,7 @@ launcher="$root/scripts/start-splatslam.sh"
 for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-topic /splatslam/rgb' \
     '--semantics --profile splatslam' '--semantics --depth-backend pytorch' \
     '--semantics --rgb-topic /rgb --depth-topic /depth' \
-    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend foundationgeo --rgb-topic /rgb --depth-topic /depth' \
+    '--depth-backend depthmaster --rgb-topic /rgb --depth-topic /depth' '--depth-backend trt-tuned-graph' \
     '--depth-topic /sensor' '--camera-info-topic /info' '--rgb-topic /rgb --depth-topic /rgb' \
     '--rgb-topic /rgb --camera-info-topic /splatslam/camera_info' '--depth-scale 0' '--depth-scale 1.2x' '--rgb-topic /rgb --depth-scale 0.001' \
     '--rgb-topic /rgb --depth-topic /depth --depth-scale 0' '--rgb-topic /rgb --depth-topic /splatslam/depth' \
@@ -66,8 +66,8 @@ if grep -Eq '^(run|runtime)$' "$DOCKER_LOG"; then exit 1; fi
 "$launcher" --check --cache "$work/cache"
 grep -Fxq -- --check "$DOCKER_LOG"
 grep -Fxq -- "type=bind,src=$root/tests/gpu,dst=/checks,readonly" "$DOCKER_LOG"
-grep -Fxq -- trt-tuned-graph "$DOCKER_LOG"
-grep -Fxq -- unidepth-trt "$DOCKER_LOG"
+check_launcher_option --target foundationgeo-trt
+check_launcher_option --backend foundationgeo-trt
 if grep -qE ':/data|:/output' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
@@ -78,7 +78,7 @@ paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
 : > "$DOCKER_LOG"
-for backend in foundationgeo foundationgeo-trt depthmaster; do
+for backend in foundationgeo foundationgeo-trt; do
     "$launcher" "${paths[@]}" --depth-backend "$backend" --semantics
     check_launcher_option --target "$backend"
     check_launcher_option --backend "$backend"
@@ -95,10 +95,10 @@ grep -Fxq SPLATSLAM_DEPTH_SCALE=1.261 "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --rgb-topic /rgb --depth-scale 1.261
 check_launcher_option --depth-scale 1.261
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --depth-cache "$work/ud"
+"$launcher" "${paths[@]}" --depth-cache "$work/camera"
 if grep -Fxq -- --semantics "$DOCKER_LOG"; then exit 1; fi
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
-grep -Fxq -- DEPTH_BACKEND=trt-tuned-graph "$DOCKER_LOG"
+grep -Fxq -- DEPTH_BACKEND=foundationgeo-trt "$DOCKER_LOG"
 if grep -Eq '^(--fixed-camera|FIXED_CAMERA=1)$' "$DOCKER_LOG"; then exit 1; fi
 for pair in "--start 0" "--stride 1" "--tracking-steps 12" "--mapping-steps 4"; do
     grep -Fxq -- "${pair% *}" "$DOCKER_LOG"
@@ -119,7 +119,7 @@ if grep -Eqi ':/data|monogs|--privileged|groundtruth' "$DOCKER_LOG"; then exit 1
 : > "$DOCKER_LOG"
 for topic in --depth-topic --camera-info-topic; do
     "$launcher" "${paths[@]}" --rgb-topic /rgb "$topic" /sensor
-    grep -Fxq unidepth-trt "$DOCKER_LOG"
+    grep -Fxq foundationgeo-trt "$DOCKER_LOG"
     grep -Eq '^SPLATSLAM_(DEPTH|INFO)_TOPIC=/sensor$' "$DOCKER_LOG"
     : > "$DOCKER_LOG"
 done
@@ -128,7 +128,7 @@ for arg in sensor SPLATSLAM_INFO_TOPIC=/info SPLATSLAM_DEPTH_TOPIC=/depth SPLATS
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc -- --gpus "$DOCKER_LOG") == 1 ]]
-if grep -Eq ':/data|groundtruth|unidepth|trt-tuned|--depth-scale' "$DOCKER_LOG"; then exit 1; fi
+if grep -Eq ':/data|groundtruth|foundationgeo|--depth-scale' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 "$launcher" "${paths[@]}" --ros --sequence-dir "$scene"
 grep -Fxq SPLATSLAM_SEQUENCE=custom "$DOCKER_LOG"
@@ -207,39 +207,13 @@ check_launcher_option --motion-prior regularized
 [[ $(grep -Fxc -- --stride "$DOCKER_LOG") == 2 ]]
 if grep -Fxq -- --frames "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend pytorch --depth-cache "$work/ud"
-for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 unidepth; do
+"$launcher" "${paths[@]}" --steps 12 --frames 3 --gpu 1 --mode rgbd --depth-backend foundationgeo --depth-cache "$work/camera"
+for arg in "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro" "$work/out:/output" device=1 sha256:test 12 --frames 3 foundationgeo; do
     grep -Fxq -- "$arg" "$DOCKER_LOG"
 done
 [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
 if grep -Eq ':/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
 if grep -qxE 'host|--privileged' "$DOCKER_LOG"; then exit 1; fi
-: > "$DOCKER_LOG"
-for backend in trt-fp32 trt-linear trt-attention trt-mixed trt-balanced trt-mixed-depth trt-half trt-tuned-base trt-tuned trt-tuned-graph; do
-    "$launcher" "${paths[@]}" --depth-backend "$backend" --frames 4
-    for arg in unidepth-trt --backend "$backend" "DEPTH_BACKEND=$backend"; do
-        grep -Fxq -- "$arg" "$DOCKER_LOG"
-    done
-    [[ $(grep -Fxc run "$DOCKER_LOG") == 2 ]]
-    : > "$DOCKER_LOG"
-done
-for action in --benchmark-depth --probe-depth --probe-trt; do
-    "$launcher" "${paths[@]}" "$action" --frames 32 --stride 80
-    for arg in "$root/tools/benchmark.py:/opt/inference/benchmark.py:ro" benchmark.py "$action" --frames 32 --stride 80 "$scene/rgb:/data/rgb:ro" "$scene/rgb.txt:/data/rgb.txt:ro"; do
-        grep -Fxq -- "$arg" "$DOCKER_LOG"
-    done
-    if [[ $action == --probe-depth ]]; then
-        grep -Fxq unidepth "$DOCKER_LOG"
-    else
-        grep -Fxq unidepth-trt "$DOCKER_LOG"
-    fi
-    [[ $(grep -Fxc run "$DOCKER_LOG") == 1 && $(grep -Fxc build "$DOCKER_LOG") == 1 ]]
-    if grep -Eq 'experiment.py|:/data(:|$)|groundtruth|depth.txt|/depth:' "$DOCKER_LOG"; then exit 1; fi
-    : > "$DOCKER_LOG"
-done
-"$launcher" "${paths[@]}" --benchmark-depth --depth-backend trt-mixed-depth
-grep -Fxq -- --candidate "$DOCKER_LOG"
-grep -Fxq trt-mixed-depth "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 mkdir -p "$scene/depth"
 calibrate=(--calibrate-depth --intrinsics "500,500,320,240")

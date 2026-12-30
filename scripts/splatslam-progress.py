@@ -9,38 +9,22 @@ import threading
 import time
 from pathlib import Path
 
-# Exact Hugging Face blob for the UniDepthV2 checkpoint pinned in stream.py.
-# The Hub client renames <blob>.incomplete only after the download finishes.
+# Track the partially downloaded blob for the pinned FoundationGeo 1.1 checkpoint.
 WEIGHTS = Path(
-    ".cache/docker/huggingface/hub/models--lpiccinelli--unidepth-v2-vitl14/blobs/"
-    "101d4a941854e7f7ec6839a5a39bfe35bd5cc59ed65d8c5994a55607d8481541"
-)
-WEIGHT_BYTES = 1_415_494_210
-FOUNDATION_WEIGHTS = Path(
     ".cache/docker/huggingface/hub/models--mxliu-hku--FoundationGeo-1.1/blobs/"
     "029f04f3afeafc223886ae92d136f0257d8e341ec31883351123890947301ea5"
 )
-DEPTHMASTER_WEIGHTS = Path(
-    ".cache/docker/huggingface/hub/models--VCLab-PolyU--DepthMaster/blobs/"
-    "e61e617acdd0b40bd2c217def5d60b0bd05352e6ae61d940a49c2374c6c75982"
-)
-CHECKPOINTS = {
-    "UniDepthV2": (WEIGHTS, WEIGHT_BYTES),
-    "FoundationGeo": (FOUNDATION_WEIGHTS, 1_252_454_886),
-    "DepthMaster": (DEPTHMASTER_WEIGHTS, 1_541_004_203),
-}
+WEIGHT_BYTES = 1_252_454_886
 COUNTS = re.compile(r"^(Mapping|Images scored|Depth pairs scored) (\d+)/(\d+)")
 STAGES = {
-    **{f"Preparing {name} weights": f"Preparing {name} weights" for name in CHECKPOINTS},
-    "Building mixed-precision": "Building TensorRT engine on this GPU",
+    "Preparing FoundationGeo weights": "Preparing FoundationGeo weights",
     "Building FoundationGeo TensorRT DINOv3": "Building the FoundationGeo encoder on this GPU",
     "Building FoundationGeo TensorRT decoder": "Building the FoundationGeo decoder on this GPU",
     "Loaded foundationgeo-decoder-": "Preparing FoundationGeo CUDA graph",
     "TensorRT decoder unavailable": "Using the fused CUDA decoder",
     "FoundationGeo CUDA graph verified": "Preparing the first frame",
-    "Loading TensorRT": "Loading TensorRT engine",
+    "Loading FoundationGeo TensorRT": "Loading TensorRT engine",
     "Fixed camera estimated": "Verifying depth inference",
-    "CUDA graph captured": "Preparing the first frame",
     "Starting online mapping": "Starting the mapper",
     "Writing /": "Preparing evaluation",
     'Downloading: "https://download.pytorch.org/models/alexnet': "Downloading LPIPS weights",
@@ -52,17 +36,17 @@ def bar(done, total):
     return "[" + "#" * filled + "-" * (16 - filled) + "]"
 
 
-def weights_status(name):
-    path, total = CHECKPOINTS[name]
+def weights_status():
+    path, total = WEIGHTS, WEIGHT_BYTES
     if path.is_file():
-        return f"Loading {name} weights"
+        return "Loading FoundationGeo weights"
     try:
         size = path.with_suffix(".incomplete").stat().st_size
     except OSError:
-        return f"Preparing {name} weights"
+        return "Preparing FoundationGeo weights"
     percent = min(99, 100 * size // total)
     return (
-        f"Downloading {name} {bar(size, total)} {percent:3d}% "
+        f"Downloading FoundationGeo {bar(size, total)} {percent:3d}% "
         f"{size / 1e6:.0f}/{total / 1e6:.0f} MB"
     )
 
@@ -111,8 +95,8 @@ def main():
                 stage = ""
                 done, total = int(match[2]), int(match[3])
                 text = f"{bar(done, total)} {line}" if terminal and total else line
-            elif line.startswith(tuple(f"{name} inference passed" for name in CHECKPOINTS)):
-                stage, text = "", f"{line.split()[0]} ready"
+            elif line.startswith("FoundationGeo inference passed"):
+                stage, text = "", "FoundationGeo ready"
             elif line.startswith(
                 (
                     "During mapping,",
@@ -132,8 +116,8 @@ def main():
         elif not stage or not terminal:
             continue
 
-        if stage.startswith("Preparing ") and stage.endswith(" weights"):
-            text = weights_status(stage.split()[1])
+        if stage == "Preparing FoundationGeo weights":
+            text = weights_status()
         if terminal:
             status = text
             if stage:

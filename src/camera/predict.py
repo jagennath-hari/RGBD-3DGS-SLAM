@@ -8,7 +8,7 @@ from contextlib import ExitStack, nullcontext
 from itertools import chain, islice
 from pathlib import Path
 
-from stream import GEOMETRY_MODELS, HEIGHT, WEIGHTS, WIDTH, finish, valid_count, validate_intrinsics, write_frame
+from stream import DEPTH_BACKENDS, HEIGHT, WIDTH, finish, valid_count, validate_intrinsics, write_frame
 
 
 def images(args):
@@ -37,47 +37,6 @@ def images(args):
             yield float(stamp), cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
-def load_model():
-    import torch
-    from huggingface_hub import hf_hub_download
-
-    model = torch.hub.load(
-        os.environ.get("UNIDEPTH_DIR", "/opt/UniDepth"),
-        "UniDepth",
-        version="v2",
-        backbone="vitl14",
-        pretrained=False,
-        source="local",
-    )
-    path = hf_hub_download("lpiccinelli/unidepth-v2-vitl14", "pytorch_model.bin", revision=WEIGHTS)
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
-    return model.eval()
-
-
-def configure(model, backend):
-    import inspect
-
-    import torch
-
-    if backend == "pytorch":
-        return
-    # The pinned infer() enables CUDA autocast internally. Bypass its decorators
-    # under inference_mode so FP32 controls and explicit casts are meaningful.
-    model.infer = inspect.unwrap(type(model).infer).__get__(model)
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
-    if backend == "fp32":
-        return
-    if backend.startswith("probe-"):
-        from trt_encoder import probe
-
-        probe(model, backend.removeprefix("probe-"))
-    else:
-        from trt_encoder import enable_tensorrt
-
-        enable_tensorrt(model, backend.removeprefix("trt-"))
-
-
 def calibration(text):
     """Parse FX,FY,CX,CY in pixels before loading the model."""
     try:
@@ -103,7 +62,7 @@ def main(pipe):
     parser.add_argument("--frames", type=int, default=None)
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
-    parser.add_argument("--backend", default="pytorch")
+    parser.add_argument("--backend", choices=(*DEPTH_BACKENDS, "sensor"), default="foundationgeo-trt")
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--fixed-camera", action="store_true")
     camera.add_argument("--intrinsics", type=calibration, metavar="FX,FY,CX,CY")
@@ -111,10 +70,8 @@ def main(pipe):
     parser.add_argument("--depth-scale", type=positive, default=1.0)
     parser.add_argument("--calibrate-depth", action="store_true")
     args = parser.parse_args()
-    if args.semantics and (
-        args.backend not in ("trt-tuned-graph", *GEOMETRY_MODELS) or os.environ.get("SPLATSLAM_DEPTH_TOPIC")
-    ):
-        parser.error("Semantic regions require predicted depth with trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster")
+    if args.semantics and os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
+        parser.error("Semantic regions require predicted depth")
     if args.calibrate_depth:
         calibrate_depth(args)
         return
@@ -132,6 +89,13 @@ def main(pipe):
         predict(pipe, args, lambda: interrupted)
 
 
+def load_model(backend, semantics):
+    # Keep Torch and FoundationGeo out of the calibrated sensor image.
+    from geometry_camera import GeometryCamera
+
+    return GeometryCamera(backend, semantics)
+
+
 def predictions(stream, args, camera):
     """Yield depth, intrinsics and inference statistics for each input sample."""
     if camera and camera.live and camera.info_topic and camera.depth_topic:
@@ -142,17 +106,9 @@ def predictions(stream, args, camera):
 
     import torch
 
-    if args.backend.startswith("trt-") or args.backend == "foundationgeo-trt":
+    if args.backend == "foundationgeo-trt":
         torch.cuda.set_stream(torch.cuda.Stream())
-    use_graph = args.backend == "trt-tuned-graph"
-    if args.backend in GEOMETRY_MODELS:
-        from geometry_camera import GeometryCamera
-
-        model = GeometryCamera(args.backend, args.semantics)
-    else:
-        model = load_model()
-        configure(model, "trt-tuned" if use_graph else args.backend)
-        model.cuda()
+    model = load_model(args.backend, args.semantics)
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
     with torch.inference_mode():
@@ -185,19 +141,13 @@ def predictions(stream, args, camera):
             # Only calibration required inference. Free the model for mapping.
             del model
             torch.cuda.empty_cache()
-            use_graph = False
-        if use_graph:
-            from cuda_graph import SlamGraph
-
-            infer = SlamGraph(model, fixed_k, semantics=args.semantics)
-            torch.cuda.empty_cache()
         for stamp, rgb, depth in stream:
             start = time.perf_counter()
             k = fixed_k
             features = None
             if depth is None or k is None:
                 image = torch.from_numpy(rgb).permute(2, 0, 1)
-                result = infer(image) if use_graph else model.infer(image, camera=fixed_k)
+                result = model.infer(image, camera=fixed_k)
                 if depth is None:
                     depth = result["depth"][0, 0].float().cpu().numpy() * args.depth_scale
                 if k is None:
@@ -294,15 +244,12 @@ def predict(pipe, args, interrupted):
             if not valid.any():
                 raise RuntimeError("Invalid depth image")
             if args.check:
-                masked = args.backend in GEOMETRY_MODELS
-                if masked:
-                    valid |= depth == 0
+                valid |= depth == 0  # Pixels outside the FoundationGeo mask.
                 if not valid.all():
                     raise RuntimeError("Invalid depth image")
                 if args.semantics and (features is None or not np.isfinite(features).all()):
                     raise RuntimeError("Missing or invalid region features")
-                name = GEOMETRY_MODELS[args.backend].name if masked else "UniDepthV2"
-                print(f"{name} inference passed, depth {depth.shape}, camera {intrinsics}")
+                print(f"FoundationGeo inference passed, depth {depth.shape}, camera {intrinsics}")
                 return
             if camera:
                 # Replay can overlap one inference with tracking. Release the

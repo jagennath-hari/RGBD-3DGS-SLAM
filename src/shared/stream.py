@@ -6,9 +6,8 @@ from typing import NamedTuple
 import numpy as np
 
 HEIGHT, WIDTH = 480, 640
-# UniDepthV2 ViT-L/14 rounds each image dimension up to a whole patch.
-FEATURE_SHAPE = ((HEIGHT + 13) // 14, (WIDTH + 13) // 14, 64)
-WEIGHTS = "52b349b514bd8b47642f67ac78cb7b5dc5c51dd9"
+# Fixed DINOv3 patch grid and projected descriptor dimension at 640 x 480.
+FEATURE_SHAPE = (35, 46, 64)
 
 
 class GeometryModel(NamedTuple):
@@ -18,16 +17,10 @@ class GeometryModel(NamedTuple):
     tokens: int
 
 
-# Each upstream resize rule produces a 35 x 46 patch grid at 640 x 480.
-GEOMETRY_MODELS = {
-    "foundationgeo": GeometryModel(
-        "FoundationGeo", "v1.1 DINOv3 ViT-L/16", "d2d95d9e8c1c7484b3097292138e4354aee340e2", 1640
-    ),
-    "depthmaster": GeometryModel(
-        "DepthMaster", "MirrorLite ViT-L/14", "add341b64ae9f90372b6483b334ac496a18fe081", 1610
-    ),
-}
-GEOMETRY_MODELS["foundationgeo-trt"] = GEOMETRY_MODELS["foundationgeo"]
+FOUNDATIONGEO = GeometryModel(
+    "FoundationGeo", "v1.1 DINOv3 ViT-L/16", "d2d95d9e8c1c7484b3097292138e4354aee340e2", 1640
+)
+DEPTH_BACKENDS = ("foundationgeo-trt", "foundationgeo")
 HEADER = struct.Struct("<4sdQQ5d")
 
 

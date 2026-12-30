@@ -18,7 +18,7 @@ import torch
 from PIL import Image
 
 from scene import MapTracker
-from stream import GEOMETRY_MODELS, WEIGHTS, ReplayInterrupted, read_frame, valid_count
+from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
 
 
 def evaluate_depth(outputs, batch, run):
@@ -37,8 +37,7 @@ def evaluate_depth(outputs, batch, run):
     Image.fromarray((pair[..., 0].clamp(0, 5) * 51).byte().cpu().numpy()).save(
         run / "last-frame-depth.png"
     )
-    backend = os.environ.get("DEPTH_BACKEND")
-    source = backend if backend in GEOMETRY_MODELS else "unidepth"
+    source = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         source = "sensor"
     return {
@@ -92,10 +91,9 @@ def mapping_progress(processed, total, gaussians, start):
 
 
 def train(args, run, report, output):
-    backend = os.environ.get("DEPTH_BACKEND", "pytorch")
-    geometry = GEOMETRY_MODELS.get(backend)
-    depth_name = geometry.name if geometry else "UniDepthV2"
-    peak_key = f"{backend}_peak_allocated_mib" if geometry else "unidepth_peak_allocated_mib"
+    backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
+    depth_name = FOUNDATIONGEO.name
+    peak_key = f"{backend}_peak_allocated_mib"
     from gaussian_splatting_slam.online import OnlineMapper
 
     mapper_class = OnlineMapper
@@ -176,10 +174,10 @@ def train(args, run, report, output):
         start=args.start,
         stride=args.stride,
         depth_source=os.environ.get("SPLATSLAM_DEPTH_TOPIC") or (
-            f"{depth_name} {geometry.encoder}" if geometry else "UniDepthV2 vitl14"
+            f"{depth_name} {FOUNDATIONGEO.encoder}"
         ),
         depth_backend=backend,
-        weights=WEIGHTS if os.environ.get("UNIDEPTH_REVISION") else None,
+        weights=FOUNDATIONGEO.revision if backend != "sensor" else None,
         intrinsics_source=os.environ.get("SPLATSLAM_INFO_TOPIC")
         or (os.environ.get("SPLATSLAM_INTRINSICS") and "Supplied fixed calibration")
         or (
@@ -193,8 +191,8 @@ def train(args, run, report, output):
         window=mapper.window.maxlen,
         max_points=mapper.max_points,
     )
-    if geometry:
-        report.update(weights=geometry.revision, depth_token_budget=geometry.tokens)
+    if backend != "sensor":
+        report["depth_token_budget"] = FOUNDATIONGEO.tokens
     if os.environ.get("SPLATSLAM_DEPTH_TOPIC"):
         report["depth_backend"] = "sensor"
         report["depth_scale"] = os.environ.get("SPLATSLAM_DEPTH_SCALE") or "from encoding"
@@ -334,8 +332,7 @@ def train(args, run, report, output):
         report["keyframes"] = mapper.keyframes
     if args.semantics:
         report["semantics"] = mapper.region_summary()
-        if geometry:
-            report["semantics"]["encoder"] = f"{depth_name} {geometry.encoder} layer 18"
+        report["semantics"]["encoder"] = f"{depth_name} {FOUNDATIONGEO.encoder} layer 18"
         report["semantics"]["embedded"] = int((mapper.memory.weight > 0).sum())
         report["semantics"]["mean_keyframe_ms"] = float(np.mean(region_times))
         report["semantics"]["median_keyframe_ms"] = float(np.median(region_times))
@@ -456,7 +453,7 @@ def main(output=None):
         "packages": {p: version(p) for p in ("torch", "torchvision", "nerfstudio", "gsplat")},
         "revision": os.environ.get("RGBD_SLAM_REVISION"),
         "splatslam": os.environ["SPLATSLAM_REVISION"],
-        "unidepth": os.environ.get("UNIDEPTH_REVISION") or None,
+        "foundationgeo": os.environ.get("FOUNDATIONGEO_REVISION") or None,
     }
     sequence = os.environ.get("SPLATSLAM_SEQUENCE", "fr3-office")
     if not sequence or Path(sequence).name != sequence or sequence in (".", ".."):

@@ -11,14 +11,9 @@ Usage: scripts/start-splatslam.sh [options]
   --build-only   Build the camera and SplatSLAM images and exit
   --fresh-build  Pull base images and rebuild both images without cached layers
   --check        Check inference, raster tracking and RGB-D mapping without a dataset
-  --depth-backend NAME  trt-tuned-graph (default), foundationgeo, foundationgeo-trt, depthmaster, pytorch, fp32, trt-fp32, trt-linear,
-                        trt-attention, trt-mixed, trt-balanced, trt-mixed-depth,
-                        trt-half, trt-tuned-base or trt-tuned
+  --depth-backend NAME  foundationgeo-trt (default) or foundationgeo (PyTorch)
   --calibrate-depth  Compare predicted depth with depth/ of a TUM format sequence and print
                      the --depth-scale for that camera (needs --intrinsics, first 10 selected images)
-  --benchmark-depth  Compare TensorRT profiles and PyTorch against FP32 on identical RGB frames
-  --probe-depth      Isolate FP16 effects by operation group in PyTorch
-  --probe-trt        Toggle one FP16 group at a time in the trt-mixed encoder
   --mode MODE    Only rgbd is supported (default)
   --frames N     Optional debug frame limit (default entire sequence)
   --start N      Zero-based first RGB row (default 0)
@@ -57,7 +52,7 @@ Usage: scripts/start-splatslam.sh [options]
   --depth-scale auto  Reuse a matching saved calibration with fixed intrinsics
   --depth-scale N  Multiply predicted depth, or override metres per raw unit with --depth-topic
   --headless     Run without a display (default)
-  --semantics    Feature regions with splatslam-rgbd and trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster
+  --semantics    Feature regions with splatslam-rgbd and predicted depth
   --output DIR   Parent for unique run directories (default output/splatslam/)
   --cache DIR    Writable model and library cache (default .cache/splatslam/)
   -h, --help     Print this message
@@ -65,7 +60,7 @@ HELP
 }
 
 action=train
-backend=
+backend=foundationgeo-trt
 gpu=0
 steps=
 tracking_steps=
@@ -129,7 +124,7 @@ while (($#)); do
         --revisit) revisit=(--revisit); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
-        --build-only|--check|--calibrate-depth|--benchmark-depth|--probe-depth|--probe-trt)
+        --build-only|--check|--calibrate-depth)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
         --intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
@@ -178,7 +173,7 @@ if [[ -z $camera_id && $sequence == fr[123]-* ]]; then camera_id="tum-${sequence
 if [[ $depth_scale == auto ]]; then
     [[ -z $depth_topic && -n $intrinsics && -n $camera_id && $sequence != live ]] ||
         fail 'Automatic depth scale needs replay with known intrinsics and a camera ID'
-    depth_scale=$(python3 "$ROOT_DIR/src/shared/depth_profiles.py" "$depth_cache" "$camera_id" "${backend:-trt-tuned-graph}" "$intrinsics")
+    depth_scale=$(python3 "$ROOT_DIR/src/shared/depth_profiles.py" "$depth_cache" "$camera_id" "$backend" "$intrinsics")
     echo "Loaded $camera_id depth scale $depth_scale" >&2
 fi
 if [[ -n $depth_scale ]]; then
@@ -265,52 +260,33 @@ if [[ -n $steps ]]; then
 fi
 [[ $gpu =~ ^[0-9]+$ ]] || fail '--gpu must be a device index'
 [[ -f "$ROOT_DIR/SplatSLAM/gaussian_splatting_slam/online.py" ]] \
-    || fail 'Run git submodule update --init -- SplatSLAM UniDepth'
-target=unidepth
-depth_name=UniDepthV2
-comparison=()
-if [[ $action == --benchmark-depth || $action == --probe-depth || $action == --probe-trt ]]; then
-    ((${#camera[@]} + ${#scaling[@]} == 0)) || fail 'Camera options require replay or --check'
-    [[ $action == --probe-depth ]] || target=unidepth-trt
-    comparison=("$action")
-    if [[ -n $backend ]]; then
-        [[ $action == --benchmark-depth && $backend == trt-* ]] || fail 'Only --benchmark-depth accepts a TensorRT candidate'
-        comparison+=(--candidate "$backend")
-    fi
-else
-    backend=${backend:-trt-tuned-graph}
-fi
+    || fail 'Run git submodule update --init -- SplatSLAM'
 case "$backend" in
-    ""|pytorch|fp32) ;;
-    foundationgeo|foundationgeo-trt|depthmaster)
-        target=$backend
-        if [[ $backend == depthmaster ]]; then depth_name=DepthMaster; else depth_name=FoundationGeo; fi
-        [[ -z $depth_topic ]] || fail "$depth_name requires RGB input without a depth topic" ;;
-    trt-fp32|trt-linear|trt-attention|trt-mixed|trt-balanced|trt-mixed-depth|trt-half|trt-tuned-base|trt-tuned|trt-tuned-graph) target=unidepth-trt ;;
-    *) fail 'Unknown depth backend (see --help)' ;;
+    foundationgeo|foundationgeo-trt) ;;
+    *) fail 'Choose foundationgeo-trt or foundationgeo' ;;
 esac
 if ((${#semantics[@]})); then
-    [[ $profile == splatslam-rgbd && ( $backend == trt-tuned-graph || $backend == foundationgeo || $backend == foundationgeo-trt || $backend == depthmaster ) && -z $depth_topic ]] \
-        || fail 'Semantic regions require splatslam-rgbd and predicted depth with trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster'
+    [[ $profile == splatslam-rgbd && -z $depth_topic ]] \
+        || fail 'Semantic regions require splatslam-rgbd and predicted depth'
     camera+=("--semantics")
     profile_args+=("--semantics")
 fi
 depth_revision=
 if [[ -n $info_topic && -n $depth_topic ]]; then
-    target=sensor
     backend=sensor
-elif [[ $target == unidepth* ]]; then
-    [[ -f "$ROOT_DIR/UniDepth/hubconf.py" ]] || fail 'Run git submodule update --init -- UniDepth'
-    depth_revision=$(git -C "$ROOT_DIR/UniDepth" describe --always --dirty --abbrev=40)
+else
+    [[ -f "$ROOT_DIR/FoundationGeo/foundationgeo/model/v1.py" ]] \
+        || fail 'Run git submodule update --init -- FoundationGeo'
+    depth_revision=$(git -C "$ROOT_DIR/FoundationGeo" describe --always --dirty --abbrev=40)
 fi
 check_docker
 if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} && $action == train ]]; then
     # Replay the exact images checked in this run, even if another build moves the tags.
     read -r depth_image image < "$SPLATSLAM_VALIDATION_DIR/images.txt"
 else
-    depth_image=$(build_image "$IMAGE_PREFIX/$target:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/camera/Dockerfile" \
-        --target "$target" --build-arg "CUDA_RUNTIME_IMAGE=$SPLATSLAM_BASE_IMAGE" "$ROOT_DIR")
-    if [[ ${#comparison[@]} == 0 && $action != --calibrate-depth ]]; then
+    depth_image=$(build_image "$IMAGE_PREFIX/$backend:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/camera/Dockerfile" \
+        --target "$backend" --build-arg "CUDA_RUNTIME_IMAGE=$SPLATSLAM_BASE_IMAGE" "$ROOT_DIR")
+    if [[ $action != --calibrate-depth ]]; then
         revision=$(git -C "$ROOT_DIR/SplatSLAM" describe --always --dirty --abbrev=40)
         image=$(build_image "$IMAGE_PREFIX/splatslam:$IMAGE_TAG" "${build_flags[@]}" -f "$ROOT_DIR/docker/mapper/Dockerfile" \
             --build-arg "MAX_JOBS=$MAX_JOBS" --build-arg "TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST" \
@@ -322,11 +298,11 @@ fi
 mkdir -p -- "$cache_dir"
 run=(docker run --rm --init --user "$host_uid:$host_gid" --cap-drop=ALL --security-opt=no-new-privileges)
 predict=("${run[@]}" --log-driver=none)
-if [[ $target != sensor ]]; then
+if [[ $backend != sensor ]]; then
     mkdir -p -- "$depth_cache"
-    predict+=(--gpus "device=$gpu" -e "UNIDEPTH_REVISION=$depth_revision" -v "$(realpath -- "$depth_cache"):/cache")
+    predict+=(--gpus "device=$gpu" -v "$(realpath -- "$depth_cache"):/cache")
 fi
-map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "UNIDEPTH_REVISION=$depth_revision")
+map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "FOUNDATIONGEO_REVISION=$depth_revision")
 if [[ $sequence == live ]]; then
     inputs=(-e "SPLATSLAM_INFO_TOPIC=$info_topic" -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_SCALE=$depth_scale")
     predict+=("${inputs[@]}")
@@ -344,11 +320,11 @@ if [[ -n ${SPLATSLAM_VALIDATION_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_VALIDATION=1 -e "RGBD_SLAM_REVISION=$project_revision")
 elif [[ $sequence == live && ${SPLATSLAM_DEMO:-0} == 1 ]]; then
     exec 2>&1
-    if [[ $target != sensor ]]; then echo "Preparing $depth_name weights ..."; fi
+    if [[ $backend != sensor ]]; then echo "Preparing FoundationGeo weights ..."; fi
 fi
 if ((${#camera[@]})); then map_rgbd+=(-e FIXED_CAMERA=1 -e "SPLATSLAM_INTRINSICS=$intrinsics"); fi
 if [[ $action == --check ]]; then
-    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing $depth_name weights ..."; fi
+    if [[ ${SPLATSLAM_DEMO:-0} == 1 ]]; then echo "Preparing FoundationGeo weights ..."; fi
     "${predict[@]}" "$depth_image" --backend "$backend" "${camera[@]}" --check
     # The demo prepares TensorRT before the mapper occupies GPU memory. Keep
     # the full CUDA test suite for explicit validation and developer checks.
@@ -375,12 +351,6 @@ fi
 selection=(--start "$start" --stride "$stride")
 [[ -z $frames ]] || selection+=(--frames "$frames")
 out=$(realpath -- "$output_dir")
-if ((${#comparison[@]})); then
-    exec "${predict[@]}" -v "$out:/output" -v "$ROOT_DIR/tools/benchmark.py:/opt/inference/benchmark.py:ro" \
-        --entrypoint python "$depth_image" \
-        -u benchmark.py "${comparison[@]}" "${selection[@]}"
-fi
-
 if [[ $action == --calibrate-depth ]]; then
     # The only action that mounts sensor depth.
     [[ -s "$dataset/depth.txt" && -d "$dataset/depth" ]] || fail 'Depth calibration requires depth/ and depth.txt'

@@ -13,13 +13,19 @@ DECODERS = {"foundationgeo": "reference", "encoder-only": "reference",
 
 
 def compare(folder, baseline="foundationgeo", candidate="foundationgeo-trt"):
-    a, b = [np.load(folder / (name + ".npz")) for name in (baseline, candidate)]
-    if not np.array_equal(a["stamps"], b["stamps"]) or not np.array_equal(a["K"], b["K"]):
-        raise ValueError("Different frames or calibration")
-    x, y = a["depth"], b["depth"]
+    with np.load(folder / (baseline + ".npz")) as a, np.load(folder / (candidate + ".npz")) as b:
+        if not np.array_equal(a["stamps"], b["stamps"]) or not np.array_equal(a["K"], b["K"]):
+            raise ValueError("Different frames or calibration")
+        x, y = a["depth"], b["depth"]
+        first, second = [run["features"].astype(np.float32) for run in (a, b)]
+    if x.shape != y.shape or first.shape != second.shape:
+        raise ValueError("Different depth or feature dimensions")
+    if not all(np.isfinite(t).all() for t in (x, y, first, second)) or (x < 0).any() or (y < 0).any():
+        raise ValueError("Invalid depth or features")
     valid = (x > 0) & (y > 0)
+    if not valid.any():
+        raise ValueError("No shared depth pixels")
     delta = np.abs(x[valid] - y[valid])
-    first, second = [run["features"].astype(np.float32) for run in (a, b)]
     norm = np.linalg.norm(first, axis=-1) * np.linalg.norm(second, axis=-1)
     cosine = np.sum(first * second, axis=-1) / np.maximum(norm, 1e-8)
     return dict(baseline=baseline, candidate=candidate, frames=len(x), depth_mae_m=float(delta.mean()),

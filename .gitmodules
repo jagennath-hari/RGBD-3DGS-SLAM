@@ -2,6 +2,6 @@
 [submodule "SplatSLAM"]
 	path = SplatSLAM
 	url = https://github.com/jagennath-hari/SplatSLAM.git
-[submodule "UniDepth"]
-	path = UniDepth
-	url = https://github.com/jagennath-hari/UniDepth
+[submodule "FoundationGeo"]
+	path = FoundationGeo
+	url = https://github.com/mx-liu6/FoundationGeo.git

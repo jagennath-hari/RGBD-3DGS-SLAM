@@ -4,37 +4,22 @@ import torch
 import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 
-from stream import FEATURE_SHAPE, GEOMETRY_MODELS, HEIGHT, WIDTH
+from stream import DEPTH_BACKENDS, FEATURE_SHAPE, FOUNDATIONGEO, HEIGHT, WIDTH
 
 
 class GeometryCamera:
     def __init__(self, backend, semantics, *, decoder="auto"):
-        self.spec = GEOMETRY_MODELS[backend]
-        if backend == "depthmaster":
-            from depthmaster.model import DepthMasterModel
+        from foundationgeo.model.v1 import FoundationGeo
 
-            path = hf_hub_download("VCLab-PolyU/DepthMaster", "depthmaster.pt", revision=self.spec.revision)
-            # Require every weight, including the metric scale head.
-            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-            self.model = DepthMasterModel(**checkpoint["model_config"])
-            self.model.load_state_dict(checkpoint["model"])
-            del checkpoint
-            self.depth_key = "depth"
-            backbone = self.model.visual_geometry_transformer
-            if semantics:
-                self.patch_start = backbone.patch_start_idx
-                backbone.blocks[17].register_forward_hook(self._depthmaster_features)
-        else:
-            from foundationgeo.model.v1 import FoundationGeo
-
-            path = hf_hub_download("mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=self.spec.revision)
-            self.model = FoundationGeo.from_pretrained(path)
-            self.depth_key = "depth_metric"  # FoundationGeo's "depth" is relative.
-            backbone = self.model.backbone
-            if semantics:
-                self.layer = self.model.intermediate_layers.index(17)
-                self.model.head.register_forward_pre_hook(self._foundation_features)
-        self.model.eval().cuda()
+        if backend not in DEPTH_BACKENDS:
+            raise ValueError(f"Unknown depth backend {backend}")
+        self.spec = FOUNDATIONGEO
+        path = hf_hub_download("mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=self.spec.revision)
+        self.model = FoundationGeo.from_pretrained(path).eval().cuda()
+        backbone = self.model.backbone
+        if semantics:
+            self.layer = self.model.intermediate_layers.index(17)
+            self.model.head.register_forward_pre_hook(self._foundation_features)
         if backend == "foundationgeo-trt":
             from trt_foundation import enable_foundation_trt
 
@@ -71,14 +56,6 @@ class GeometryCamera:
         install_decoder(self)
         self.decoder = "cuda"
 
-    def _depthmaster_features(self, module, inputs, output):
-        # One perspective view. Exclude the camera and conditioning tokens.
-        patches = output[0, self.patch_start:].float()
-        # Remove the shared image component before cosine matching. Otherwise
-        # even distant patches in this backbone have nearly parallel features.
-        patches = patches - patches.mean(dim=0)
-        self._project(F.layer_norm(patches, (patches.shape[-1],)))
-
     def _foundation_features(self, module, inputs):
         # The head already receives normalized patch tokens separately from CLS.
         self._project(inputs[0][self.layer][0][0])
@@ -107,7 +84,7 @@ class GeometryCamera:
             image.to(device="cuda", dtype=torch.float32).div_(255).unsqueeze(0),
             fov_x=fov, num_tokens=self.spec.tokens, use_fp16=True, apply_mask=False,
         )
-        depth = output[self.depth_key].float()
+        depth = output["depth_metric"].float()  # The "depth" output is relative.
         valid = output["mask"] & torch.isfinite(depth) & (depth > 0)
         normalized = output["intrinsics"]
         k = normalized * normalized.new_tensor([WIDTH, HEIGHT, 1]).view(1, 3, 1)

@@ -18,7 +18,7 @@ scaling=()
 tracking=()
 semantics=()
 backend=()
-depth_name=UniDepthV2
+depth_name=FoundationGeo
 stride=1
 build=()
 while (($#)); do
@@ -41,10 +41,8 @@ while (($#)); do
         --semantics) semantics=(--semantics); shift ;;
         --depth-backend)
             case "${2:-}" in
-                trt-tuned-graph) depth_name=UniDepthV2 ;;
-                foundationgeo|foundationgeo-trt) depth_name=FoundationGeo ;;
-                depthmaster) depth_name=DepthMaster ;;
-                *) fail 'Choose trt-tuned-graph, foundationgeo, foundationgeo-trt or depthmaster' ;;
+                foundationgeo|foundationgeo-trt) ;;
+                *) fail 'Choose foundationgeo-trt or foundationgeo' ;;
             esac
             backend=(--depth-backend "$2"); shift 2 ;;
         --tracking-steps|--stride)
@@ -75,7 +73,7 @@ Optional settings
   --sequence NAME      fr1-desk, fr1-desk2, fr1-room, fr2-desk, fr2-xyz or fr3-office
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
-  --depth-backend NAME trt-tuned-graph (UniDepthV2, default), foundationgeo, foundationgeo-trt or depthmaster (experimental)
+  --depth-backend NAME foundationgeo-trt (default) or foundationgeo (PyTorch)
   --semantics          Color persistent regions using the depth encoder (experimental)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
@@ -104,13 +102,13 @@ else
     folder=$(sequence_folder "$sequence") || fail 'Unknown validation sequence'
 fi
 cd "$root"
-[[ $depth_name == UniDepthV2 || -z $depth_topic ]] || fail "$depth_name requires RGB input without a depth topic"
+[[ -z $depth_topic || ${#semantics[@]} == 0 ]] || fail "Semantic regions require predicted depth"
 check_docker
 command -v setsid >/dev/null || fail 'Install util-linux for setsid'
 command -v python3 >/dev/null || fail 'Install Python 3 for progress reporting and replay checks'
 missing=()
 [[ -f SplatSLAM/gaussian_splatting_slam/online.py ]] || missing+=(SplatSLAM)
-[[ $depth_name != UniDepthV2 || -f UniDepth/hubconf.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(UniDepth)
+[[ -f FoundationGeo/foundationgeo/model/v1.py || ( -n $info_topic && -n $depth_topic ) ]] || missing+=(FoundationGeo)
 if ((${#missing[@]})); then
     git submodule update --init -- "${missing[@]}"
 fi

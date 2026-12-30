@@ -154,7 +154,6 @@ class RegionMap:
 
     def summary(self):
         return dict(
-            encoder="UniDepthV2 ViT-L/14 layer 18",
             updates=self.updates,
             regions=len(self.prototypes),
             assigned=int(np.count_nonzero(self.ids)),
