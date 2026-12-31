@@ -1,13 +1,13 @@
 # SplatSLAM on Kaggle
 
-For the version in this branch, open a GitHub file below, select **Download
-raw file**, then use **Import Notebook** in Kaggle. The published copies
-are updated separately and may run an earlier revision.
+Open a notebook on Kaggle and select **Copy & Edit** to run your own copy.
+For a manual import, use **Download raw file** on GitHub, then **Import
+Notebook** on Kaggle.
 
 | Published on Kaggle | Import from this branch | Accelerator | Internet |
 |---|---|---|---|
 | [Explore the saved reconstruction](https://www.kaggle.com/code/hari4747/splatslam-interactive-3d-gaussian-reconstruction) | [kaggle-results.ipynb](kaggle-results.ipynb) | None | Needed to download files |
-| [Run SLAM on FR1 Desk](https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam) | [kaggle.ipynb](kaggle.ipynb) | T4 GPU | On |
+| [Map Pioneer 360 or another TUM sequence](https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam) | [kaggle.ipynb](kaggle.ipynb) | T4 GPU | On |
 
 ## Explore without a GPU
 
@@ -33,32 +33,47 @@ manifest. Keep the PLY and region array together because their rows correspond.
 
 ## Run the pipeline
 
-Enable Internet, select a T4 and choose **Run All**. The notebook uses the
-first GPU. It installs isolated camera and mapper environments under `/tmp`,
-compiles the CUDA extensions and builds TensorRT engines on that GPU.
-The first setup downloads several GB. Repeat the last cell to run again
-within the same session.
+Select a **T4 GPU**, enable **Internet** and choose **Run All**. The notebook
+uses one GPU. It builds isolated camera and mapper environments, compiles
+the CUDA extensions and builds TensorRT engines. The first setup downloads
+several GB. No Docker daemon or ROS installation is needed.
 
-An interactive session requests a temporary **public Viser link**. Anyone with
-that link can see the map and download the report, PLY and regions when
-scoring finishes. Stop the session to close the link. Batch runs skip
-sharing. If Viser is unavailable, follow the inline preview and use the
-download links in the final cell.
+**Pioneer 360** is the notebook default. The desktop demo still starts on
+FR1 Desk. To change the sequence, edit the last cell and run it again.
+The notebook downloads the selected dataset automatically.
 
-The GPU notebook runs the [full-frame settings](../docs/full-frame.md)
-on FR1 Desk. It processes all 613 RGB frames with FoundationGeo, ORB and
-XFeat, with no wheels, supplied intrinsics, reference poses or depth
-measurements. Only the offline evaluator uses reference data. The last
-cell prints ATE, ARE, PSNR, SSIM, LPIPS and surface F1 at 10 cm.
+| Set `sequence` to | Frames | Default inputs |
+|---|---:|---|
+| `"fr1-desk"` | 613 | RGB |
+| `"fr3-office"` | 2,585 | RGB |
+| `"fr2-pioneer-360"` | 1,225 | RGB + wheels |
+| `"fr2-pioneer-slam"` | 2,921 | RGB + wheels |
+| `"fr2-pioneer-slam2"` | 2,113 | RGB + wheels |
+| `"fr2-pioneer-slam3"` | 2,544 | RGB + wheels |
 
-To run the same options in Docker from the repository root, use
+All [18 supported sequences](../docs/inputs.md#datasets) work with RGB alone.
+On a Pioneer drive, the notebook downloads the matching ROS bag, extracts
+`/pose` and caches the wheel samples. [Graph fusion](../docs/inputs.md#wheel-odometry)
+uses the camera offset of 10 cm forward and 4 cm right. To replay the same
+drive without wheels, set `use_wheels = False` and rerun the last cell.
+Each run writes to a new directory. The RGB pipeline uses FoundationGeo
+for depth, intrinsics and region features. Only offline scoring reads
+reference poses and sensor depth.
 
-```bash
-SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
-  ./run.sh --headless --no-ros --sequence fr1-desk
-```
+### View and download
 
-Scores can vary across runs and GPUs.
+An interactive run requests a temporary **public Viser link**. Anyone with
+the link can see the map and download the report, PLY and regions after
+scoring. Stop the session to close the link. Batch runs skip sharing.
+The inline preview and file links work without Viser.
+
+The last cell prints trajectory errors, PSNR, SSIM, LPIPS and surface F1
+at 10 cm. Open [Kaggle Output](https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam/output)
+for the published run. In `report.json`, check `sequence`, `frames` and
+`wheel_odometry`. The wheel runs also record `wheel_motion_sources`.
+
+Use the [matching Docker commands](../docs/full-frame.md#run-the-same-settings)
+to compare both modes locally. Scores can vary across runs and GPUs.
 
 The notebook pins a complete Git revision. When updating it, publish the
 runner commit first, update the pin and run `python scripts/check_notebooks.py`.

@@ -278,4 +278,38 @@ for mode in geometry images; do
         done
     elif grep -Eq '/data/(depth|groundtruth)' "$DOCKER_LOG"; then exit 1; fi
 done
+# Kaggle shares the dataset catalogue and isolates RGB from reference files.
+scratch="$work/notebook"
+folder=rgbd_dataset_freiburg2_pioneer_slam
+drive="$scratch/data/$folder"
+mkdir -p "$drive"/{rgb,depth} "$scratch"/{mapper,camera}/bin
+printf '# RGB\n1 a\n2 b\n' > "$drive/rgb.txt"
+for f in depth groundtruth; do echo index > "$drive/$f.txt"; done
+printf '1 0 0 0\n2 1 0 0\n' > "$drive-wheels.txt"
+cat > "$scratch/mapper/bin/python" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$*" in
+    *predict.py*)
+        [[ -s $SPLATSLAM_RGB_DIR/rgb.txt && ! -e $SPLATSLAM_RGB_DIR/groundtruth.txt && ! -e $SPLATSLAM_RGB_DIR/depth ]] ;;
+    *experiment.py*)
+        [[ $SPLATSLAM_TOTAL_FRAMES == 2 && $SPLATSLAM_SEQUENCE == fr2-pioneer-slam ]]
+        mkdir "$SPLATSLAM_OUTPUT_DIR/mock-online-run"
+        echo '{}' > "$SPLATSLAM_OUTPUT_DIR/mock-online-run/metrics.json"
+        printf '%s\n' "$@" > "$DOCKER_LOG" ;;
+    *splatslam-progress.py*) cat ;;
+esac
+SH
+chmod +x "$scratch/mapper/bin/python"
+ln -s "$scratch/mapper/bin/python" "$scratch/camera/bin/python"
+for mode in wheels rgb; do
+    mkdir "$scratch/$mode"
+    bash "$root/notebooks/replay.sh" "$scratch" "$scratch/$mode" fr2-pioneer-slam "$mode"
+    if [[ $mode == wheels ]]; then
+        check_launcher_option --wheels "$drive-wheels.txt"
+        check_launcher_option --wheel-fusion graph
+        check_launcher_option --wheel-offset "0.1,-0.04"
+    elif grep -q -- '--wheel' "$DOCKER_LOG"; then exit 1; fi
+done
+if bash "$root/notebooks/replay.sh" "$scratch" "$scratch/rgb" fr1-desk wheels 2>/dev/null; then exit 1; fi
 echo "Launcher checks passed"

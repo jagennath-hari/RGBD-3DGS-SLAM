@@ -43,7 +43,7 @@ the map and trajectories under `output/validation/`.
 
 <p align="center">
   <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the FR1 Desk replay and report</a> ·
-  <a href="notebooks/README.md">Notebook downloads</a> ·
+  <a href="notebooks/README.md#run-the-pipeline">Choose a Kaggle dataset</a> ·
   <a href="docs/splatslam-viewer.md#third-person-recordings">More recordings</a>
 </p>
 
@@ -57,6 +57,7 @@ unless you supply a wheel file.
 
 <p align="center">
   <b>FR2 Pioneer 360 · RGB and wheels</b> · 1,225 frames<br>
+  <a href="https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam">Run on Kaggle</a> ·
   <a href="docs/gallery.md#pioneer">Compare with and without wheels</a> ·
   <a href="docs/full-frame.md#run-the-same-settings">Reproduce both runs</a>
 </p>
