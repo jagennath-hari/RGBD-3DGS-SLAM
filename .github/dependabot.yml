@@ -12,6 +12,8 @@ updates:
     schedule:
       interval: weekly
     groups:
+      numerical-stack:
+        patterns: ["numpy", "scipy"]
       developer-tools:
         update-types: [minor, patch]
   - package-ecosystem: docker

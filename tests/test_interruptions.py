@@ -23,7 +23,11 @@ def no_grad():
     yield
 
 
-torch = SimpleNamespace(no_grad=no_grad)
+class Tensor:
+    """SciPy checks torch.Tensor with issubclass when the torch module is loaded."""
+
+
+torch = SimpleNamespace(no_grad=no_grad, Tensor=Tensor)
 
 
 class InterruptedEvaluationTest(unittest.TestCase):
@@ -199,7 +203,11 @@ class InterruptedEvaluationTest(unittest.TestCase):
         with (
             patch.object(images, "load_map", return_value=data),
             patch.dict(
-                sys.modules, {"torch": MagicMock(), "scene": SimpleNamespace(make_view=MagicMock())}
+                sys.modules,
+                {
+                    "torch": MagicMock(Tensor=Tensor),
+                    "scene": SimpleNamespace(make_view=MagicMock()),
+                },
             ),
             patch.object(sys, "stderr", io.StringIO()) as progress,
         ):
@@ -228,7 +236,7 @@ class InterruptedEvaluationTest(unittest.TestCase):
             pose[:2, 3] = [x, y]
             rows.append(dict(timestamp=i, world_from_cv=pose, intrinsics=[500, 500, 320, 240]))
         render = MagicMock(return_value=(1, 1))
-        fake_torch = MagicMock()
+        fake_torch = MagicMock(Tensor=Tensor)
         fake_torch.where.return_value.__getitem__.return_value.cpu.return_value.numpy.return_value = np.ones(
             (480, 640)
         )
