@@ -81,9 +81,6 @@ are optional. Supplying both skips FoundationGeo. Sensor depth disables semantic
 This project extends [Alessandro Potenza’s SplatSLAM](https://github.com/alepot55/SplatSLAM)
 and uses [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) for monocular geometry.
 
-<details>
-<summary>BibTeX for SplatSLAM and FoundationGeo</summary>
-
 ### [SplatSLAM](https://github.com/alepot55/SplatSLAM)
 
 ```bibtex
@@ -108,5 +105,3 @@ and uses [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) for monocular
   organization={Springer}
 }
 ```
-
-</details>
