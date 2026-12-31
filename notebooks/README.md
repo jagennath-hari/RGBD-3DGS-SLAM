@@ -1,11 +1,11 @@
 # SplatSLAM on Kaggle
 
-Download either notebook below, then use **Import Notebook** in a new Kaggle notebook.
+Open either notebook below and select **Copy & Edit**. For a manual import, download the corresponding file from GitHub and use **Import Notebook**.
 
-| Notebook | Accelerator | Internet |
-|---|---|---|
-| [Explore the saved reconstruction](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-7e3b251/kaggle-results.ipynb) | None | Needed to download files |
-| [Run SLAM on FR1 Desk](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-7e3b251/kaggle.ipynb) | T4 GPU | On |
+| Kaggle notebook | GitHub file | Accelerator | Internet |
+|---|---|---|---|
+| [Explore the saved reconstruction](https://www.kaggle.com/code/hari4747/splatslam-interactive-3d-gaussian-reconstruction) | [kaggle-results.ipynb](kaggle-results.ipynb) | None | Needed to download files |
+| [Run SLAM on FR1 Desk](https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam) | [kaggle.ipynb](kaggle.ipynb) | T4 GPU | On |
 
 ## Explore without a GPU
 

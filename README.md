@@ -27,7 +27,7 @@ Its features group Gaussians into persistent regions without class labels.
 [Requirements](docs/splatslam-validation.md#run-on-a-fresh-machine) · Linux x86-64, NVIDIA GPU, Docker with Buildx and NVIDIA Container Toolkit.
 
 ```bash
-git clone --branch chore/stabilization --recurse-submodules https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+git clone --branch main --recurse-submodules https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh
 ```
