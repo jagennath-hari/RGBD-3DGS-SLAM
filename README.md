@@ -17,7 +17,10 @@ Its features group Gaussians into persistent regions without class labels.
 
 *FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
 
-[First-person clips](#first-person-clips) · [More third-person clips](docs/splatslam-viewer.md#third-person-recordings)
+<p align="center">
+  <a href="#first-person-clips">First-person clips</a> ·
+  <a href="docs/splatslam-viewer.md#third-person-recordings">More third-person clips</a>
+</p>
 
 ## Run the demo
 
@@ -37,7 +40,11 @@ The demo tracks all 613 frames using [ORB with XFeat fallback](docs/orb-pnp.md).
 Press **Ctrl+C once** during mapping to finish early. Find `report.json`,
 the map and trajectories under `output/validation/`.
 
-[Download the replay and report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251) · [Notebook downloads](notebooks/README.md) · [Benchmark results](docs/tum-comparison.md)
+<p align="center">
+  <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the replay and report</a> ·
+  <a href="notebooks/README.md">Notebook downloads</a> ·
+  <a href="docs/tum-comparison.md">Benchmark results</a>
+</p>
 
 ## First-person clips
 
@@ -61,7 +68,13 @@ are optional. Supplying both skips FoundationGeo. Sensor depth disables semantic
   --depth-topic /camera/aligned_depth_to_color/image_raw
 ```
 
-[Datasets](docs/inputs.md) · [Depth calibration](docs/inputs.md#depth-scale) · [Guides](docs/README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+<p align="center">
+  <a href="docs/inputs.md">Datasets</a> ·
+  <a href="docs/inputs.md#depth-scale">Depth calibration</a> ·
+  <a href="docs/README.md">Guides</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="LICENSE">License</a>
+</p>
 
 ## Citation
 
