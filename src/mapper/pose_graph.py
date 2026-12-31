@@ -20,18 +20,33 @@ def skew(v):
     return out - np.swapaxes(out, -1, -2)
 
 
+def wheel_edges(a, b, wheel, visual, *, support=1.0):
+    """Independent camera-frame measurements from a level robot and raw PnP."""
+    # OpenCV y points down. Wheels measure x, z and yaw, with a weak level
+    # prior keeping the other axes constrained during visual dropouts.
+    edges = [(a, b, wheel, (0.05, 0.5, 0.05, 1.0, 0.05, 1.0))]
+    if visual is not None:
+        # Predicted depth affects visual translation scale much more than rotation.
+        weight = np.array([1.0, 1.0, 1.0, 0.15, 0.15, 0.15]) * np.sqrt(support)
+        edges.append((a, b, visual, weight))
+    return edges
+
+
 def optimize(poses, edges, iterations=15):
     """Gauss-Newton on world_from_camera poses. The first pose stays fixed.
 
-    An edge (a, b, a_from_b, weight) measures one relative pose. Large residuals
-    lose influence, so one wrong match has a limited pull on the trajectory.
+    An edge (a, b, a_from_b, weight) measures one relative pose. Weight scales
+    inverse standard deviations, either uniformly or per axis (rotation xyz,
+    translation xyz). Large normalized residuals lose influence.
     """
     poses = np.array(poses, dtype=float)
     n = len(poses)
     a, b = (np.array([edge[k] for edge in edges]) for k in (0, 1))
     measured = inverse(np.array([edge[2] for edge in edges]))
-    weight = np.array([edge[3] for edge in edges], dtype=float)
-    sigma = np.repeat([ROTATION_SIGMA, TRANSLATION_SIGMA], 3)
+    inv_sigma = np.empty((len(edges), 6))
+    for row, edge in zip(inv_sigma, edges):
+        row[:] = edge[3]
+    inv_sigma /= np.repeat([ROTATION_SIGMA, TRANSLATION_SIGMA], 3)
     for _ in range(iterations):
         relative = inverse(poses[a]) @ poses[b]
         error = measured @ relative
@@ -48,8 +63,10 @@ def optimize(poses, edges, iterations=15):
         ja[:, :3, :3] = -turn
         ja[:, 3:, :3] = measured[:, :3, :3] @ skew(relative[:, :3, 3])
         ja[:, 3:, 3:] = -measured[:, :3, :3]
-        r, ja, jb = residual / sigma, ja / sigma[:, None], jb / sigma[:, None]
-        robust = weight**2 / np.sqrt(1 + (weight**2) * (r**2).sum(1))
+        r = residual * inv_sigma
+        ja *= inv_sigma[:, :, None]
+        jb *= inv_sigma[:, :, None]
+        robust = 1 / np.sqrt(1 + (r**2).sum(1))
         system = np.zeros((n, 6, n, 6))
         right = np.zeros((n, 6))
         for i, ji in ((a, ja), (b, jb)):

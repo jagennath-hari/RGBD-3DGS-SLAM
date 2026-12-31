@@ -333,6 +333,11 @@ def verify(run, index, receipts=None, *, stride=1):
     modes = (None, "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat")
     require(mode in modes, "Unknown motion mode")
     require(enabled is bool(mode) and (reference or mode == "last"), "Invalid motion mode")
+    wheels = report.get("wheel_odometry", False)
+    require(
+        type(wheels) is bool and (not wheels or mode in ("orb-pnp", "orb-xfeat")),
+        "Invalid wheel odometry configuration",
+    )
     weight = report.get("motion_weight", 0.0)
     require(weight == (10.0 if mode == "regularized" else 0.0), "Unexpected motion penalty")
     rotation_keyframes = report.get("rotation_keyframes", False)
@@ -411,12 +416,31 @@ def verify(run, index, receipts=None, *, stride=1):
                 f"Invalid stage timings at {i}",
             )
             tracking_ms.append(timing[2])
+            source = row.get("motion_source")
+            pnp = row.get("pnp_used")
+            if source is not None:
+                require(
+                    wheels
+                    and source in ("wheels", "points", "visual")
+                    and pnp is (source != "wheels"),
+                    f"Inconsistent motion source at {i}",
+                )
+            inliers = row.get("pnp_inliers")
+            if row.get("tracking_rejected") or row.get("tracking_skipped"):
+                require(
+                    mode in ("orb-pnp", "orb-xfeat") and type(inliers) is int and inliers >= 0,
+                    f"Invalid pose support at {i}",
+                )
             if row.get("tracking_rejected"):
                 require(
-                    report.get("revisit") and row["pnp_inliers"] >= 100, f"Unsupported pose at {i}"
+                    report.get("revisit") and pnp is True and inliers >= 100,
+                    f"Unsupported pose at {i}",
                 )
             if row.get("tracking_skipped"):
-                require(row["pnp_inliers"] >= 40, f"Unsupported pose at {i}")
+                require(
+                    source == "wheels" or (pnp is True and inliers >= 40),
+                    f"Unsupported pose at {i}",
+                )
             else:
                 require(
                     math.isfinite(row["tracking_initial"])
@@ -481,6 +505,7 @@ def verify(run, index, receipts=None, *, stride=1):
                 **options,
                 **operations,
                 motion_mode=mode,
+                wheel_odometry=wheels,
                 rotation_keyframes=rotation_keyframes,
                 seed_spacing=spacing,
                 keyframes=keyframes if reference else None,

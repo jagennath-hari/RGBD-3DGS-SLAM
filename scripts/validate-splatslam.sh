@@ -56,7 +56,7 @@ while (($#)); do
         --motion-prior)
             [[ ${2:-} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose orb-xfeat, orb-pnp, raster or none'
             prior=(--motion-prior "$2"); shift 2 ;;
-        --wheels|--wheel-offset)
+        --wheels|--wheel-offset|--wheel-fusion)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             wheels+=("$1" "$2"); shift 2 ;;
         --revisit) revisit=(--revisit); shift ;;
@@ -83,7 +83,8 @@ Optional settings
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  orb-xfeat (default) or orb-pnp (60 updates), raster or none (100)
   --revisit            Correct drift at places seen before (requires orb-xfeat)
-  --wheels FILE        Take the length of camera motion from wheel odometry (docs/inputs.md)
+  --wheels FILE        Fuse wheel odometry during replay (docs/inputs.md)
+  --wheel-fusion MODE  graph (default), filter or scale
   --wheel-offset X,Y   Camera position in the wheel base, in metres
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY

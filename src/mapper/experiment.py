@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 
@@ -143,7 +144,9 @@ def train(args, run, report, output):
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
         hold_pnp=args.revisit,
-        wheels=WheelOdometry(args.wheels, args.wheel_offset) if args.wheels else None,
+        wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
+        if args.wheels
+        else None,
     )
     places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
@@ -161,6 +164,8 @@ def train(args, run, report, output):
         motion_weight=tracker.motion_weight,
         revisit=args.revisit,
         wheel_odometry=bool(args.wheels),
+        wheel_fusion=args.wheel_fusion if args.wheels else None,
+        wheel_offset=args.wheel_offset if args.wheels else None,
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
         adaptive_seeds=mapper.adaptive_seeds,
@@ -208,6 +213,8 @@ def train(args, run, report, output):
     peak = 0
     i = 0
     timings = []
+    if args.wheels:
+        report["wheel_motion_sources"] = Counter()
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
@@ -231,6 +238,8 @@ def train(args, run, report, output):
             camera, stats = tracker.update(
                 mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth)
             )
+            if args.wheels and i:
+                report["wheel_motion_sources"][stats.get("motion_source") or "unavailable"] += 1
             pose = tracker.pose.tolist()
             tracked = time.perf_counter()
             if args.steps:

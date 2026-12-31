@@ -1,5 +1,6 @@
 """Scale from wheel odometry on synthetic drives."""
 
+import io
 import sys
 import tempfile
 import unittest
@@ -40,10 +41,67 @@ def step(camera, yaw, i, scale):
 def odometry(rows):
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as file:
         np.savetxt(file.name, rows)
-        return WheelOdometry(file.name, OFFSET)
+        return WheelOdometry(file.name, OFFSET, mode="scale")
 
 
 class WheelOdometryTests(unittest.TestCase):
+    def test_exact_first_stamp_and_wrapped_heading(self):
+        wheels = WheelOdometry(io.StringIO("0 0 0 3.12\n0.1 0 0 -3.12\n"))
+        self.assertIsNotNone(wheels.camera(0))
+        self.assertIsNotNone(wheels.camera(0.1))
+        np.testing.assert_allclose(wheels.camera(0.05)[:3, 2], [-1, 0, 0], atol=1e-8)
+        self.assertIsNone(wheels.camera(-0.001))
+        self.assertIsNone(wheels.camera(0.101))
+
+    def test_no_visual_direction_and_missing_matches_keep_wheel_displacement(self):
+        for mode in ("graph", "filter", "scale"):
+            wheels = WheelOdometry(io.StringIO("0 0 0 0\n.1 .05 0 0\n.2 .1 0 0"), mode=mode)
+            wheels.update(0, None)
+            for stamp, delta in ((0.1, np.eye(4)), (0.2, None)):
+                with self.subTest(mode=mode, stamp=stamp):
+                    result = wheels.update(stamp, delta)
+                    self.assertEqual(wheels.source, "wheels")
+                    np.testing.assert_allclose(result[:3, 3], [0, 0, 0.05])
+
+    def test_keyframe_chains_keep_independent_scales_and_break_at_wheel_gaps(self):
+        rows = "0 0 0 0\n.1 .05 0 0\n.2 .1 0 0\n.6 .3 0 0\n.7 .35 0 0"
+        wheels = WheelOdometry(io.StringIO(rows))
+        wheels.update(0, None)
+        self.assertIsNone(wheels.keyframe_measurements())
+        delta = np.eye(4)
+        delta[2, 3] = 0.1
+        for stamp in (0.1, 0.2):
+            motion = wheels.update(stamp, delta)
+            self.assertAlmostEqual(motion[2, 3], 0.05, delta=0.002)
+        wheel, visual = wheels.keyframe_measurements()
+        self.assertAlmostEqual(wheel[2, 3], 0.1)
+        self.assertAlmostEqual(visual[2, 3], 0.2)
+        self.assertIs(wheels.update(0.6, delta), delta)
+        self.assertIsNone(wheels.keyframe_measurements())
+        wheels.update(0.7, None)
+        wheel, visual = wheels.keyframe_measurements()
+        self.assertIsNone(visual)
+        self.assertAlmostEqual(wheel[2, 3], 0.05)
+
+    def test_scale_converges_then_rejects_an_encoder_jump(self):
+        rows = np.column_stack((np.arange(21) / 10, np.arange(21) / 10, np.zeros((21, 2))))
+        rows[-1, 1] += 0.8
+        for mode in ("graph", "filter"):
+            file = io.StringIO()
+            np.savetxt(file, rows)
+            file.seek(0)
+            wheels = WheelOdometry(file, mode=mode)
+            delta = np.eye(4)
+            delta[2, 3] = 0.15
+            wheels.update(0, None)
+            for t in rows[1:-1, 0]:
+                wheels.update(t, delta)
+            wheels.keyframe_measurements()
+            motion = wheels.update(2, delta)
+            self.assertAlmostEqual(motion[2, 3], 0.1, delta=0.002)
+            self.assertEqual(wheels.source, "visual")
+            self.assertIsNone(wheels.keyframe_measurements())
+
     def test_length_comes_from_the_wheels_whatever_the_depth_scale(self):
         times = np.arange(0.1, 19.9, 0.1)
         wheels = odometry(drive(np.arange(0, 20, 0.05))[0])

@@ -11,9 +11,10 @@ from rosbags.typesys import Stores, get_typestore
 def read(bag, topic):
     rows = []
     with AnyReader([bag], default_typestore=get_typestore(Stores.ROS1_NOETIC)) as reader:
-        for connection, _, raw in reader.messages(
-            [c for c in reader.connections if c.topic == topic]
-        ):
+        connections = [c for c in reader.connections if c.topic == topic]
+        if not connections or any(c.msgtype != "nav_msgs/msg/Odometry" for c in connections):
+            raise SystemExit(f"Expected nav_msgs/Odometry on {topic}")
+        for connection, _, raw in reader.messages(connections):
             message = reader.deserialize(raw, connection.msgtype)
             stamp, pose = message.header.stamp, message.pose.pose
             q = pose.orientation
@@ -22,7 +23,12 @@ def read(bag, topic):
     if not rows:
         raise SystemExit(f"No odometry on {topic}")
     rows = np.array(rows)
+    # Reject clock resets instead of silently interleaving two drives.
+    if not np.isfinite(rows).all() or (np.diff(rows[:, 0]) < 0).any():
+        raise SystemExit("Expected finite odometry in timestamp order")
     rows = rows[np.r_[True, np.diff(rows[:, 0]) > 0]]
+    if len(rows) < 2:
+        raise SystemExit("Need at least two distinct odometry timestamps")
     rows[:, 3] = np.unwrap(rows[:, 3])
     return rows
 

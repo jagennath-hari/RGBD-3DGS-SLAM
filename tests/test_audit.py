@@ -148,6 +148,55 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Fixed camera"):
             self.audit(3, intrinsics_source="Supplied fixed calibration")
 
+    def test_wheel_fallback_requires_a_consistent_source(self):
+        settings = dict(
+            profile="splatslam-keyframes",
+            motion_mode="orb-pnp",
+            motion_prior=True,
+            wheel_odometry=True,
+            intrinsics_source="Supplied fixed calibration",
+            init_steps=1050,
+            keyframe_steps=1,
+            keyframes=3,
+            steps=1052,
+        )
+        for i, row in enumerate(self.rows):
+            row.update(
+                keyframe=True,
+                keyframes=i + 1,
+                step=1050 + i,
+                mapping_iterations=1 if i else 1050,
+                tracking_iterations=1,
+            )
+        self.rows[1].update(
+            tracking_skipped=True, motion_source="wheels", pnp_used=False, pnp_inliers=0
+        )
+        result = self.audit(3, **settings)
+        self.assertEqual(result["tracked"], 1)
+        self.assertTrue(result["wheel_odometry"])
+        for change in (dict(wheel_odometry=False), dict(motion_mode="raster")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.audit(3, **(settings | change))
+        fallback = self.rows[1]
+        for change in (
+            dict(motion_source=None),
+            dict(motion_source="unknown"),
+            dict(pnp_used=True, pnp_inliers=100),
+            dict(motion_source="points", pnp_used=True, pnp_inliers=39),
+            dict(pnp_inliers=-1),
+        ):
+            self.rows[1] = fallback | change
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.audit(3, **settings)
+        self.rows[1] = fallback | dict(motion_source="points", pnp_used=True, pnp_inliers=40)
+        self.audit(3, **settings)
+
+    def test_pioneer_sequences_use_the_freiburg2_reference_camera(self):
+        from evaluation.geometry import CAMERAS
+
+        for name in ("360", "slam", "slam2", "slam3"):
+            self.assertEqual(CAMERAS[f"fr2-pioneer-{name}"], CAMERAS["fr2-xyz"])
+
     def test_legacy_full_archive_without_indices(self):
         rows = [dict(timestamp=t) for t in self.stamps]
         match = audit.validated_stamps

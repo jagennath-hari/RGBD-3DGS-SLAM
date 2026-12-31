@@ -138,27 +138,65 @@ can itself have scale error, so evaluate transfer on the target scene.
 
 ## Wheel odometry
 
-On a ground robot the wheels measure distance well and lose heading. Matched image
-points do the opposite: they turn accurately, but the length of each step follows
-the scale of predicted depth, which changes along a sequence. With `--wheels` each
-step keeps the rotation and direction of the points and takes its length from the
-wheels. If the two differ by more than 10 degrees or 20 cm, as when the camera
-stalls while the robot turns, the wheels replace the step.
+For a replay with a level, forward-facing camera, pass a synchronized file of
+wheel poses. The RGB-only demo still works without this file. For example, with
+the TUM Pioneer 360 ROS bag in the current directory, run
 
 ```bash
-./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr2-pioneer-slam \
-  --wheels wheels.txt --wheel-offset 0.1,-0.04
+python3 -m pip install rosbags
+python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_360.bag wheels.txt
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt --wheel-offset 0.1,-0.04
 ```
 
-`wheels.txt` has four columns: timestamp in seconds, x and y in metres, yaw in
-radians. Timestamps share the clock of the images. `--wheel-offset` is the position
-of the camera in the wheel base, forward and left. The camera must look forward and
-stay level. `scripts/bag_wheels.py` writes the file from a ROS bag:
+The converter reads `nav_msgs/Odometry` on `/pose`. Each row of `wheels.txt`
+contains timestamp (seconds), x and y (metres), and yaw (radians).
+`--wheel-offset` gives the camera position forward and left of the wheel
+base, in metres. Use the offset for your robot. The default is zero.
 
-```bash
-pip install rosbags
-python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_slam.bag wheels.txt
-```
+With `--wheels`, the default `graph` mode solves for the current camera pose
+relative to the previous one. It weights wheel translation in the ground plane
+and visual rotation more strongly. The visual weight depends on PnP inliers.
+A scalar Kalman filter estimates the log scale of visual translation from
+past steps. The resulting pose initializes Gaussian RGB-D refinement.
+With `--revisit`, keyframe graph corrections reuse separate wheel and visual
+measurements in place of the corresponding fused steps.
+
+For comparison, `--wheel-fusion scale` uses the original distance prior and
+`--wheel-fusion filter` blends translations while keeping the visual rotation.
+These settings affect the pose estimate only. Predicted depth stays unchanged.
+All modes fall back to visual tracking across wheel sample gaps over 250 ms.
+They can use wheel motion alone when matches fail. Sustained slip, clock
+offsets and a tilted camera can still bias the result.
+
+The report records the mode, offset and per-step motion source counts.
+`points` means both sensors contributed, `wheels` means wheel-only initialization,
+`visual` means a wheel jump was rejected, and `unavailable` means there was no
+usable wheel interval. The initial frame has no motion estimate.
+
+### Graph comparison
+
+One paired run per drive on RTX A6000 with the same cached FoundationGeo
+TensorRT predictions, semantics, ORB-XFeat, local bundle adjustment and up to
+60 tracking steps. Both used `--stride 8 --intrinsics 520.9,521.0,325.1,249.7
+--depth-scale 1.199` and the offset above. Loop closure was off. FPS measures
+the mapper consuming the cached stream. The baseline is the original code in
+[PR #17](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/pull/17) on the
+same SplatSLAM revision (`0eee15b`). Reference poses and depth were used only
+for offline scoring.
+
+| Drive and method | Frames | Final ATE (cm) | ARE (°) | PSNR (dB) | SSIM | LPIPS | F1 at 10 cm | FPS |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 360, original | 154 | 22.27 | 4.45 | 19.82 | 0.711 | 0.558 | 74.2% | 3.88 |
+| 360, graph | 154 | 9.08 | 3.93 | 20.60 | 0.725 | 0.529 | 67.5% | 3.79 |
+| SLAM3, original | 318 | 17.30 | 3.43 | 16.21 | 0.596 | 0.666 | 64.1% | 4.20 |
+| SLAM3, graph | 318 | 6.39 | 2.94 | 16.78 | 0.622 | 0.644 | 68.8% | 4.07 |
+
+The trajectory evaluation matched 154 and 311 poses respectively, with rigid
+SE(3) alignment. Geometry used 105 and 204 depth pairs. A second 360 pair
+gave 22.82 and 9.29 cm ATE. The graph reduced ATE on both drives, but surface
+F1 dropped on 360. These runs do not establish performance at full frame rate.
+
+### Original distance prior
 
 ATE in cm on a T4, one frame in 8, with FoundationGeo PyTorch, `--depth-scale 1.199`,
 supplied intrinsics and up to 60 tracking steps. Results show the mean and range

@@ -181,9 +181,12 @@ echo '0 0 0 0' > "$work/my wheels.txt"
 "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-offset 0.1,-0.04
 check_launcher_option -v "$work/my wheels.txt:/wheels.txt:ro"
 check_launcher_option --wheels /wheels.txt
+check_launcher_option --wheel-fusion graph
 grep -Fxq -- --wheel-offset=0.1,-0.04 "$DOCKER_LOG"
 [[ $(grep -Fc wheels.txt:ro "$DOCKER_LOG") == 1 ]]
-for args in '--motion-prior raster' '--wheel-offset 0.1' '--rgb-topic /rgb'; do
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-fusion filter
+check_launcher_option --wheel-fusion filter
+for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb'; do
     read -ra options <<< "$args"
     if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" "${options[@]}" 2>/dev/null; then exit 1; fi
 done

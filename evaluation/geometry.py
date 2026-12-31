@@ -27,7 +27,18 @@ CAMERAS = {
 }
 for family, sequences in (
     ("fr1-desk", ("fr1-desk2", "fr1-room", "fr1-plant", "fr1-360", "fr1-teddy")),
-    ("fr2-xyz", ("fr2-desk", "fr2-coke", "fr2-flowerbouquet")),
+    (
+        "fr2-xyz",
+        (
+            "fr2-desk",
+            "fr2-coke",
+            "fr2-flowerbouquet",
+            "fr2-pioneer-360",
+            "fr2-pioneer-slam",
+            "fr2-pioneer-slam2",
+            "fr2-pioneer-slam3",
+        ),
+    ),
     ("fr3-office", ("fr3-teddy", "fr3-walking-xyz", "fr3-large-cabinet")),
 ):
     CAMERAS.update(dict.fromkeys(sequences, CAMERAS[family]))

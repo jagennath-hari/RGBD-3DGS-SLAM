@@ -41,6 +41,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
+    parser.add_argument("--wheel-fusion", choices=("graph", "filter", "scale"))
     parser.add_argument("--wheel-offset", type=planar, default=(0.0, 0.0))
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
@@ -52,6 +53,10 @@ def parse_args(argv=None):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args(argv)
+    if not args.wheels and (args.wheel_fusion or args.wheel_offset != (0.0, 0.0)):
+        parser.error("Wheel fusion and camera offset require --wheels")
+    if args.wheels and not args.wheel_fusion:
+        args.wheel_fusion = "graph"
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     if args.motion_prior is None and args.rgbd_preset:

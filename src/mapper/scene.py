@@ -160,14 +160,19 @@ class MapTracker:
     def update(self, model, stamp, intrinsics, batch, *, rgbd=None):
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
-        delta = None
+        delta, inliers = None, 0
+        source = None
+        pnp_used = False
         if self.orb is not None:
             # Reuse the incoming CPU packet to avoid reading images back from CUDA.
             if rgbd is None:
                 rgbd = batch["image"].cpu().numpy(), batch["depth_image"][..., 0].cpu().numpy()
             delta, inliers = self.orb.update(*rgbd, intrinsics)
+            pnp_used = delta is not None
             if self.wheels is not None:
-                delta = self.wheels.update(stamp, delta)
+                delta = self.wheels.update(stamp, delta, inliers=inliers)
+                source = self.wheels.source
+                pnp_used = pnp_used and source != "wheels"
         wide_gap = self.pose is not None and stamp - self.stamp >= 1 / 15
         allow_search = self.motion_prior in ("raster", "orb-pnp", "orb-xfeat")
         if allow_search:
@@ -205,8 +210,7 @@ class MapTracker:
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
             if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
-                on_wheels = self.wheels is not None and self.wheels.source is not None
-                if on_wheels:
+                if source in ("points", "wheels"):
                     # Depth and wheels can differ in scale. Refine close to the measured motion.
                     weight = WHEEL_WEIGHT
                 try:
@@ -224,14 +228,14 @@ class MapTracker:
                     )
                 except RuntimeError as error:
                     # A fast turn can point at surfaces the map does not cover yet.
-                    # Keep a well supported PnP pose so the mapper can add them.
-                    supported = inliers >= 40 or (on_wheels and self.wheels.source == "wheels")
+                    # A measured wheel step can bridge a complete loss of matches.
+                    supported = source == "wheels" or (pnp_used and inliers >= 40)
                     if delta is None or not supported or "coverage" not in str(error):
                         raise
                     pose, stats = initial, dict(tracking_skipped=True)
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
-            if self.hold_pnp and delta is not None and inliers >= 100:
+            if self.hold_pnp and pnp_used and inliers >= 100:
                 # Where the map covers little of the view it can pull the camera away.
                 # Many matched points locate the camera better than that.
                 shift, turn = pose_distance(pose, initial)
@@ -246,9 +250,9 @@ class MapTracker:
                 if self.exposure:
                     stats["exposure"] = [0.0, 0.0]
             if self.orb is not None:
-                stats.update(pnp_used=delta is not None, pnp_inliers=inliers)
+                stats.update(pnp_used=pnp_used, pnp_inliers=inliers)
                 if self.wheels is not None:
-                    stats["motion_source"] = self.wheels.source
+                    stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
         if self.motion_prior in ("smooth", "regularized"):

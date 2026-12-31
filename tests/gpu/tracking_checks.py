@@ -359,11 +359,22 @@ class TrackingChecks(unittest.TestCase):
             depth = self.batch["depth_image"]
             self.assertEqual(stats["rendered_median_m"], depth.median().item())
 
+    def test_coverage_error_without_pnp_is_preserved(self):
+        tracker = MapTracker(60, keyframe_mode=True)
+        tracker.update(None, 0, self.intrinsics, self.batch)
+        lost = RuntimeError("Insufficient map coverage for RGB-D tracking")
+        with (
+            patch("scene.track_keyframe_rgbd", side_effect=lost),
+            self.assertRaises(RuntimeError) as exc,
+        ):
+            tracker.update(None, 0.1, self.intrinsics, self.batch)
+        self.assertIs(exc.exception, lost)
+
     def test_wheels_hold_the_pose_and_replace_lost_motion(self):
         class Wheels:
             source = None
 
-            def update(self, stamp, delta):
+            def update(self, stamp, delta, *, inliers):
                 self.source = "wheels" if stamp else None
                 moved = np.eye(4)
                 moved[2, 3] = 0.3
@@ -383,6 +394,34 @@ class TrackingChecks(unittest.TestCase):
         self.assertAlmostEqual(tracker.pose[2, 3].item(), 0.3, places=6)
         self.assertTrue(stats["tracking_skipped"])
         self.assertEqual(stats["motion_source"], "wheels")
+        self.assertFalse(stats["pnp_used"])
+        self.assertEqual(stats["pnp_inliers"], 0)
+
+    def test_only_accepted_pnp_can_override_refinement(self):
+        for source, used, weight in (
+            ("wheels", False, WHEEL_WEIGHT),
+            ("points", True, WHEEL_WEIGHT),
+            ("visual", True, 0.0),
+        ):
+            wheels = unittest.mock.Mock(source=source)
+            moved = np.eye(4)
+            moved[2, 3] = 0.3
+            wheels.update.return_value = moved
+            tracker = MapTracker(
+                60, keyframe_mode=True, motion_prior="orb-pnp", hold_pnp=True, wheels=wheels
+            )
+            with (
+                self.subTest(source=source),
+                patch.object(tracker.orb, "update", return_value=(moved, 120)),
+                patch("scene.track_keyframe_rgbd", return_value=(self.pose, {})) as refine,
+            ):
+                tracker.update(None, 0, self.intrinsics, self.batch)
+                _, stats = tracker.update(None, 0.1, self.intrinsics, self.batch)
+                self.assertEqual(wheels.update.call_args.kwargs["inliers"], 120)
+                self.assertEqual(refine.call_args.kwargs["motion_weight"], weight)
+                self.assertEqual(stats["pnp_inliers"], 120)
+                self.assertIs(stats["pnp_used"], used)
+                self.assertIs(stats.get("tracking_rejected", False), used)
 
     def test_xfeat_runs_only_on_weak_pairs(self):
         prior = OrbXFeat(0.2)
