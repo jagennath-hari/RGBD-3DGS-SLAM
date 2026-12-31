@@ -60,7 +60,24 @@ def parse_args(argv=None):
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}
-    unknown = experiments - {"coverage", "prune", "surface", "anchors", "tiles", "stable"}
+    refinement = {"spatial", "multiview"}
+    loop = {"register", "confidence", "overlap", "deform"}
+    unknown = (
+        experiments
+        - refinement
+        - loop
+        - {
+            "coverage",
+            "prune",
+            "surface",
+            "anchors",
+            "tiles",
+            "stable",
+            "normalized",
+            "fused",
+            "fused-adam",
+        }
+    )
     if unknown:
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
@@ -71,6 +88,15 @@ def parse_args(argv=None):
         args.motion_prior = None
     if "anchors" in experiments and args.motion_prior not in ("orb-pnp", "orb-xfeat"):
         parser.error("Anchor tracks require an ORB motion prior")
+    if experiments & loop and not args.revisit:
+        parser.error("Loop experiments and Gaussian deformation require --revisit")
+    if "deform" in experiments and not experiments & refinement:
+        parser.error("Gaussian deformation requires multiview or spatial depth refinement")
+    if experiments & refinement:
+        if args.motion_prior not in ("orb-pnp", "orb-xfeat"):
+            parser.error("Depth refinement requires an ORB motion prior")
+        if os.getenv("SPLATSLAM_DEPTH_TOPIC") or os.getenv("DEPTH_BACKEND") == "sensor":
+            parser.error("Depth refinement requires predicted depth")
     if args.semantics and not args.rgbd_preset:
         parser.error("Semantic regions require splatslam-rgbd")
     if (args.exposure or args.local_ba) and not args.joint_window:

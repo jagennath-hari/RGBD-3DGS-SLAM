@@ -1,6 +1,7 @@
 """Dataset-free GPU tests for the joint keyframe optimizer."""
 
 import unittest
+from unittest.mock import patch
 
 import torch
 from gaussian_splatting_slam.online import OnlineMapper
@@ -143,6 +144,18 @@ class WindowChecks(unittest.TestCase):
                 self.assertFalse(ordinary.get("keyframe_updates"))
 
     def test_native_inserts_only_keyframes_and_keeps_camera_moments(self):
+        self.check_joint_updates()
+
+    @patch.dict("os.environ", SPLAT_EXPERIMENTS="fused,fused-adam")
+    def test_fused_joint_optimizer_preserves_state_after_resize(self):
+        mapper = self.check_joint_updates()
+        for optimizer in (mapper.optimizer, mapper.adjustment.optimizer):
+            self.assertTrue(optimizer.defaults["fused"])
+            for state in optimizer.state.values():
+                self.assertTrue(state["step"].is_cuda)
+                self.assertTrue(torch.isfinite(state["exp_avg"]).all())
+
+    def check_joint_updates(self):
         mapper = OnlineMapper(
             keyframe_mode=True,
             joint_window=True,
@@ -178,6 +191,7 @@ class WindowChecks(unittest.TestCase):
         self.assertEqual(ordinary["keyframe_updates"][0]["index"], 5)
         self.assertIs(optimizer, mapper.adjustment.optimizer)
         self.assertEqual(optimizer.state[mapper.adjustment.poses[5].rotation]["step"].item(), 2)
+        return mapper
 
     def test_shared_projection_matches_pose_adjoint(self):
         from gaussian_splatting_slam.joint_raster import render_joint

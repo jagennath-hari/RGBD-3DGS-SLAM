@@ -61,6 +61,13 @@ class OrbPnP:
         self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
         self.previous = None
 
+    def replace_depth(self, depth):
+        """Rescale retained rays for the next PnP solve after depth refinement."""
+        if self.previous is not None:
+            points, _, pixels = self.previous
+            x, y = np.rint(pixels).astype(int).T
+            points *= (depth[y, x] / points[:, 2])[:, None]
+
     def update(self, rgb, depth, intrinsics):
         self.matches = None
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -115,6 +122,11 @@ class OrbXFeat:
         self.matches = None
         self.matcher = XFeatMatcher()
         self.previous = None
+
+    def replace_depth(self, depth):
+        self.orb.replace_depth(depth)
+        rgb, _, intrinsics = self.previous
+        self.previous = rgb, depth, intrinsics
 
     def update(self, rgb, depth, intrinsics):
         delta, count = self.orb.update(rgb, depth, intrinsics)

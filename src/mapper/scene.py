@@ -138,9 +138,15 @@ class MapTracker:
             raise ValueError("The original tracker has a built-in motion prior")
         self.motion_prior = motion_prior if keyframe_mode else "last"
         self.orb = None
-        retain = rgbd_preset and "anchors" in os.getenv("SPLAT_EXPERIMENTS", "").split(",")
+        experiments = set(os.getenv("SPLAT_EXPERIMENTS", "").split(",")) if rgbd_preset else set()
+        sensor = os.getenv("SPLATSLAM_DEPTH_TOPIC") or os.getenv("DEPTH_BACKEND") == "sensor"
+        self.refine = bool(experiments & {"multiview", "spatial"}) and not sensor
+        self.spatial = "spatial" in experiments
+        self.deform = "deform" in experiments
+        self.refined_depth = self.previous_depth_scale = None
+        retain = "anchors" in experiments or self.refine
         self.anchors = None
-        if retain and motion_prior in ("orb-pnp", "orb-xfeat"):
+        if "anchors" in experiments and motion_prior in ("orb-pnp", "orb-xfeat"):
             from anchors import AnchorTracks
 
             self.anchors = AnchorTracks()
@@ -165,6 +171,7 @@ class MapTracker:
         self.stamp = float("-inf")
 
     def update(self, model, stamp, intrinsics, batch, *, rgbd=None):
+        self.refined_depth = self.previous_depth_scale = None
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
         delta, inliers = None, 0
@@ -262,7 +269,7 @@ class MapTracker:
                     stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
-        if self.anchors is not None:
+        if self.anchors is not None or self.refine:
             matches = None
             relative = None
             if (
@@ -272,9 +279,29 @@ class MapTracker:
             ):
                 matches = self.orb.matches
                 relative = torch.linalg.solve(self.pose, pose).detach().cpu().numpy()
-            pixels = self.anchors.update(matches, relative, rgbd[1], intrinsics)
-            batch["anchor_pixels"] = torch.as_tensor(pixels, device=pose.device)
-            stats["anchor_count"] = len(pixels)
+                if self.refine:
+                    from depth_refine import refine_depth
+
+                    self.refined_depth, self.previous_depth_scale = refine_depth(
+                        matches,
+                        relative,
+                        rgbd[1],
+                        intrinsics,
+                        spatial=self.spatial,
+                        split=self.deform and getattr(self, "previous_is_keyframe", False),
+                    )
+                    if self.refined_depth is not None:
+                        self.orb.replace_depth(self.refined_depth)
+                        batch["depth_image"] = torch.as_tensor(
+                            self.refined_depth, device=pose.device
+                        )[..., None]
+            if self.refine:
+                stats["depth_refined"] = self.refined_depth is not None
+            if self.anchors is not None:
+                depth = self.refined_depth if self.refined_depth is not None else rgbd[1]
+                pixels = self.anchors.update(matches, relative, depth, intrinsics)
+                batch["anchor_pixels"] = torch.as_tensor(pixels, device=pose.device)
+                stats["anchor_count"] = len(pixels)
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:
