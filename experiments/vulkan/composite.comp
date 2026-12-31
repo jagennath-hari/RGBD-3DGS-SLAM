@@ -1,0 +1,103 @@
+#version 450
+
+// Each workgroup handles the entire 16x16 test image in two passes per lane.
+layout(local_size_x=128) in;
+shared vec4 partials[128];
+
+struct Splat {
+    vec4 center; // Fit parameters xyz and fixed sigma, see individual renderers.
+    vec4 rgba;
+};
+
+layout(std430, binding=0) buffer Fixture {
+    Splat splats[3];
+    vec4 target[256];
+    vec4 rgbz[256];
+    float alpha[256];
+    vec4 grad_loss;
+    vec4 rate_mode; // step sizes, then G=0 or H=1
+};
+
+// G. Preprojected, depth-sorted splats. Fit pixel X, pixel Y and axial Z.
+vec4 composite(uint id, vec2 pixel) {
+    float trans = 1.0;
+    vec4 image = vec4(0);
+    // Forward derivative with respect to the moving splat's opacity at this pixel.
+    float dtrans = 0.0;
+    vec4 dimage = vec4(0);
+    vec2 da = vec2(0);
+    float dz = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        Splat g = splats[i];
+        vec2 delta = pixel - g.center.xy;
+        float var = g.center.w * g.center.w;
+        float a = g.rgba.a * exp(-0.5 * dot(delta, delta) / var);
+        if (a < 1.0 / 255.0) continue;
+        vec4 color_depth = vec4(g.rgba.rgb, g.center.z);
+        float weight = trans * a;
+        image += weight * color_depth;
+        if (i == 1) {
+            da = a * delta / var;
+            dz = weight;
+            dimage = trans * color_depth;
+            dtrans = -trans;
+        } else {
+            dimage += dtrans * a * color_depth;
+            dtrans *= 1.0 - a;
+        }
+        trans *= 1.0 - a;
+    }
+    vec4 residual = image - target[id];
+    rgbz[id] = image;
+    alpha[id] = 1.0 - trans;
+    return vec4(dot(dimage, residual) * da, residual.w * dz,
+                0.5 * dot(residual, residual));
+}
+
+// H. A camera translated along X looks at an oriented Gaussian disk.
+// Parameters are camera X in metres, disk tilt about Y in radians, disk Z in metres.
+// Its camera-space center is (-tx,0,z0), normal (sin(theta),0,cos(theta)).
+vec4 disk(uint id, vec2 pixel) {
+    Splat g = splats[1];
+    vec2 ray = (pixel - 7.5) / 15.0;
+    float tx = g.center.x, theta = g.center.y, z0 = g.center.z;
+    float sec = 1.0 / cos(theta);
+    float slope = sin(theta) * sec;
+    float denom = 1.0 + ray.x * slope;
+    float z = (z0 - tx * slope) / denom;
+    vec2 uv = vec2((ray.x * z + tx) * sec, ray.y * z);
+    float var = g.center.w * g.center.w;
+    float a = g.rgba.a * exp(-0.5 * dot(uv, uv) / var);
+    vec4 color_depth = vec4(g.rgba.rgb, z);
+    rgbz[id] = a * color_depth;
+    alpha[id] = a;
+
+    // The fixture keeps rays away from grazing incidence and uses smooth support.
+    vec3 dz = vec3(-slope, -(tx + ray.x*z) * sec*sec, 1.0) / denom;
+    vec3 du = ray.x * sec * dz + vec3(sec, uv.x * slope, 0);
+    vec3 dv = ray.y * dz;
+    vec3 da = -a * (uv.x * du + uv.y * dv) / var;
+    vec4 residual = a * color_depth - target[id];
+    return vec4(da * dot(residual, color_depth) + a * residual.w * dz,
+                0.5 * dot(residual, residual));
+}
+
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    vec4 total = vec4(0);
+    for (uint id = lane; id < 256; id += 128) {
+        vec2 pixel = vec2(id % 16, id / 16);
+        total += rate_mode.w == 0 ? composite(id, pixel) : disk(id, pixel);
+    }
+    partials[lane] = total;
+    memoryBarrierBuffer();
+    barrier();
+    for (uint n = 64; n > 0; n >>= 1) {
+        if (lane < n) partials[lane] += partials[lane + n];
+        barrier();
+    }
+    if (lane == 0) {
+        grad_loss = partials[0];
+        splats[1].center.xyz -= rate_mode.xyz * partials[0].xyz;
+    }
+}

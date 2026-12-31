@@ -12,6 +12,7 @@ and refines recent camera poses together with the map.
 | Explore persistent feature regions | [Semantics](semantic-regions.md) |
 | Run or view results on Kaggle | [Notebooks](../notebooks/README.md) |
 | Adjust tracking, mapping and keyframes | [Mapping options](mapping.md) |
+| Test reconstruction policies and rendering prototypes | [Reconstruction experiments](reconstruction.md) |
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
 | Choose a motion prior | [ORB, PnP and XFeat](orb-pnp.md) |

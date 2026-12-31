@@ -290,22 +290,27 @@ class TrackingChecks(unittest.TestCase):
         current = points @ rotation.T + translation
         pixels = current[:, :2] / current[:, 2:] * self.intrinsics[:2] + self.intrinsics[2:]
         pixels[:20] += 50
-        delta, count = solve_motion(points, pixels, self.intrinsics)
+        inliers = []
+        delta, count = solve_motion(points, pixels, self.intrinsics, inlier_rows=inliers)
         self.assertGreaterEqual(count, 75)
+        self.assertEqual(len(inliers), count)
+        self.assertGreaterEqual(min(inliers), 20)
         np.testing.assert_allclose(delta[:3, :3], rotation.T, atol=1e-5)
         np.testing.assert_allclose(delta[:3, 3], -rotation.T @ translation, atol=1e-5)
 
     def test_orb_uses_previous_depth_and_clears_stale_features(self):
-        prior = OrbPnP(0.2)
+        prior = OrbPnP(0.2, retain_matches=True)
         rgb = self.batch["image"].cpu().numpy()
         depth = self.batch["depth_image"][..., 0].cpu().numpy()
         self.assertEqual(prior.update(rgb, depth, self.intrinsics), (None, 0))
         shifted = np.roll(rgb, 8, axis=1)
         delta, count = prior.update(shifted, np.zeros_like(depth), self.intrinsics)
         self.assertGreater(count, 20)
+        self.assertEqual(tuple(map(len, prior.matches)), (count, count, count))
         self.assertAlmostEqual(delta[0, 3], -8 * 2 / self.intrinsics[0], delta=0.02)
         for frame in (rgb, np.zeros_like(rgb), rgb):
             self.assertEqual(prior.update(frame, depth, self.intrinsics), (None, 0))
+            self.assertIsNone(prior.matches)
 
     def test_orb_prior_always_refines_and_falls_back_by_interval(self):
         delta = np.eye(4)
@@ -424,7 +429,7 @@ class TrackingChecks(unittest.TestCase):
                 self.assertIs(stats.get("tracking_rejected", False), used)
 
     def test_xfeat_runs_only_on_weak_pairs(self):
-        prior = OrbXFeat(0.2)
+        prior = OrbXFeat(0.2, retain_matches=True)
         height, width = 192, 256
         slope = np.linspace(0, 1, width, dtype=np.float32) + np.ones((height, 1), np.float32)
         # Every frame has its own image, depth and intrinsics.
@@ -474,9 +479,11 @@ class TrackingChecks(unittest.TestCase):
                 self.assertIs(matcher.call_args.args[1], frames[i][0])
                 self.assertEqual(len(solve.call_args.args[0]), measured.sum())
                 self.assertAlmostEqual(count / measured.sum(), 2 / 3, delta=0.03)
+                self.assertEqual(tuple(map(len, prior.matches)), (count, count, count))
                 np.testing.assert_allclose(delta, motion, atol=1e-3)
             # Fewer than 40 correct matches keep the ORB estimate.
             self.assertIs(prior.update(*frames[4])[0], weak[0])
+            self.assertIsNone(prior.matches)
 
     def test_xfeat_matches_a_shifted_image(self):
         import cv2

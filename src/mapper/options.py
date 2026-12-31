@@ -59,10 +59,18 @@ def parse_args(argv=None):
         args.wheel_fusion = "graph"
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
+    experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}
+    unknown = experiments - {"coverage", "prune", "surface", "anchors", "tiles", "stable"}
+    if unknown:
+        parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
+    if experiments and not args.rgbd_preset:
+        parser.error("Reconstruction experiments require splatslam-rgbd")
     if args.motion_prior is None and args.rgbd_preset:
         args.motion_prior = "orb-xfeat"
     elif args.motion_prior == "none":
         args.motion_prior = None
+    if "anchors" in experiments and args.motion_prior not in ("orb-pnp", "orb-xfeat"):
+        parser.error("Anchor tracks require an ORB motion prior")
     if args.semantics and not args.rgbd_preset:
         parser.error("Semantic regions require splatslam-rgbd")
     if (args.exposure or args.local_ba) and not args.joint_window:

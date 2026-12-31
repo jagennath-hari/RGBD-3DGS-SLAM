@@ -93,6 +93,9 @@ def mapping_progress(processed, total, gaussians, start):
 
 
 def train(args, run, report, output):
+    experiments = os.getenv("SPLAT_EXPERIMENTS", "")
+    if experiments:
+        report["experiments"] = sorted(set(experiments.split(",")) - {""})
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
     depth_name = FOUNDATIONGEO.name
     peak_key = f"{backend}_peak_allocated_mib"

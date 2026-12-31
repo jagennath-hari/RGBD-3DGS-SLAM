@@ -167,6 +167,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     }
     result["ros2"] = report.get("ros2", False)
     for key in (
+        "experiments",
         "depth_scale",
         "depth_token_budget",
         "revisit",

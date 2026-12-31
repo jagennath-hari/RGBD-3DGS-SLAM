@@ -1,6 +1,7 @@
 """Camera conventions and causal tracking against the last completed Gaussian map."""
 
 import math
+import os
 from collections import deque
 
 import torch
@@ -137,14 +138,20 @@ class MapTracker:
             raise ValueError("The original tracker has a built-in motion prior")
         self.motion_prior = motion_prior if keyframe_mode else "last"
         self.orb = None
+        retain = rgbd_preset and "anchors" in os.getenv("SPLAT_EXPERIMENTS", "").split(",")
+        self.anchors = None
+        if retain and motion_prior in ("orb-pnp", "orb-xfeat"):
+            from anchors import AnchorTracks
+
+            self.anchors = AnchorTracks()
         if motion_prior == "orb-pnp":
             from orb_pnp import OrbPnP
 
-            self.orb = OrbPnP(near_plane)
+            self.orb = OrbPnP(near_plane, retain_matches=retain)
         elif motion_prior == "orb-xfeat":
             from orb_pnp import OrbXFeat
 
-            self.orb = OrbXFeat(near_plane)
+            self.orb = OrbXFeat(near_plane, retain_matches=retain)
         self.hold_pnp = hold_pnp
         if wheels is not None and self.orb is None:
             raise ValueError("Wheel odometry requires an ORB motion prior")
@@ -255,6 +262,19 @@ class MapTracker:
                     stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
+        if self.anchors is not None:
+            matches = None
+            relative = None
+            if (
+                self.pose is not None
+                and pnp_used
+                and not (stats.get("tracking_skipped") or stats.get("tracking_rejected"))
+            ):
+                matches = self.orb.matches
+                relative = torch.linalg.solve(self.pose, pose).detach().cpu().numpy()
+            pixels = self.anchors.update(matches, relative, rgbd[1], intrinsics)
+            batch["anchor_pixels"] = torch.as_tensor(pixels, device=pose.device)
+            stats["anchor_count"] = len(pixels)
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:

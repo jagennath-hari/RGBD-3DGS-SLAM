@@ -9,7 +9,9 @@ MIN_INLIERS = 12
 WEAK_INLIERS = 100
 
 
-def solve_motion(points, pixels, intrinsics, *, fewest=MIN_INLIERS, ratio=0.25, trials=150):
+def solve_motion(
+    points, pixels, intrinsics, *, fewest=MIN_INLIERS, ratio=0.25, trials=150, inlier_rows=None
+):
     """Estimate previous_from_current from previous 3D points and current pixels."""
     fx, fy, cx, cy = intrinsics
     camera = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
@@ -45,17 +47,22 @@ def solve_motion(points, pixels, intrinsics, *, fewest=MIN_INLIERS, ratio=0.25, 
     z = points[keep] @ matrix[2] + translation[2, 0]
     if not np.isfinite(delta).all() or np.median(z) <= 0:
         return None, count
+    if inlier_rows is not None:
+        inlier_rows.extend(keep.tolist())
     return delta, count
 
 
 class OrbPnP:
-    def __init__(self, near_plane):
+    def __init__(self, near_plane, *, retain_matches=False):
         self.near_plane = near_plane
+        self.retain_matches = retain_matches
+        self.matches = None
         self.detector = cv2.ORB_create(nfeatures=2000, fastThreshold=10)
         self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
         self.previous = None
 
     def update(self, rgb, depth, intrinsics):
+        self.matches = None
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         features, descriptors = self.detector.detectAndCompute(gray, None)
         previous = self.previous
@@ -71,11 +78,15 @@ class OrbPnP:
         points = np.column_stack((rays * z[valid, None], z[valid]))
         # Cache only sparse observations, even if this pair fails to match.
         if len(points) >= MIN_INLIERS:
-            self.previous = points, descriptors[valid]
+            self.previous = (
+                points,
+                descriptors[valid],
+                pixels[valid] if self.retain_matches else None,
+            )
         if previous is None:
             return None, 0
 
-        points, old_descriptors = previous
+        points, old_descriptors, old_pixels = previous
         pairs = self.matcher.knnMatch(old_descriptors, descriptors, k=2)
         matches = [a for a, b in pairs if a.distance < 0.75 * b.distance]
         # Each current keypoint can contribute at most one inlier.
@@ -84,21 +95,30 @@ class OrbPnP:
             unique.setdefault(match.trainIdx, match.queryIdx)
         if len(unique) < MIN_INLIERS:
             return None, 0
-        return solve_motion(points[list(unique.values())], pixels[list(unique)], intrinsics)
+        ids = list(unique.values())
+        targets = pixels[list(unique)]
+        keep = [] if self.retain_matches else None
+        result = solve_motion(points[ids], targets, intrinsics, inlier_rows=keep)
+        if keep:
+            rows = np.asarray(ids)[keep]
+            self.matches = old_pixels[rows], targets[keep], points[rows]
+        return result
 
 
 class OrbXFeat:
     """Run ORB first and match the pair again with XFeat when few points agree."""
 
-    def __init__(self, near_plane):
+    def __init__(self, near_plane, *, retain_matches=False):
         from xfeat_match import XFeatMatcher
 
-        self.orb = OrbPnP(near_plane)
+        self.orb = OrbPnP(near_plane, retain_matches=retain_matches)
+        self.matches = None
         self.matcher = XFeatMatcher()
         self.previous = None
 
     def update(self, rgb, depth, intrinsics):
         delta, count = self.orb.update(rgb, depth, intrinsics)
+        self.matches = self.orb.matches
         previous, self.previous = self.previous, (rgb, depth, intrinsics)
         self.used_xfeat = previous is not None and (delta is None or count < WEAK_INLIERS)
         if not self.used_xfeat:
@@ -112,7 +132,16 @@ class OrbXFeat:
         points = np.column_stack((rays * z[valid, None], z[valid]))
         # Blurred frames keep a smaller share of correct matches, so allow a low
         # ratio. Unrelated images can still agree on about 30 points. Require more.
+        keep = [] if self.orb.retain_matches else None
         learned, support = solve_motion(
-            points, new[valid], intrinsics, fewest=40, ratio=0.1, trials=300
+            points,
+            new[valid],
+            intrinsics,
+            fewest=40,
+            ratio=0.1,
+            trials=300,
+            inlier_rows=keep,
         )
+        if keep:
+            self.matches = old[valid][keep], new[valid][keep], points[keep]
         return (delta, count) if learned is None else (learned, support)
