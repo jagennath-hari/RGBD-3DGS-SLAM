@@ -173,6 +173,35 @@ The report records the mode, offset and per-step motion source counts.
 `visual` means a wheel jump was rejected, and `unavailable` means there was no
 usable wheel interval. The initial frame has no motion estimate.
 
+### Pioneer SLAM reconstruction baseline
+
+Download the [Pioneer SLAM bag](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_slam.bag)
+to extract the wheel poses. The launcher downloads the matching RGB sequence.
+
+```bash
+python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_slam.bag pioneer-slam-wheels.txt
+./run.sh --sequence fr2-pioneer-slam --wheels pioneer-slam-wheels.txt \
+  --wheel-offset 0.1,-0.04 --intrinsics 520.9,521.0,325.1,249.7 --depth-scale 1.199
+```
+
+One run at [`6733e1f`](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/6733e1f7e15438b6af0b17c6037c80af4953eb90)
+on an NVIDIA RTX A6000 processed all 2,921 frames at stride 1. It used FoundationGeo
+TensorRT, graph fusion, ORB-XFeat with up to 60 tracking steps, local bundle
+adjustment, semantic regions, ROS 2 and the viewer. Loop closure was off.
+
+| Measurement | Baseline |
+| --- | --- |
+| Surface precision / completeness / F1 at 10 cm | 39.48% / 59.58% / 47.49% |
+| Chamfer L1 | 19.90 cm |
+| Mean PSNR / SSIM / LPIPS | 17.16 dB / 0.6332 / 0.6948 |
+| Final ATE RMSE after rigid alignment | 25.30 cm |
+| Mapping throughput / sampled peak device memory | 5.15 FPS / 2,312 MiB |
+
+[Offline evaluation](splatslam-evaluation.md) scored 2,921 images, 1,968
+depth pairs and 2,877 matched poses. Compare both directions of the surface
+error on the same frames. Removing poorly placed Gaussians can improve
+precision while leaving more of the reference surface uncovered.
+
 ### Graph comparison
 
 One paired run per drive on RTX A6000 with the same cached FoundationGeo
