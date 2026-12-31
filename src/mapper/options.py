@@ -70,7 +70,6 @@ def parse_args(argv=None):
             "coverage",
             "prune",
             "surface",
-            "anchors",
             "tiles",
             "stable",
             "normalized",
@@ -100,12 +99,7 @@ def parse_args(argv=None):
         args.motion_prior = None
     if {"uncertain", "fused"} <= experiments:
         parser.error("Use normalized with uncertain. The fused loss uses uniform weights.")
-    if experiments & {
-        "anchors",
-        "landmarks",
-        "jointdepth",
-        "pnp-guard",
-    } and args.motion_prior not in (
+    if experiments & {"landmarks", "jointdepth", "pnp-guard"} and args.motion_prior not in (
         "orb-pnp",
         "orb-xfeat",
     ):

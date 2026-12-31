@@ -75,8 +75,8 @@ scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
-SPLAT_EXPERIMENTS=coverage,anchors "$launcher" "${paths[@]}" --semantics
-[[ $(grep -Fxc 'SPLAT_EXPERIMENTS=coverage,anchors' "$DOCKER_LOG") == 1 ]]
+SPLAT_EXPERIMENTS=landmarks,transmit "$launcher" "${paths[@]}" --semantics
+[[ $(grep -Fxc 'SPLAT_EXPERIMENTS=landmarks,transmit' "$DOCKER_LOG") == 1 ]]
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
 : > "$DOCKER_LOG"

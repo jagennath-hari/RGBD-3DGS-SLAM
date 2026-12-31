@@ -152,14 +152,7 @@ class MapTracker:
 
             self.landmarks = LandmarkTracks(joint_depth="jointdepth" in experiments and not sensor)
         self.pnp_guard = "pnp-guard" in experiments
-        retain = (
-            "anchors" in experiments or self.refine or self.landmarks is not None or self.pnp_guard
-        )
-        self.anchors = None
-        if "anchors" in experiments and motion_prior in ("orb-pnp", "orb-xfeat"):
-            from anchors import AnchorTracks
-
-            self.anchors = AnchorTracks()
+        retain = self.refine or self.landmarks is not None or self.pnp_guard
         if motion_prior == "orb-pnp":
             from orb_pnp import OrbPnP
 
@@ -241,7 +234,9 @@ class MapTracker:
                 elif guarded:
                     from landmarks import pnp_weight
 
-                    weight = pnp_weight(self.orb.matches, delta, rgbd[1], intrinsics)
+                    weight = pnp_weight(
+                        self.orb.matches, delta, rgbd[1], intrinsics, stamp - self.stamp
+                    )
                 try:
                     pose, stats = track_keyframe_rgbd(
                         model,
@@ -286,7 +281,7 @@ class MapTracker:
                     stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
-        if self.anchors is not None or self.refine or self.landmarks is not None:
+        if self.refine or self.landmarks is not None:
             matches = None
             relative = None
             if (
@@ -314,8 +309,8 @@ class MapTracker:
                         )[..., None]
             if self.refine:
                 stats["depth_refined"] = self.refined_depth is not None
-            depth = self.refined_depth if self.refined_depth is not None else rgbd[1]
             if self.landmarks is not None:
+                depth = self.refined_depth if self.refined_depth is not None else rgbd[1]
                 links = self.landmarks.update(
                     matches,
                     relative,
@@ -327,10 +322,6 @@ class MapTracker:
                 stats["landmark_count"] = 0 if links is None else len(links[1])
                 if links is not None:
                     batch["landmarks"] = links
-            if self.anchors is not None:
-                pixels = self.anchors.update(matches, relative, depth, intrinsics)
-                batch["anchor_pixels"] = torch.as_tensor(pixels, device=pose.device)
-                stats["anchor_count"] = len(pixels)
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:

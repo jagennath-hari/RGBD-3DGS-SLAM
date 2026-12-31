@@ -3,10 +3,19 @@
 import numpy as np
 
 
-def pnp_weight(matches, delta, depth, intrinsics):
-    """Trust spatially distributed inliers consistent with the new RGB-D frame."""
-    if matches is None:
+def pnp_weight(matches, delta, depth, intrinsics, interval):
+    """Penalize departures from supported, short-baseline PnP estimates."""
+    if matches is None or not 0 < interval < 0.2 or not np.isfinite(delta).all():
         return 0.0
+    # Use the tracker's short-frame interval and pose rejection scales.
+    # Fade out over the next two multiples of the most restrictive limit.
+    shift = np.linalg.norm(delta[:3, 3])
+    cosine = (np.trace(delta[:3, :3]) - 1) * 0.5
+    turn = np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+    baseline = max(15 * interval, shift / 0.05, turn / 3.0)
+    if baseline >= 3 - 1e-12:
+        return 0.0
+    confidence = min(1.0, (3 - baseline) / 2)
     _, uv, points = matches
     h, w = depth.shape
     # PnP returns previous_from_current. Check the inverse against both
@@ -22,7 +31,7 @@ def pnp_weight(matches, delta, depth, intrinsics):
     # Cap each grid cell's vote so a single moving object cannot dominate.
     cells = (y[agree] * 3 // h) * 4 + x[agree] * 4 // w
     support = np.minimum(np.bincount(cells), 20).sum()
-    return 100.0 * float(np.clip((support - 80) / 120, 0, 1))
+    return float(100.0 * confidence * np.clip((support - 80) / 120, 0, 1))
 
 
 class LandmarkTracks:

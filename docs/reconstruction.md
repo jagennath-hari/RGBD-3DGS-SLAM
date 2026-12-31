@@ -8,7 +8,7 @@ FR1 Desk sequence, select the policies in the environment before launch.
 
 ```bash
 ./run.sh --headless
-SPLAT_EXPERIMENTS=anchors,prune,tiles ./run.sh --headless
+SPLAT_EXPERIMENTS=landmarks,transmit ./run.sh --headless
 ```
 
 The launcher passes the selection only to the mapper. The RGB-D preset checks
@@ -23,31 +23,26 @@ directory under `output/validation/`.
 | B · `coverage` | Reserve up to half of the remaining seed budget for low-opacity pixels and newly exposed foreground. Sample detail elsewhere, excluding pixels behind confident occluders. Reject occupied 1 cm cells. |
 | C · `prune` | Accumulate per-Gaussian opacity times incoming transmittance over pixels. Combine it with depth agreement and opacity to rank removals. Scheduled pruning protects new rows for 30 updates and removes at most 10% per pass. Capacity eviction can still remove younger rows. |
 | D · `surface` | Estimate depth normals from opposite slopes. Flatten reliable 3D ellipsoids along the normal and regularize tangent scales. Keep isotropic initialization at discontinuities. |
-| E · `anchors` | Carry ORB or XFeat PnP inliers across consecutive observations. Require three observations, depth agreement and reprojection within two pixels after pose refinement. Reserve at most a quarter of new keyframe seeds for these tracks. Lost tracks expire immediately. |
 | F · `tiles` | Clip projected CUDA tile ranges to conservative bounds derived from the opacity cutoff and conic. Retain the original support for ill-conditioned projections and stable depth sorting for ties. |
 | I · `stable` | Freeze mean, scale and orientation updates for repeatedly supported contributors. Mask Adam momentum too. Appearance can still change and contradictory observations can reactivate geometry. |
 
 These policies preserve the first-frame sampling budget, the map capacity and
-the pose optimizer. Anchors require `orb-pnp` or `orb-xfeat`. A feature track
-selects a measured pixel for backprojection. It adds no independent constraint
-to the pose graph. The stable policy still computes gradients for all visible
+the pose optimizer. The stable policy still computes gradients for all visible
 rows, so freezing alone does not guarantee a speedup.
 
-K denotes a combination of the named policies. For example, B C E F
-corresponds to `SPLAT_EXPERIMENTS=coverage,prune,anchors,tiles`.
+## Archived experiments
 
-## Separate rendering prototypes
+The FR1 Desk tables use K for combinations of policies. Rows containing E
+used the retired [anchor seeding policy](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/blob/de8360d39bf2e260fb8051022c264a54ec5ec4e9/src/mapper/anchors.py)
+to select pixels for new Gaussians. The current
+[`landmarks` option](#surface-and-tracking-experiments) uses feature tracks
+to constrain camera updates instead.
 
-- [G and H · Vulkan compute](../experiments/vulkan/README.md) tests an RGB-D
-  compositor, on-device optimization and ray intersections with a tilted
-  Gaussian disk. The disk has depth that varies across its footprint.
-- [J · Multiscale splatting](../experiments/multiscale/README.md) tests
-  trilinear weights and occlusion with PyTorch. Its dense allocation limits
-  it to small synthetic inputs.
+Two standalone rendering prototypes remain available at the same revision.
+Neither ran in the SLAM pipeline.
 
-Both prototypes run independently of the SLAM launcher. They add no runtime
-dependencies or submodules. Their gradient checks do not measure tracking
-accuracy, reconstruction quality or real-time performance.
+- [G and H · Vulkan compute](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/de8360d39bf2e260fb8051022c264a54ec5ec4e9/experiments/vulkan) tested RGB-D compositing, optimization and ray intersections with tilted Gaussian disks.
+- [J · Multiscale splatting](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/de8360d39bf2e260fb8051022c264a54ec5ec4e9/experiments/multiscale) tested trilinear weights and occlusion in PyTorch.
 
 ## FR1 Desk replay
 
@@ -305,9 +300,14 @@ SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks ./run.sh
 - `pnp-guard` adds a soft penalty for moving away from the ORB or XFeat
   pose during RGB-D refinement. Inliers must reproject within two pixels
   and agree with current depth to within 10% of projected depth. Each
-  cell in a 4 × 3 grid contributes up to 20 votes. The penalty weight
-  grows linearly from zero at 80 votes to 100 at 200 votes. It leaves
-  the tracking budget, failed PnP fallback and wheel fusion unchanged.
+  cell in a 4 × 3 grid contributes up to 20 votes. The initial weight
+  grows linearly from zero at 80 votes to 100 at 200 votes.
+  The largest of the normalized frame interval, translation and rotation
+  sets the reduction below. The tracker uses the timestamps of consecutive
+  observations, so the reduction also works when frames arrive irregularly.
+  A zero weight still allows PnP to initialize the pose and the Gaussian
+  tracker to refine it. Missing PnP estimates follow the usual fallback.
+  Wheel fusion bypasses the guard.
   The trajectory records `pnp_weight` on refined visual PnP frames.
   The report counts frames with positive weight under
   `experiment_counts.guarded_frames`.
@@ -319,6 +319,16 @@ SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks ./run.sh
   `semantics.id_change_rate` on the same rows assigned at both refreshes.
   These rates measure label continuity. They do not evaluate object
   segmentation accuracy.
+
+| Frame pair measurement | Full weight through | Half weight | Zero from |
+|---|---:|---:|---:|
+| Elapsed sensor time | 1/15 s | 2/15 s | 0.20 s |
+| PnP translation | 5 cm | 10 cm | 15 cm |
+| PnP rotation | 3° | 6° | 9° |
+
+The weight decreases linearly between the full and zero limits. The
+thresholds are heuristics. See the [adaptive guard results](reconstruction-comparison.md#adaptive-pose-guard)
+for the full-rate, intermediate and dropped-frame tests.
 
 ### Display check
 

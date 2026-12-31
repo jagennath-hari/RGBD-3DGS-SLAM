@@ -105,7 +105,7 @@ class MapPolicyTests(unittest.TestCase):
             )
             self.assertEqual(mapper.experiments, {"coverage", "prune", "stable"})
 
-    @patch.dict(os.environ, SPLAT_EXPERIMENTS="coverage,prune,stable,surface,anchors")
+    @patch.dict(os.environ, SPLAT_EXPERIMENTS="coverage,prune,stable,surface")
     def test_joint_policies_preserve_semantic_rows_and_capacity(self):
         from places import OwnedMapper
         from scene import make_view
@@ -132,7 +132,6 @@ class MapPolicyTests(unittest.TestCase):
             frame_index=0,
             image=torch.full((96, 128, 3), 100, device="cuda", dtype=torch.uint8),
             depth_image=pose.new_full((96, 128, 1), 2.0),
-            anchor_pixels=torch.tensor([[1, 2], [10, 30]], device="cuda"),
         )
         calibration = (125.0, 125.0, 64.0, 48.0)
         first = mapper.update(make_view(pose, calibration, sample), sample, 1)

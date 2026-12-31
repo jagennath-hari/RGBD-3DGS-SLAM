@@ -326,9 +326,13 @@ class TrackingChecks(unittest.TestCase):
                 patch("landmarks.pnp_weight", return_value=25.0) as weight,
                 patch("scene.track_keyframe_rgbd", return_value=(self.pose, {})) as refine,
             ):
-                tracker.update(None, 0, self.intrinsics, self.batch)
-                _, stats = tracker.update(None, 0.03, self.intrinsics, self.batch)
-                self.assertEqual(weight.call_count, int(odometry is None))
+                tracker.update(None, 10, self.intrinsics, self.batch)
+                _, stats = tracker.update(None, 10.125, self.intrinsics, self.batch)
+                if odometry is None:
+                    weight.assert_called_once()
+                    self.assertAlmostEqual(weight.call_args.args[4], 0.125)
+                else:
+                    weight.assert_not_called()
                 self.assertEqual(refine.call_count, 1)
                 self.assertEqual(refine.call_args.kwargs["motion_weight"], expected)
                 self.assertEqual("pnp_weight" in stats, odometry is None)

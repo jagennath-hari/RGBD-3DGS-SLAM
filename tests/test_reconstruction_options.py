@@ -52,6 +52,8 @@ class ReconstructionOptions(unittest.TestCase):
             self.parse("landmarks", "--motion-prior", "last")
 
     def test_reject_incomplete_experiments(self):
+        with self.assertRaises(SystemExit):
+            self.parse("anchors")
         for name in ("register", "confidence", "overlap", "spatial,deform"):
             with self.subTest(name=name), self.assertRaises(SystemExit):
                 self.parse(name)

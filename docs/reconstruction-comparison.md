@@ -5,6 +5,8 @@ and [SplatSLAM 9118927](https://github.com/jagennath-hari/SplatSLAM/commit/91189
 Of 84 runs, 83 passed the frame audit and produced complete reports.
 The [follow-up](#pose-and-region-stability) repeats the Pioneer tests
 and evaluates two new options separately from the original ranking.
+The [final comparison](#adaptive-pose-guard) tests the current guard
+at three sampling rates.
 
 **Keep the control as the default.** For further work on localization and
 surface reconstruction, try Landmarks first. It combines persistent
@@ -181,6 +183,10 @@ Lower ATE and higher F1 are better.
 
 ## Pose and region stability
 
+These results use the [earlier guard](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/de8360d39bf2e260fb8051022c264a54ec5ec4e9)
+that considered inlier support alone. The same `pnp-guard` option now
+also accounts for the observation interval and motion.
+
 We tested [two opt-in changes](reconstruction.md#pose-refinement-and-region-ids)
 on top of Landmarks. The guard penalizes departures from well-supported
 PnP estimates. Region tracking assigns persistent IDs after grouping.
@@ -253,3 +259,56 @@ Keep the pose guard experimental, particularly with dropped frames.
 The follow-up added 34 complete replays covering 12,186 processed frames
 including repeats. The small repeat counts leave uncertainty about
 the size of the gains.
+
+## Adaptive pose guard
+
+The final experiment keeps the same Landmarks, transmittance splitting
+and display ID settings. It [reduces the guard weight](reconstruction.md#pose-refinement-and-region-ids)
+as translation, rotation or time between observations increases. At zero
+weight, Gaussian refinement is free to move away from the PnP seed.
+
+We reused the cached 640 × 480 FoundationGeo TensorRT predictions, estimated
+intrinsics and feature grids. The mapper used RTX A6000 GPUs, ORB with XFeat
+fallback, 60 tracking steps, local bundle adjustment and a 60,000-Gaussian
+cap. No wheel input, loop closure or reference measurements entered SLAM.
+The offline evaluator used rigid alignment and a 10 cm surface threshold.
+Concurrent jobs shared the GPUs, so their FPS cannot establish a speedup.
+
+**Keep the demo defaults.** The adaptive combination improved ATE and
+F1 over the demo on the three full-rate checks. It did not consistently
+beat the simpler Landmarks configuration on all metrics. On FR3 Walking
+XYZ it improved ATE by 16.07 cm over Landmarks but lost 9.97 percentage
+points of F1. For steadier colors alone, use `region-tracks`.
+
+We audited 29 new replays and 7,196 frames including repeats. The
+full-rate and stride-16 tests used a snapshot taken before retiring the
+unused anchor seeding option. None selected it. FR1 Desk at stride 4
+used the packaged mapper and the previous guard image for comparison.
+The other baseline results come from the earlier tables. We ran Pioneer
+twice per setting and the other sequences once.
+
+| Sequence | Stride | Frames | Guarded pairs | Landmarks ATE cm / F1 % | Previous guard | Adaptive guard | Adaptive PSNR dB / SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FR1 360 | 1 | 756 | 724 | 16.82 / 31.20 | 15.23 / 33.80 | 14.24 / 31.73 | 16.41 / 0.6366 |
+| FR2 Pioneer 360 | 1 | 1,225 | 1,061 | 113.38 / 49.15 | 75.64 / 60.86 | 77.18 / 59.59 | 19.28 / 0.7134 |
+| FR3 Walking XYZ | 1 | 859 | 852 | 27.51 / 63.78 | 9.82 / 54.93 | 11.44 / 53.81 | 14.21 / 0.4556 |
+| FR1 Desk | 4 | 154 | 140 | 16.33 / 62.90 | 17.17 / 57.88 | 17.40 / 58.39 | 19.68 / 0.7344 |
+
+At stride 16 the shortest gap across all 18 sequences was 523 ms. The
+adaptive weight was zero on all 2,099 pairs in the primary runs. These
+test the fallback. Differences from Landmarks in trajectory and geometry
+reflect separate runs of the same tracking policy. On the same assigned
+rows within each run, region matching reduced ID changes on all 18 maps
+by a median of 0.20 percentage points.
+
+| Stride 16 | Frames | Landmarks ATE cm / F1 % | Previous guard | Adaptive fallback |
+|---|---:|---:|---:|---:|
+| FR2 Pioneer 360 | 77 | 49.32 / 28.61 | 40.84 / 2.39 | 55.96 / 20.22 |
+| FR2 Pioneer SLAM | 183 | 114.88 / 28.68 | 119.94 / 28.05 | 125.40 / 23.60 |
+| FR2 Pioneer SLAM2 | 133 | 148.18 / 12.08 | 157.85 / 10.68 | 170.24 / 13.43 |
+| FR2 Pioneer SLAM3 | 159 | 63.25 / 31.04 | 80.70 / 33.25 | 70.76 / 32.46 |
+
+On the 1,224 full-rate Pioneer 360 frame pairs we also timed each CPU
+weight calculation three times with identical matches. The adaptive check
+reduced the weight on 504 pairs. The median paired increase was 26 µs,
+excluding feature matching, PnP and Gaussian optimization.
