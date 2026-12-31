@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mapper"))
-from pose_graph import ROTATION_SIGMA, TRANSLATION_SIGMA, inverse, optimize
+from pose_graph import ROTATION_SIGMA, TRANSLATION_SIGMA, inverse, optimize, wheel_edges
 
 
 def random_poses(rng, count, turn, shift):
@@ -94,6 +94,36 @@ class PoseGraphTest(unittest.TestCase):
         wrong = [5, 30, random_poses(np.random.default_rng(1), 1, 1, 3)[0], 1.0]
         moved = optimize(self.drifted, good + [wrong]) - optimize(self.drifted, good)
         self.assertLess(np.linalg.norm(moved[:, :3, 3], axis=1).max(), 0.15)
+
+    def test_wheels_constrain_the_floor_and_pnp_recovers_tilt(self):
+        wheel = np.eye(4)
+        wheel[:3, 3] = [0.1, 0, 0.2]
+        wheel[:3, :3] = Rotation.from_rotvec([0, 0.04, 0]).as_matrix()
+        visual = np.eye(4)
+        visual[:3, 3] = [0.05, 0.01, 0.4]
+        visual[:3, :3] = Rotation.from_rotvec([0.01, 0.01, 0]).as_matrix()
+        poses = [np.eye(4), wheel]
+        fused = optimize(poses, wheel_edges(0, 1, wheel, visual))[1]
+        np.testing.assert_allclose(fused[:3, 3], [0.1, 0.01, 0.2], atol=0.005)
+        turn = Rotation.from_matrix(fused[:3, :3]).as_rotvec()
+        self.assertAlmostEqual(turn[0], 0.01, places=3)
+        self.assertTrue(0.01 < turn[1] < 0.025)
+        weak = optimize(poses, wheel_edges(0, 1, wheel, visual, support=0.15))[1]
+        self.assertLess(np.linalg.norm(weak - wheel), np.linalg.norm(fused - wheel))
+
+    def test_wheel_only_interval_and_scalar_loop_constraint(self):
+        wheel = np.eye(4)
+        wheel[2, 3] = 0.1
+        poses = np.tile(np.eye(4), (3, 1, 1))
+        edges = wheel_edges(0, 1, wheel, None) + wheel_edges(1, 2, wheel, wheel)
+        loop = wheel @ wheel
+        edges.append([0, 2, loop, 1.0])
+        np.testing.assert_allclose(optimize(poses, edges), [np.eye(4), wheel, loop], atol=1e-8)
+        # A contradictory measurement gets limited influence in normalized units.
+        slip = wheel.copy()
+        slip[2, 3] = 3.0
+        recovered = optimize(poses, edges + wheel_edges(0, 1, slip, None))
+        self.assertLess(abs(recovered[1, 2, 3] - 0.1), 0.03)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,8 @@ for args in '--viewer invalid' '--sequence invalid' '--rgb-topic camera' '--rgb-
     --intrinsics '--intrinsics 500,500,320' '--intrinsics 500,500,320,x' '--intrinsics 500,500,320,240 --fixed-camera' \
     '--intrinsics 500,500,320,240 --rgb-topic /rgb' '--intrinsics 500,500,320,240 --probe-depth' \
     '--depth-scale 1.2 --probe-depth' '--calibrate-depth --rgb-topic /rgb' '--calibrate-depth' \
-    '--calibrate-depth --intrinsics 500,500,320,240 --depth-scale 1.2'; do
+    '--calibrate-depth --intrinsics 500,500,320,240 --depth-scale 1.2' \
+    '--profile splatslam-rgbd --wheels /missing' '--profile splatslam-rgbd --wheel-offset 0.1,0'; do
     read -ra options <<< "$args"
     if "$launcher" "${options[@]}" 2>/dev/null; then
         echo "Unexpected success: $args" >&2
@@ -147,6 +148,7 @@ if grep -q groundtruth "$DOCKER_LOG"; then exit 1; fi
 for spec in 'fr1-desk freiburg1_desk' 'fr1-desk2 freiburg1_desk2' 'fr1-room freiburg1_room' 'fr2-desk freiburg2_desk' 'fr2-xyz freiburg2_xyz' 'fr3-office freiburg3_long_office_household' \
     'fr1-plant freiburg1_plant' 'fr1-360 freiburg1_360' 'fr1-teddy freiburg1_teddy' \
     'fr2-coke freiburg2_coke' 'fr2-flowerbouquet freiburg2_flowerbouquet' \
+    'fr2-pioneer-360 freiburg2_pioneer_360' 'fr2-pioneer-slam3 freiburg2_pioneer_slam3' \
     'fr3-walking-xyz freiburg3_walking_xyz' 'fr3-large-cabinet freiburg3_large_cabinet' 'fr3-teddy freiburg3_teddy'; do
     : > "$DOCKER_LOG"
     seq="$work/my data/rgbd_dataset_${spec#* }"
@@ -174,6 +176,20 @@ done
 "$launcher" "${paths[@]}" --profile splatslam-rgbd --revisit
 grep -Fxq -- --revisit "$DOCKER_LOG"
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --motion-prior orb-pnp --revisit 2>/dev/null; then exit 1; fi
+: > "$DOCKER_LOG"
+echo '0 0 0 0' > "$work/my wheels.txt"
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-offset 0.1,-0.04
+check_launcher_option -v "$work/my wheels.txt:/wheels.txt:ro"
+check_launcher_option --wheels /wheels.txt
+check_launcher_option --wheel-fusion graph
+grep -Fxq -- --wheel-offset=0.1,-0.04 "$DOCKER_LOG"
+[[ $(grep -Fc wheels.txt:ro "$DOCKER_LOG") == 1 ]]
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-fusion filter
+check_launcher_option --wheel-fusion filter
+for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb'; do
+    read -ra options <<< "$args"
+    if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" "${options[@]}" 2>/dev/null; then exit 1; fi
+done
 : > "$DOCKER_LOG"
 options=(--near-plane 0.2 --stable-projection --adaptive-seeds --densify --raster-overlap --scheduled-pruning --exposure --local-ba)
 "$launcher" "${paths[@]}" --profile splatslam-rgbd

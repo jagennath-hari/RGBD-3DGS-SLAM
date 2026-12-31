@@ -6,7 +6,7 @@ from gaussian_splatting_slam.online import OnlineMapper
 from scipy.spatial.transform import Rotation
 
 from orb_pnp import solve_motion
-from pose_graph import inverse, optimize
+from pose_graph import inverse, optimize, wheel_edges
 
 # A revisit needs far more support than two consecutive frames do.
 MIN_INLIERS = 100
@@ -43,6 +43,7 @@ class PlaceMemory:
         self.views = []
         self.features = []
         self.steps = []
+        self.odometry = []
         self.revisits = []
         self.uncertain = False
 
@@ -52,14 +53,18 @@ class PlaceMemory:
         self.uncertain |= entry.get("tracking_skipped", False) or not entry.get("pnp_used", True)
         if not entry["keyframe"]:
             return {}
-        deltas, revisits = self.observe(view, rgb, depth, entry["intrinsics"], mapper.window)
+        wheels = getattr(tracker, "wheels", None)
+        measurements = wheels.keyframe_measurements() if wheels is not None else None
+        deltas, revisits = self.observe(
+            view, rgb, depth, entry["intrinsics"], mapper.window, measurements
+        )
         if deltas is None:
             return dict(revisits=revisits)
         move_map(mapper.model, mapper.owner, deltas)
         self.move_cameras(deltas, tracker, mapper.adjustment)
         return dict(revisits=revisits, corrections=deltas.tolist())
 
-    def observe(self, view, rgb, depth, intrinsics, window):
+    def observe(self, view, rgb, depth, intrinsics, window, measurements=None):
         """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""
         features = self.matcher.extract(rgb)
         pixels = features["keypoints"].double().cpu().numpy()
@@ -72,12 +77,17 @@ class PlaceMemory:
         self.features.append(features)
         k = len(self.views) - 1
         poses = np.array([self.pose(i) for i in range(k + 1)])
-        if k:
+        if k and measurements is not None:
+            # The tracked pose already used the wheels. Substitute the two
+            # original measurements so adjustment cannot feed them back twice.
+            self.odometry.extend(wheel_edges(k - 1, k, *measurements))
+        elif k:
             self.steps.append([k - 1, k, None, 0.05 if self.uncertain else 1.0])
         self.uncertain = False
         # Local adjustment moved the last three keyframes since the previous call.
         for step in self.steps[-4:]:
-            step[2] = inverse(poses[step[0]]) @ poses[step[1]]
+            if step[1] > k - 4:
+                step[2] = inverse(poses[step[0]]) @ poses[step[1]]
 
         revisits = []
         drifted = []
@@ -100,7 +110,8 @@ class PlaceMemory:
         # One disagreeing match can be a wrong match. Most of them have to agree on the drift.
         if not drifted or np.mean(drifted) <= 0.5:
             return None, revisits
-        return optimize(poses, self.steps + self.revisits) @ inverse(poses), revisits
+        edges = self.steps + self.odometry + self.revisits
+        return optimize(poses, edges) @ inverse(poses), revisits
 
     def pose(self, k):
         matrix = np.eye(4)

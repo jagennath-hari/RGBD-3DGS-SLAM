@@ -250,6 +250,26 @@ class RevisitChecks(unittest.TestCase):
         self.assertEqual([step[3] for step in places.steps], [0.05, 1.0])
         self.assertEqual([step[2][0, 3] for step in places.steps], [0.5, -0.5])
 
+    def test_raw_motion_replaces_fused_steps_only_on_covered_intervals(self):
+        places, views, frame = self.memory([np.eye(4)] * 4)
+        mapper = SimpleNamespace(window=[(view, None) for view in views])
+        wheel = rigid([0, 0.01, 0], [0, 0, 0.1])
+        visual = rigid([0, 0.012, 0], [0, 0, 0.13])
+        read = MagicMock(side_effect=[None, (wheel, visual), None, (wheel, None)])
+        tracker = SimpleNamespace(wheels=SimpleNamespace(keyframe_measurements=read))
+        entry = dict(keyframe=True, intrinsics=self.intrinsics)
+        for view in views:
+            places.update(mapper, tracker, None, *frame, dict(keyframe=False))
+            places.update(mapper, tracker, view, *frame, entry)
+            # A later bundle adjustment must only change the uncovered edge.
+            if view is views[1]:
+                view.camera_to_worlds[0, 0, 3] += 0.5
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual([step[:2] for step in places.steps], [[1, 2]])
+        self.assertAlmostEqual(places.steps[0][2][0, 3], -0.5)
+        self.assertEqual([edge[:2] for edge in places.odometry], [(0, 1), (0, 1), (2, 3)])
+        np.testing.assert_allclose([edge[2] for edge in places.odometry], [wheel, visual, wheel])
+
 
 if __name__ == "__main__":
     unittest.main()

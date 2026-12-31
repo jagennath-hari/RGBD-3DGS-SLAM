@@ -1,7 +1,16 @@
 """Validate mapper profiles and resolve budgets before initializing CUDA."""
 
 import argparse
+import math
 import os
+
+
+def planar(text):
+    """Parse X,Y in metres."""
+    x, y = map(float, text.split(","))
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("Expected finite metres")
+    return x, y
 
 
 def parse_args(argv=None):
@@ -31,6 +40,9 @@ def parse_args(argv=None):
         choices=["none", "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
     )
     parser.add_argument("--revisit", action="store_true")
+    parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
+    parser.add_argument("--wheel-fusion", choices=("graph", "filter", "scale"))
+    parser.add_argument("--wheel-offset", type=planar, default=(0.0, 0.0))
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
     parser.add_argument("--keyframe-steps", type=int)
@@ -41,6 +53,10 @@ def parse_args(argv=None):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args(argv)
+    if not args.wheels and (args.wheel_fusion or args.wheel_offset != (0.0, 0.0)):
+        parser.error("Wheel fusion and camera offset require --wheels")
+    if args.wheels and not args.wheel_fusion:
+        args.wheel_fusion = "graph"
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     if args.motion_prior is None and args.rgbd_preset:
@@ -66,6 +82,8 @@ def parse_args(argv=None):
         parser.error("Incomplete splatslam-rgbd preset")
     if args.revisit and not (args.rgbd_preset and args.motion_prior == "orb-xfeat"):
         parser.error("Revisits require splatslam-rgbd with the orb-xfeat motion prior")
+    if args.wheels and args.motion_prior not in ("orb-pnp", "orb-xfeat"):
+        parser.error("Wheel odometry requires orb-pnp or orb-xfeat")
     if args.profile == "splatslam" and (
         args.stable_projection
         or args.near_plane != 0.01

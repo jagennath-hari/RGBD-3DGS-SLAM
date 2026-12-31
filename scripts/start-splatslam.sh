@@ -28,6 +28,10 @@ Usage: scripts/start-splatslam.sh [options]
   --motion-prior NAME  orb-xfeat (RGB-D default), orb-pnp, raster or none. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
   --revisit      Correct drift at places seen before (splatslam-rgbd with orb-xfeat)
+  --wheels FILE  Fuse wheel odometry with camera tracking during replay
+                 (timestamp_s x_m y_m yaw_rad, needs orb-xfeat or orb-pnp)
+  --wheel-offset X,Y  Camera position in the wheel base, in metres (default 0,0)
+  --wheel-fusion MODE  graph (default), filter or scale
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -77,6 +81,9 @@ scaling=()
 prior=()
 semantics=auto
 revisit=()
+wheels=
+wheel_offset=0,0
+wheel_fusion=
 rotation=()
 seed_spacing=8
 refinements=()
@@ -129,9 +136,14 @@ while (($#)); do
         --build-only|--check|--calibrate-depth)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --wheels|--wheel-fusion|--wheel-offset|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
+                --wheels) wheels="$2" ;;
+                --wheel-fusion)
+                    [[ $2 =~ ^(graph|filter|scale)$ ]] || fail 'Choose graph, filter or scale for --wheel-fusion'
+                    wheel_fusion="$2" ;;
+                --wheel-offset) wheel_offset="$2" ;;
                 --intrinsics) intrinsics="$2" ;;
                 --near-plane)
                     [[ $2 == 0.01 || $2 == 0.2 ]] || fail "Use --near-plane 0.01 or 0.2"
@@ -228,6 +240,10 @@ fi
 ((${#revisit[@]} == 0)) || [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat ]] \
     || fail 'Use --revisit with splatslam-rgbd and --motion-prior orb-xfeat'
 [[ $profile == splatslam-window || $profile == splatslam-rgbd || ${#adjustments[@]} == 0 ]] || fail 'Exposure and local BA require splatslam-window or splatslam-rgbd'
+if [[ -n $wheels || -n $wheel_fusion || $wheel_offset != 0,0 ]]; then
+    check_wheels "$wheels" "$wheel_offset"
+    [[ $sequence != live && ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]] || fail 'Use --wheels with a replay and orb-xfeat or orb-pnp'
+fi
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${revisit[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
@@ -366,6 +382,10 @@ fi
 
 # Only the predictor sees RGB. The mapper reads a binary pipe and has no dataset mount.
 map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
+if [[ -n $wheels ]]; then
+    map_rgbd+=(-v "$(realpath -- "$wheels"):/wheels.txt:ro")
+    profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}")
+fi
 if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_LIVE_MAP=1 -v "$SPLATSLAM_LIVE_DIR:/live")
 fi

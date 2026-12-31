@@ -6,6 +6,7 @@ fail() { echo "Error: $*" >&2; exit 1; }
 tum_sequences=(
     fr1-desk fr1-desk2 fr1-room fr1-plant fr1-360 fr1-teddy
     fr2-desk fr2-xyz fr2-coke fr2-flowerbouquet
+    fr2-pioneer-360 fr2-pioneer-slam fr2-pioneer-slam2 fr2-pioneer-slam3
     fr3-office fr3-teddy fr3-walking-xyz fr3-large-cabinet
 )
 
@@ -29,6 +30,12 @@ sequence_folder() {
 check_intrinsics() {
     local number='([0-9]+[.]?[0-9]*|[.][0-9]+)'
     [[ $1 =~ ^$number,$number,$number,$number$ ]] || fail 'Use --intrinsics FX,FY,CX,CY in pixels'
+}
+
+check_wheels() {
+    local number='-?([0-9]+[.]?[0-9]*|[.][0-9]+)'
+    [[ -s $1 && -f $1 ]] || fail 'Use --wheels with rows of timestamp_s x_m y_m yaw_rad'
+    [[ $2 =~ ^$number,$number$ ]] || fail 'Use --wheel-offset X,Y in metres'
 }
 
 tum_ready() {
