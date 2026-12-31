@@ -1,17 +1,29 @@
 #!/usr/bin/env bash
 # Docker and TUM dataset helpers for the SplatSLAM launchers.
 fail() { echo "Error: $*" >&2; exit 1; }
-# Return the exact dataset directory name shared by replay, audit and offline evaluation.
+
+# Use one allowlist for both launchers and their help output.
+tum_sequences=(
+    fr1-desk fr1-desk2 fr1-room fr1-plant fr1-360 fr1-teddy
+    fr2-desk fr2-xyz fr2-coke fr2-flowerbouquet
+    fr3-office fr3-teddy fr3-walking-xyz fr3-large-cabinet
+)
+
+sequence_help() {
+    printf '\nTUM sequences\n'
+    printf '  %s\n' "${tum_sequences[*]}"
+}
+
 sequence_folder() {
-    case "$1" in
-        fr3-office) echo rgbd_dataset_freiburg3_long_office_household ;;
-        fr1-desk) echo rgbd_dataset_freiburg1_desk ;;
-        fr1-desk2) echo rgbd_dataset_freiburg1_desk2 ;;
-        fr1-room) echo rgbd_dataset_freiburg1_room ;;
-        fr2-desk) echo rgbd_dataset_freiburg2_desk ;;
-        fr2-xyz) echo rgbd_dataset_freiburg2_xyz ;;
-        *) return 1 ;;
-    esac
+    local name suffix
+    for name in "${tum_sequences[@]}"; do
+        [[ $1 == "$name" ]] || continue
+        suffix=${name#*-}
+        if [[ $name == fr3-office ]]; then suffix=long_office_household; fi
+        echo "rgbd_dataset_freiburg${name:2:1}_${suffix//-/_}"
+        return
+    done
+    return 1
 }
 
 check_intrinsics() {

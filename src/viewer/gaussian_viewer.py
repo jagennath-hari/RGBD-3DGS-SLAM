@@ -94,8 +94,10 @@ class Dashboard:
         gui.add_markdown("**RGB** · Input / Map render")
         blank = np.zeros((240, 640, 3), dtype=np.uint8)
         self.rgb = gui.add_image(blank)
-        depth_source = "Sensor" if os.environ.get("SPLATSLAM_DEPTH_TOPIC") else os.environ.get(
-            "SPLATSLAM_DEPTH_NAME", "FoundationGeo"
+        depth_source = (
+            "Sensor"
+            if os.environ.get("SPLATSLAM_DEPTH_TOPIC")
+            else os.environ.get("SPLATSLAM_DEPTH_NAME", "FoundationGeo")
         )
         gui.add_markdown(f"**Depth** · {depth_source} / Map render")
         self.depth = gui.add_image(blank)
@@ -267,7 +269,7 @@ class NotebookViewer:
         status = self.dashboard.status
         directory = Path(evaluation_dir) if evaluation_dir is not None else None
         if directory is not None:
-            for filename in ("report.json", "gaussians.ply"):
+            for filename in ("report.json", "gaussians.ply", "regions.npz"):
                 path = directory / filename
                 if path.is_file():
                     self._download(path)

@@ -1,0 +1,31 @@
+# Use the dev dependency group in pyproject.toml locally and in CI.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        language: system
+        entry: ruff check
+        types: [python]
+      - id: ruff-format
+        name: Ruff formatting
+        language: system
+        entry: ruff format --check
+        types: [python]
+      - id: pyright
+        name: Pyright
+        language: system
+        entry: pyright
+        files: '(^pyproject\.toml$|\.py$)'
+        pass_filenames: false
+      - id: shellcheck
+        name: ShellCheck
+        language: system
+        entry: shellcheck -x
+        types: [shell]
+      - id: notebooks
+        name: Validate Kaggle notebooks
+        language: system
+        entry: python scripts/check_notebooks.py
+        files: '^(notebooks/.*\.ipynb|scripts/check_notebooks\.py)$'
+        pass_filenames: false

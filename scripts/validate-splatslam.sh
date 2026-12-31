@@ -38,7 +38,7 @@ while (($#)); do
             inputs+=("$1" "$2"); shift 2 ;;
         --fresh-build) build=(--fresh-build); shift ;;
         --headless) headless=1; shift ;;
-        --semantics) semantics=(--semantics); shift ;;
+        --semantics|--no-semantics) semantics=("$1"); shift ;;
         --depth-backend)
             case "${2:-}" in
                 foundationgeo|foundationgeo-trt) ;;
@@ -53,7 +53,7 @@ while (($#)); do
             check_intrinsics "${2:-}"
             camera=("$1" "$2"); shift 2 ;;
         --motion-prior)
-            [[ ${2:-} =~ ^(raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose raster, orb-pnp or orb-xfeat'
+            [[ ${2:-} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose orb-xfeat, orb-pnp, raster or none'
             prior=(--motion-prior "$2"); shift 2 ;;
         --revisit) revisit=(--revisit); shift ;;
         --ros) ros=(--ros); shift ;;
@@ -70,15 +70,15 @@ Optionally supply --camera-info-topic and/or --depth-topic for registered
 640x480 RGB-D. With --depth-topic, --depth-scale sets the metres per raw unit.
 
 Optional settings
-  --sequence NAME      fr1-desk, fr1-desk2, fr1-room, fr2-desk, fr2-xyz or fr3-office
+  --sequence NAME      TUM dataset (default fr1-desk, see list below)
   --gpu N              Select another GPU
   --headless           Skip the viewer and keep the full dataset report
   --depth-backend NAME foundationgeo-trt (default) or foundationgeo (PyTorch)
-  --semantics          Color persistent regions using the depth encoder (experimental)
+  --no-semantics       Disable feature regions (on by default with predicted depth)
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
-  --motion-prior NAME  Initialize with raster (up to 100 pose updates), orb-pnp or orb-xfeat (60)
-  --revisit            Correct drift at places seen before (needs --motion-prior orb-xfeat)
+  --motion-prior NAME  orb-xfeat (default) or orb-pnp (60 updates), raster or none (100)
+  --revisit            Correct drift at places seen before (requires orb-xfeat)
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
@@ -86,12 +86,13 @@ Optional settings
   --depth-scale N      Multiply predicted depth to correct its metric scale
   --stride N           Replay every Nth RGB image (default 1)
 HELP
+            sequence_help
             exit 0 ;;
         *) fail "Unknown validation option $1" ;;
     esac
 done
 [[ $gpu =~ ^[0-9]+$ ]] || fail 'Use a numeric GPU index'
-((${#revisit[@]} == 0)) || [[ ${prior[1]:-} == orb-xfeat ]] || fail 'Use --revisit with --motion-prior orb-xfeat'
+((${#revisit[@]} == 0)) || [[ ${prior[1]:-orb-xfeat} == orb-xfeat ]] || fail 'Use --revisit with --motion-prior orb-xfeat'
 if ((${#inputs[@]})); then
     [[ -n $rgb_topic && -z $sequence && ${#ros[@]} == 1 ]] || fail 'Use --rgb-topic without --sequence or --no-ros for live inputs'
     [[ $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
@@ -102,7 +103,7 @@ else
     folder=$(sequence_folder "$sequence") || fail 'Unknown validation sequence'
 fi
 cd "$root"
-[[ -z $depth_topic || ${#semantics[@]} == 0 ]] || fail "Semantic regions require predicted depth"
+[[ -z $depth_topic || ${semantics[0]:-} != --semantics ]] || fail "Semantic regions require predicted depth"
 check_docker
 command -v setsid >/dev/null || fail 'Install util-linux for setsid'
 command -v python3 >/dev/null || fail 'Install Python 3 for progress reporting and replay checks'

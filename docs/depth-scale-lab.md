@@ -1,8 +1,8 @@
 # Calibrated FoundationGeo experiments
 
-The default camera backend remains UniDepthV2. The lab branch combines the
-depth calibration from PR #15 with the optional revisit logic from PR #14,
-including when regional features are enabled. Tracking and mapping consume
+The default camera backend is FoundationGeo TensorRT. Calibration can be
+combined with optional revisit correction and semantic regions.
+Tracking and mapping consume
 RGB and predicted depth. Only the explicit sensor calibration step reads
 registered sensor depth before evaluation. It never reads reference poses.
 
@@ -16,12 +16,12 @@ K=517.3,516.5,318.6,255.3
 ./scripts/start-splatslam.sh --calibrate-depth --sequence fr1-desk --stride 16 \
   --depth-backend foundationgeo-trt --intrinsics "$K"
 
-./run.sh --headless --no-ros --sequence fr1-desk2 --motion-prior orb-xfeat \
+./run.sh --headless --no-ros --sequence fr1-desk2 \
   --depth-backend foundationgeo-trt --intrinsics "$K" --depth-scale auto
 ```
 
 For the sparse test, change the sequence to `fr1-room` and add
-`--stride 16 --revisit --semantics`. For PyTorch use `foundationgeo` for
+`--stride 16 --revisit`. For PyTorch use `foundationgeo` for
 both calibration and replay. The profiles are separate.
 
 A calibration with at least three usable images writes a JSON file under
@@ -51,9 +51,7 @@ were fixed before trying them on other sequences.
 
 | Replay | Camera | Revisit | Regions | Final ATE cm | PSNR dB | Surface F1 at 10 cm |
 |---|---|---|---|---:|---:|---:|
-| Desk, all | UniDepthV2 PyTorch | Off | Off | 2.23 | 18.94 | 90.4% |
 | Desk, all | FoundationGeo | Off | Off | 1.95 | 19.02 | 78.3% |
-| Desk2, all | UniDepthV2 PyTorch | Off | Off | 4.28 | 17.97 | 85.6% |
 | Desk2, all | FoundationGeo | Off | Off | 6.57 | 17.52 | 81.6% |
 | Desk2, stride 8 | FoundationGeo unscaled | Off | Off | 23.15 | 18.59 | 53.8% |
 | Desk2, stride 8 | FoundationGeo calibrated | Off | Off | 6.50 | 18.34 | 92.7% |
@@ -77,24 +75,22 @@ improves tracking.
 ### Geometry
 
 On Desk, calibrated FoundationGeo gave 70.1% precision and 88.6%
-completeness at 10 cm versus 88.8% and 92.1% for UniDepthV2. At 20 cm
-the F1 scores were much closer, 97.1% versus 98.2%. At reference depths
-up to 2 m, FoundationGeo's mean signed rendered depth error was +4.23 cm
-versus +2.64 cm. Desk2 also showed lower precision (74.7% versus 85.8%)
-despite higher completeness (89.9% versus 85.5%). A single global scale
-does not eliminate local shape errors. These scores include pose error,
-fusion, depth prediction and camera distortion.
+completeness at 10 cm. F1 reached 97.1% at 20 cm. At reference depths up
+to 2 m, mean signed rendered depth error was +4.23 cm. Desk2 reached
+74.7% precision and 89.9% completeness at 10 cm. A global scale correction
+can leave local shape errors. The scores include pose error, fusion, depth
+prediction and camera distortion.
 
 ## FoundationGeo TensorRT camera
 
-Select `--depth-backend foundationgeo-trt` as before. The first run builds
+The first run builds
 and caches a DINOv3 encoder and a separate decoder on the selected GPU.
 Both caches include the device, driver, TensorRT version, pinned model
-and exporter source. No change to the default UniDepthV2 launcher is required.
+and exporter source.
 
 * The encoder uses FP16 projections, attention inputs and MLPs with FP32
   normalization and residuals. It retains all 24 fused attention layers
-  and four feature taps. The optional semantic projection still uses layer 18.
+  and four feature taps. The semantic projection combines features from multiple layers.
 * The decoder includes feature projections, three upsampling stages, residual
   blocks and all four output branches. It shares the final spatial convolution
   and packs the pointwise projections into a block-diagonal matrix.
@@ -138,7 +134,7 @@ Device use is a snapshot of the entire GPU, including TensorRT and other
 allocations. It is distinct from peak memory and PyTorch-only counters.
 
 For reproduction, run these commands inside the `foundationgeo-trt` image
-with `tools/benchmark_foundation.py` mounted in `/opt/inference`, the Desk2
+with `scripts/benchmark_foundation.py` mounted in `/opt/inference`, the Desk2
 RGB index and folder under `/data`, a writable cache at `/cache` and a
 shared output mount at `/out`.
 
@@ -188,7 +184,7 @@ absolute depth difference, 5.08 mm P95 and 0.99990 mean patch cosine similarity.
 ## Wheel odometry prototype
 
 ```bash
-python3 tools/wheel_scale.py path/to/run wheels.txt --offset 0.25 0
+python3 scripts/wheel_scale.py path/to/run wheels.txt --offset 0.25 0
 ```
 
 Use a separate calibration run without revisits and synchronized wheel

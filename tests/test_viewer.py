@@ -63,9 +63,18 @@ class ViewerTests(unittest.TestCase):
             for frame in (1, 10, 613):
                 pose[0, 3] = frame / 1000
                 np.savez(
-                    snapshot, frame=frame, total=613, pose=pose, gaussians=100,
-                    rgb=rgb, rendered=rgb + 80, depth=depth, rendered_depth=2 * depth,
-                    loss=0.01, depth_loss=0.002, fps=3.1,
+                    snapshot,
+                    frame=frame,
+                    total=613,
+                    pose=pose,
+                    gaussians=100,
+                    rgb=rgb,
+                    rendered=rgb + 80,
+                    depth=depth,
+                    rendered_depth=2 * depth,
+                    loss=0.01,
+                    depth_loss=0.002,
+                    fps=3.1,
                 )
                 panel = preview.read()
                 self.assertIsNone(preview.read())
@@ -117,7 +126,9 @@ class ViewerTests(unittest.TestCase):
         server = MagicMock()
         buttons = {}
         server.gui.add_markdown.side_effect = lambda content: MagicMock(content=content)
-        server.gui.add_button.side_effect = lambda label, **kw: buttons.setdefault(label, MagicMock())
+        server.gui.add_button.side_effect = lambda label, **kw: buttons.setdefault(
+            label, MagicMock()
+        )
         rgb = np.zeros((12, 16, 3), dtype=np.uint8)
         depth = np.ones(rgb.shape[:2])
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,19 +138,29 @@ class ViewerTests(unittest.TestCase):
             self.addCleanup(viewer.stop)
             for frame in (1, 613):
                 np.savez(
-                    directory / "next.npz", frame=frame, total=613, pose=np.eye(4),
-                    splats=self.rows, intrinsics=[30, 30, 16, 12], rgb=rgb, rendered=rgb,
-                    depth=depth, rendered_depth=depth, loss=0, depth_loss=0, fps=1,
+                    directory / "next.npz",
+                    frame=frame,
+                    total=613,
+                    pose=np.eye(4),
+                    splats=self.rows,
+                    intrinsics=[30, 30, 16, 12],
+                    rgb=rgb,
+                    rendered=rgb,
+                    depth=depth,
+                    rendered_depth=depth,
+                    loss=0,
+                    depth_loss=0,
+                    fps=1,
                 )
                 (directory / "next.npz").replace(snapshot)
-            for name in ("report.json", "gaussians.ply", "other.txt"):
+            for name in ("report.json", "gaussians.ply", "regions.npz", "other.txt"):
                 (directory / name).write_text(name)
             viewer.finish(directory)
             self.assertFalse(viewer.reader.is_alive())
             self.assertIn("613 / 613", viewer.dashboard.status.content)
             self.assertIsNone(viewer.dashboard.reference)
             server.stop.assert_not_called()
-            for name in ("report.json", "gaussians.ply"):
+            for name in ("report.json", "gaussians.ply", "regions.npz"):
                 event = MagicMock()
                 callback = buttons[f"Download {name}"].on_click.call_args.args[0]
                 callback(event)

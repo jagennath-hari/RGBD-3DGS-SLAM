@@ -1,0 +1,97 @@
+"""Validate mapper profiles and resolve budgets before initializing CUDA."""
+
+import argparse
+import os
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--semantics", action="store_true")
+    parser.add_argument(
+        "--profile",
+        choices=[
+            "splatslam",
+            "splatslam-keyframes",
+            "splatslam-window",
+            "splatslam-rgbd",
+        ],
+        default="splatslam",
+    )
+    parser.add_argument("--exposure", action="store_true")
+    parser.add_argument("--local-ba", action="store_true")
+    parser.add_argument("--adaptive-seeds", action="store_true")
+    parser.add_argument("--densify", action="store_true")
+    parser.add_argument("--raster-overlap", action="store_true")
+    parser.add_argument("--scheduled-pruning", action="store_true")
+    parser.add_argument("--stable-projection", action="store_true")
+    parser.add_argument("--near-plane", type=float, choices=(0.01, 0.2), default=0.01)
+    parser.add_argument(
+        "--motion-prior",
+        choices=["none", "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
+    )
+    parser.add_argument("--revisit", action="store_true")
+    parser.add_argument("--seed-spacing", type=int, default=8)
+    parser.add_argument("--rotation-keyframes", action="store_true")
+    parser.add_argument("--keyframe-steps", type=int)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--tracking-steps", type=int)
+    parser.add_argument("--mapping-steps", type=int)
+    parser.add_argument("--frames", type=int)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--stride", type=int, default=1)
+    args = parser.parse_args(argv)
+    args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
+    args.rgbd_preset = args.profile == "splatslam-rgbd"
+    if args.motion_prior is None and args.rgbd_preset:
+        args.motion_prior = "orb-xfeat"
+    elif args.motion_prior == "none":
+        args.motion_prior = None
+    if args.semantics and not args.rgbd_preset:
+        parser.error("Semantic regions require splatslam-rgbd")
+    if (args.exposure or args.local_ba) and not args.joint_window:
+        parser.error("Camera adjustment requires the joint keyframe window")
+    if args.rgbd_preset and not all(
+        (
+            args.exposure,
+            args.local_ba,
+            args.adaptive_seeds,
+            args.densify,
+            args.raster_overlap,
+            args.scheduled_pruning,
+            args.near_plane == 0.2,
+            args.stable_projection,
+        )
+    ):
+        parser.error("Incomplete splatslam-rgbd preset")
+    if args.revisit and not (args.rgbd_preset and args.motion_prior == "orb-xfeat"):
+        parser.error("Revisits require splatslam-rgbd with the orb-xfeat motion prior")
+    if args.profile == "splatslam" and (
+        args.stable_projection
+        or args.near_plane != 0.01
+        or args.adaptive_seeds
+        or args.densify
+        or args.raster_overlap
+        or args.scheduled_pruning
+    ):
+        parser.error("Refinements require a keyframe profile")
+    if args.keyframe_steps is None:
+        args.keyframe_steps = 10 if args.joint_window else 150
+    if args.tracking_steps is None:
+        if args.motion_prior in ("orb-pnp", "orb-xfeat"):
+            args.tracking_steps = 60
+        else:
+            args.tracking_steps = 100 if args.profile != "splatslam" else 12
+    if args.mapping_steps is None:
+        args.mapping_steps = 1 if args.profile != "splatslam" else 4
+    if min(args.tracking_steps, args.mapping_steps) < 1:
+        parser.error("Tracking and mapping budgets must be positive")
+    if args.profile != "splatslam" and (
+        args.steps is not None
+        or args.keyframe_steps < args.mapping_steps
+        or os.environ.get("FIXED_CAMERA") != "1"
+    ):
+        parser.error("Keyframe mapping requires fixed intrinsics and a valid keyframe budget")
+    if args.steps is not None and (not args.frames or args.steps < args.frames):
+        parser.error("Each mapping frame requires at least one update")
+    return args

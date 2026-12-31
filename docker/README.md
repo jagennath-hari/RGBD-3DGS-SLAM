@@ -9,7 +9,7 @@ A compatible NVIDIA driver is required to run SLAM.
 
 | Build | Runtime code | Purpose |
 | --- | --- | --- |
-| [Camera](camera/Dockerfile) | [src/camera](../src/camera) | ROS 2 Humble with a calibrated RGB-D sensor, UniDepthV2, FoundationGeo or DepthMaster |
+| [Camera](camera/Dockerfile) | [src/camera](../src/camera) | ROS 2 Humble with a calibrated RGB-D sensor or FoundationGeo predicted depth |
 | [Mapper](mapper/Dockerfile) | [src/mapper](../src/mapper) | SplatSLAM, Nerfstudio and compiled CUDA 11.8 extensions |
 | [Viewer](viewer/Dockerfile) | [src/viewer](../src/viewer) | Viser and a prebuilt WebGL client |
 
@@ -30,52 +30,34 @@ See [camera topics and datasets](../docs/inputs.md), [mapping options and output
 and [developer checks](../tests/README.md). For standalone scripts, initialize
 the submodules first with `git submodule update --init --recursive`.
 
-For RGB input the launcher builds the selected camera image (UniDepthV2 by default,
-[FoundationGeo](../docs/semantic-regions.md#foundationgeo-v11) or
-[DepthMaster](../docs/semantic-regions.md#depthmaster)) and a mapper image containing
-the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
+For RGB input the launcher builds a [FoundationGeo](../docs/semantic-regions.md#foundationgeo-v11)
+camera and a mapper containing the incremental fork of [Alessandro Potenza's SplatSLAM](https://github.com/alepot55/SplatSLAM).
 Both run on the same GPU with your UID/GID and dropped capabilities.
-A pipe carries timestamped RGB, predicted depth and estimated camera intrinsics.
+A pipe carries timestamped RGB, predicted depth and camera intrinsics, plus an optional FP16 feature grid.
 The mapper has no dataset mount. No display or host ROS environment is required.
 
 The following options apply to `./scripts/start-splatslam.sh`.
 
 - `--build-only` builds the images without inference or training.
-- `--check` runs UniDepthV2 on synthetic input and checks the stream, CUDA
+- `--check` runs FoundationGeo on synthetic input and checks the stream, CUDA
   compositing, six-axis camera gradients, RGB and depth tracking, visibility,
   optimizer state and bounded mapping. No dataset
   is needed. Weights download at first use.
 - `--gpu 1` selects device 1 for both containers. The default is 0.
 - `--cache` sets the mapper cache (default `.cache/splatslam`). The separate
-  `--depth-cache` defaults to `.cache/docker` to reuse existing UniDepth weights.
+  `--depth-cache` defaults to `.cache/docker` to reuse existing FoundationGeo weights.
 
 ## Depth prediction
 
-The `unidepth-trt` image adds ONNX and TensorRT to the predictor.
-The default `trt-tuned-graph` uses a level 5 TensorRT encoder and captures the fixed-shape
-depth and camera prediction in a CUDA graph. The graph requires a 640×480
-RGB frame. The benchmark runs the selected profile and two PyTorch controls
-on identical frames. See [TensorRT tuning](../docs/tensorrt-tuning.md)
-for precision choices, timing and trajectory measurements.
+The default `foundationgeo-trt` target runs the mixed-precision DINOv3 encoder
+and decoder with a CUDA graph. If the decoder cannot be built, the predictor
+reports the fallback to fused CUDA upsampling. Use `--depth-backend foundationgeo`
+to run PyTorch. Providing registered depth and CameraInfo selects the small
+`sensor` target without Torch or TensorRT.
 
-```bash
-./scripts/start-splatslam.sh --check --depth-backend trt-tuned-graph
-./scripts/start-splatslam.sh --benchmark-depth --depth-backend trt-tuned-graph --frames 128 --stride 20
-./scripts/start-splatslam.sh --depth-backend trt-tuned-graph
-```
-
-Use `--depth-backend pytorch` for the original upstream autocast policy or
-`--depth-backend fp32` to disable it. Both use the smaller `unidepth` image.
-
-Plans are executable GPU artifacts. Keep the writable `--depth-cache` local
-and trusted. The first run exports a temporary ONNX graph and builds a plan
-under `.cache/docker/tensorrt/`. The build can use more memory than inference.
-A 1 GiB builder workspace limit does not cap total GPU memory. Plans are keyed
-by the selected precision groups, graph source, weights, UniDepth revision,
-PyTorch, TensorRT, input shape, GPU UUID and driver version. Remove the affected
-local plan to rebuild after a load failure. There is no silent fallback.
-See [the precision study](../docs/unidepth-precision.md) for the other profiles,
-operation group tests and full replay results.
+The launcher caches weights and device-specific TensorRT plans under
+`.cache/docker/`. Keep that directory local and trusted. See the
+[performance study](../docs/depth-scale-lab.md#foundationgeo-tensorrt-camera).
 
 ## Mapper build
 
@@ -89,3 +71,8 @@ experiment scripts. `MAX_JOBS` limits compiler parallelism. The default
 use `TORCH_CUDA_ARCH_LIST=8.9 ./scripts/start-splatslam.sh`. Operating system
 packages still come from the Ubuntu repositories. The [architecture review](../docs/splatslam.md)
 explains why the two Python environments are separate.
+
+
+The mapper image copies XFeat, LighterGlue, their weights and the license from
+[accelerated_features at e92685f](https://github.com/verlab/accelerated_features/tree/e92685f57f8318b18725c5c8c0bd28c7fe188d9a).
+The [Kaggle installer](../notebooks/setup.sh) checks out the same revision.

@@ -4,8 +4,8 @@ import unittest
 
 import numpy as np
 
-from src.mapper.regions import region_targets
-from src.mapper.surface_regions import consolidate
+from src.mapper.semantics.regions import region_targets
+from src.mapper.semantics.surface_regions import consolidate
 
 
 class SurfaceRegionChecks(unittest.TestCase):
@@ -59,9 +59,17 @@ class SurfaceRegionChecks(unittest.TestCase):
         self.ids[:] = 0
         np.testing.assert_array_equal(self.grouped(), self.ids)
         for n in (0, 1, 2):
-            self.assertEqual(len(consolidate(*[a[:n] for a in (
-                self.xyz, self.colors, self.features, self.ids, self.support
-            )])), n)
+            self.assertEqual(
+                len(
+                    consolidate(
+                        *[
+                            a[:n]
+                            for a in (self.xyz, self.colors, self.features, self.ids, self.support)
+                        ]
+                    )
+                ),
+                n,
+            )
 
     def test_two_scale_pool_respects_depth_step(self):
         grid = self.features.reshape(6, 8, 2)

@@ -9,81 +9,68 @@
   </a>
 </p>
 
-Build a 3D Gaussian map and track the camera from **RGB images**.
-This project extends [Alessandro Potenza’s SplatSLAM](https://github.com/alepot55/SplatSLAM)
-with online RGB-D tracking and mapping, ROS 2, and a live browser viewer.
-[UniDepthV2](https://github.com/lpiccinelli-eth/UniDepth) predicts metric depth and
-camera intrinsics from timestamped RGB. The demo uses no ground-truth
-depth or poses for tracking or mapping.
+Build a **3D Gaussian map from RGB video** with [SplatSLAM](https://github.com/alepot55/SplatSLAM).
+[FoundationGeo](https://github.com/mx-liu6/FoundationGeo) estimates depth and camera intrinsics.
+Its features group Gaussians into persistent regions without class labels.
 
-[![TUM FR3 Office time-lapse showing the growing Gaussian map, RGB, depth and camera paths](assets/splatslam-fr3-office.gif)](docs/splatslam-viewer.md)
+![TUM FR1 Desk from above, with RGB and semantic maps side by side and the moving camera following its estimated path](docs/assets/fr1-desk-regions.gif)
 
-*TUM FR3 Office, frames 180–480.* [Full-resolution screenshot](assets/splatslam-fr3-office-gaussians.png)
+*FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
 
-## Kaggle notebooks
-
-| Notebook | Accelerator | What to do |
-|---|---|---|
-| [View FR1 Desk results](notebooks/kaggle-results.ipynb) | None | Open the notebook to see the recorded renders, trajectory and metrics. Download the [3D replay](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/FR1-Desk-77d1039.html), [report](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/report.json) or [map](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/download/fr1-desk-77d1039/gaussians.ply) without running a cell. |
-| [Run SLAM end to end](notebooks/kaggle.ipynb) | T4 GPU | Enable **Internet** and choose **Run All** to track all 613 frames with ORB + PnP and up to 60 Gaussian pose updates per frame. |
-
-The recorded FR1 Desk run used 20 tracking steps. Import the GPU notebook
-above to run the current 60-step configuration.
-
-Interactive sessions request a temporary **public** Viser link. Click
-**Open live 3D viewer** to orbit the map or follow the camera. Anyone with the
-link can view the scene and download `report.json` and `gaussians.ply` after
-scoring. Stop the session to close the link.
-
-The inline preview refreshes every 10 frames. If Viser cannot connect, or
-you use a batch run, the notebook still shows the preview and provides
-both downloads in the last cell.
+<p align="center">
+  <a href="#third-person-view">FR1 Teddy</a> ·
+  <a href="#first-person-clips">First-person clips</a> ·
+  <a href="docs/splatslam-viewer.md#third-person-recordings">More third-person clips</a>
+</p>
 
 ## Run the demo
 
-Use Linux x86-64 with an NVIDIA GPU, Docker Engine, Buildx and NVIDIA
-Container Toolkit. See [prerequisites](docs/splatslam-validation.md#run-on-a-fresh-machine).
+[Requirements](docs/splatslam-validation.md#run-on-a-fresh-machine) · Linux x86-64, NVIDIA GPU, Docker with Buildx and NVIDIA Container Toolkit.
 
 ```bash
-git clone --recurse-submodules \
-  https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
+git clone --branch main --recurse-submodules https://github.com/jagennath-hari/RGBD-3DGS-SLAM.git
 cd RGBD-3DGS-SLAM
 ./run.sh
 ```
 
-The clone includes SplatSLAM and UniDepth. If you already cloned without
-`--recurse-submodules`, `./run.sh` fetches any missing submodules.
+The first run downloads TUM FR1 Desk and the model, builds TensorRT engines
+and opens the [3D viewer](docs/splatslam-viewer.md). Drag to orbit or toggle
+**Feature regions** to see RGB. Use `./run.sh --headless` without a display.
 
-The first run builds the Docker images, downloads the weights and TUM FR1
-Desk dataset, and prepares TensorRT for your GPU. Later runs reuse the cache.
+The demo tracks all 613 frames using [ORB with XFeat fallback](docs/orb-pnp.md).
+Press **Ctrl+C once** during mapping to finish early. Find `report.json`,
+the map and trajectories under `output/validation/`.
 
-On a desktop, the [viewer](docs/splatslam-viewer.md) opens in your browser.
-Drag to orbit or select **Follow camera**. Keep the tab open after the run
-to explore the map. Use `./run.sh --headless` to skip the viewer and get
-the same evaluation. The terminal prints the path to `report.json`.
+<p align="center">
+  <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the replay and report</a> ·
+  <a href="notebooks/README.md">Notebook downloads</a> ·
+  <a href="docs/tum-comparison.md">Benchmark results</a>
+</p>
 
-Try [experimental feature regions](docs/semantic-regions.md) with
-`./run.sh --semantics`. Toggle **Feature regions** in the viewer to switch
-between persistent region colors and the original RGB map.
-To try [FoundationGeo v1.1](docs/semantic-regions.md#foundationgeo-v11) for
-both depth and regions, run `./run.sh --depth-backend foundationgeo --semantics`.
-See the [DepthMaster experiment and license caveat](docs/semantic-regions.md#depthmaster)
-before trying that backend.
+## Third-person view
 
-The default demo processes all 613 frames of FR1 Desk. To run the sequence
-shown above, use `./run.sh --sequence fr3-office`. Try FR2 Desk with
-[`./run.sh --sequence fr2-desk --motion-prior orb-pnp`](docs/orb-pnp.md).
-This prior allows up to 60 pose updates per tracked frame. Use
-`--tracking-steps 20` to reproduce the previous budget.
+In **TUM FR1 Teddy**, the camera circles a teddy bear on an office chair.
+The yellow marker shows the camera’s position and orientation. Cyan traces its estimated path.
 
-Maps, trajectories and scores are saved under `output/validation/`. Press
-**Ctrl+C once** during mapping or scoring to save a partial report.
+![FR1 Teddy from above as the RGB map and semantic regions build up side by side](docs/assets/fr1-teddy-regions.gif)
 
-## Use your own ROS 2 camera
+Replay all 1,419 RGB frames with `./run.sh --sequence fr1-teddy`.
 
-Use rectified 640 × 480 RGB. You can also provide [camera intrinsics,
-aligned depth or both](docs/inputs.md#ros-2-and-camera-input).
-With both, the pipeline skips UniDepthV2 and TensorRT.
+## First-person clips
+
+Follow the estimated camera path through each final map. Both panels show
+the same view, with RGB on the left and semantic regions on the right.
+
+![TUM FR1 Desk with monitors and a game controller in RGB and semantic colors](docs/assets/fr1-desk-first-person.gif)
+
+![TUM FR1 Plant with a potted plant in RGB and semantic colors](docs/assets/fr1-plant-first-person.gif)
+
+![TUM FR3 Office with a globe and desk in RGB and semantic colors](docs/assets/fr3-office-first-person.gif)
+
+## ROS 2 camera
+
+Use rectified 640 × 480 RGB. [Intrinsics and aligned depth](docs/inputs.md#ros-2-and-camera-input)
+are optional. Supplying both skips FoundationGeo. Sensor depth disables semantic regions.
 
 ```bash
 ./run.sh --rgb-topic /camera/color/image_rect_color \
@@ -91,12 +78,18 @@ With both, the pipeline skips UniDepthV2 and TensorRT.
   --depth-topic /camera/aligned_depth_to_color/image_raw
 ```
 
-[Other datasets](docs/inputs.md#datasets) ·
-[Export and evaluation](docs/splatslam-evaluation.md) ·
-[Benchmarks and documentation](docs/README.md) ·
-[License](LICENSE)
+<p align="center">
+  <a href="docs/inputs.md">Datasets</a> ·
+  <a href="docs/inputs.md#depth-scale">Depth calibration</a> ·
+  <a href="docs/README.md">Guides</a> ·
+  <a href=".github/CONTRIBUTING.md">Contributing</a> ·
+  <a href="LICENSE">License</a>
+</p>
 
 ## Citation
+
+This project extends [Alessandro Potenza’s SplatSLAM](https://github.com/alepot55/SplatSLAM)
+and uses [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) for monocular geometry.
 
 ### [SplatSLAM](https://github.com/alepot55/SplatSLAM)
 
@@ -110,17 +103,15 @@ With both, the pipeline skips UniDepthV2 and TensorRT.
 }
 ```
 
-### [UniDepthV2](https://arxiv.org/abs/2502.20110)
+### [FoundationGeo](https://github.com/mx-liu6/FoundationGeo)
 
 ```bibtex
-@misc{piccinelli2025unidepthv2,
-  title         = {{UniDepthV2}: Universal Monocular Metric Depth Estimation Made Simpler},
-  author        = {Piccinelli, Luigi and Sakaridis, Christos and Yang, Yung-Hsu and
-                   Segu, Mattia and Li, Siyuan and Abbeloos, Wim and Van Gool, Luc},
-  year          = {2025},
-  eprint        = {2502.20110},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.CV},
-  url           = {https://arxiv.org/abs/2502.20110}
+@inproceedings{liu2026foundationgeo,
+  title={FoundationGeo: Learning Spatial Pixel-Wise Fields for Monocular Metric Geometry},
+  author={Liu, Muxin and Lyu, Xiaoyang and Ren, Tianhe and Dai, Peng and Wu, Xiaoshan and Zhang, Zhiyue and Zhang, Jiaqi and Lin, Jiehong and Shi, Shaoshuai and Qi, Xiaojuan},
+  booktitle={European Conference on Computer Vision},
+  pages={353--371},
+  year={2026},
+  organization={Springer}
 }
 ```

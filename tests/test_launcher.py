@@ -298,16 +298,38 @@ esac
                 root = Path(directory)
                 checkout(root)
                 (root / "complete").touch()
-                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend)
+                env = dict(
+                    os.environ, PATH=f"{root}:{os.environ['PATH']}", EXPECTED_BACKEND=backend
+                )
                 subprocess.run(
-                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend, "--semantics"],
-                    cwd=root, env=env, check=True, capture_output=True, timeout=8,
+                    ["./run.sh", "--headless", "--no-ros", "--depth-backend", backend],
+                    cwd=root,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    timeout=8,
                 )
                 self.assertTrue((root / "FoundationGeo/foundationgeo/model/v1.py").is_file())
                 self.assertIn(f"--target {backend}", (root / "builds").read_text())
                 args = (root / "mapper-args").read_text().split()
                 self.assertIn(f"DEPTH_BACKEND={backend}", args)
                 self.assertIn("--semantics", args)
+                subprocess.run(
+                    [
+                        "./run.sh",
+                        "--headless",
+                        "--no-ros",
+                        "--depth-backend",
+                        backend,
+                        "--no-semantics",
+                    ],
+                    cwd=root,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    timeout=8,
+                )
+                self.assertNotIn("--semantics", (root / "mapper-args").read_text().split())
 
     def test_orb_step_limit_and_sparse_selection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -315,24 +337,32 @@ esac
             checkout(root)
             (root / "complete").touch()
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
-            cmd = ["./run.sh", "--headless", "--no-ros", "--motion-prior", "orb-pnp"]
+            cmd = ["./run.sh", "--headless", "--no-ros"]
             for extra, steps, stride in (
                 ([], 60, 1),
-                (["--motion-prior", "orb-xfeat"], 60, 1),
+                (["--motion-prior", "orb-pnp"], 60, 1),
+                (["--motion-prior", "none"], 100, 1),
                 (["--tracking-steps", "20", "--stride", "8"], 20, 8),
             ):
                 subprocess.run(
                     cmd + extra, cwd=root, env=env, check=True, capture_output=True, timeout=8
                 )
                 args = (root / "mapper-args").read_text().split()
+                expected_prior = extra[1] if "--motion-prior" in extra else "orb-xfeat"
+                self.assertEqual(args[args.index("--motion-prior") + 1], expected_prior)
                 for flag, expected in (("--tracking-steps", steps), ("--stride", stride)):
                     self.assertEqual(args[args.index(flag) + 1], str(expected))
             self.assertNotIn("--revisit", args)
-            invalid = subprocess.run(cmd + ["--revisit"], cwd=root, env=env, capture_output=True)
+            invalid = subprocess.run(
+                cmd + ["--motion-prior", "orb-pnp", "--revisit"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+            )
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn(b"orb-xfeat", invalid.stderr)
             subprocess.run(
-                cmd + ["--motion-prior", "orb-xfeat", "--revisit"],
+                cmd + ["--revisit"],
                 cwd=root,
                 env=env,
                 check=True,
@@ -366,7 +396,12 @@ esac
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, terminal)
         no_display = ["--fresh-build", "--sequence", "fr1-desk", "--no-ros"]
-        for options, interrupt in (([], False), ([], True), (no_display, True), (["--headless"], False)):
+        for options, interrupt in (
+            ([], False),
+            ([], True),
+            (no_display, True),
+            (["--headless"], False),
+        ):
             with (
                 self.subTest(options=options, interrupt=interrupt),
                 tempfile.TemporaryDirectory() as directory,
@@ -434,7 +469,9 @@ esac
                 self.assertEqual((bundle / "audit.json").read_text().strip(), "{}")
                 self.assertNotIn("{}", log)
                 builds = (root / "builds").read_text().splitlines()
-                self.assertEqual(["--pull --no-cache" in b for b in builds], ["--fresh-build" in options] * 2)
+                self.assertEqual(
+                    ["--pull --no-cache" in b for b in builds], ["--fresh-build" in options] * 2
+                )
                 arch = env.get("TORCH_CUDA_ARCH_LIST", "8.6")
                 self.assertIn(f"TORCH_CUDA_ARCH_LIST={arch} ", builds[1])
                 for expected in (

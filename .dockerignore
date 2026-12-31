@@ -14,10 +14,9 @@
 data
 output
 .cache
-assets
 .ruff_cache
 .pytest_cache
 docs
 tests
-tools
+scripts
 evaluation

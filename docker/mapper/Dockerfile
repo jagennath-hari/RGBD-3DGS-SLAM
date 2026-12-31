@@ -58,6 +58,7 @@ COPY --from=xfeat /weights /opt/xfeat/weights
 COPY --from=xfeat /LICENSE /opt/xfeat/
 WORKDIR /opt/experiment
 COPY src/mapper/*.py src/shared/*.py ./
+COPY src/mapper/semantics/*.py ./semantics/
 ARG SPLATSLAM_REVISION=unknown
 ENV SPLATSLAM_REVISION=${SPLATSLAM_REVISION} HOME=/tmp/home XDG_CACHE_HOME=/cache TORCH_HOME=/cache/torch \
     OMP_NUM_THREADS=4 NVIDIA_DRIVER_CAPABILITIES=compute,utility

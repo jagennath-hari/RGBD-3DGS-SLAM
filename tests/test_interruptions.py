@@ -165,7 +165,9 @@ class InterruptedEvaluationTest(unittest.TestCase):
             patch.dict(sys.modules, {"torch": torch}),
             patch.object(export, "export", fake_export),
             patch.dict(
-                os.environ, SPLATSLAM_EVALUATION_DIR=str(target), SPLATSLAM_DATA_DIR=str(self.folder)
+                os.environ,
+                SPLATSLAM_EVALUATION_DIR=str(target),
+                SPLATSLAM_DATA_DIR=str(self.folder),
             ),
             patch.object(sys, "argv", ["evaluate.py", str(self.folder), "--all"]),
             patch.object(sys, "stdout", io.StringIO()),

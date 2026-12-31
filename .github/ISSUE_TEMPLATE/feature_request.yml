@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a new capability or workflow improvement.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your use case and where the current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give an example of the desired behavior and any constraints such as GPU memory or latency.
+    validations:
+      required: true

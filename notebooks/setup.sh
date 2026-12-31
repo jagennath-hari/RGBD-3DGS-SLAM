@@ -4,6 +4,7 @@ set -euo pipefail
 base=$(realpath "${1:?Pass a writable scratch directory}")
 cd "$(dirname "$0")/.."
 unset PYTHONHOME PYTHONPATH VIRTUAL_ENV
+export PYTHONDONTWRITEBYTECODE=1
 export UV_PYTHON_INSTALL_DIR="$base/python" UV_CACHE_DIR="$base/uv" UV_HTTP_TIMEOUT=600
 export CUDA_HOME="$base/cuda" TORCH_EXTENSIONS_DIR="$base/extensions" MAX_JOBS=2
 export PATH="$base/bootstrap/bin:$CUDA_HOME/bin:$PATH"
@@ -60,10 +61,25 @@ echo 'Installing SplatSLAM and PyTorch for CUDA 11.8 ...'
 mapper="$base/mapper/bin/python"
 "$uv" pip install --python "$mapper" --no-deps -r docker/mapper/requirements.lock \
     "$wheel/cu118/torch-2.1.2%2Bcu118-$suffix" "$wheel/cu118/torchvision-0.16.2%2Bcu118-$suffix"
-echo 'Installing UniDepthV2 and PyTorch for CUDA 12.1 ...'
+echo 'Installing FoundationGeo and PyTorch for CUDA 12.1 ...'
 camera="$base/camera/bin/python"
-"$uv" pip install --python "$camera" -r docker/camera/requirements-unidepth.txt onnx==1.17.0 \
+"$uv" pip install --python "$camera" -r docker/camera/requirements.txt onnx==1.17.0 \
     "$wheel/cu121/torch-2.4.1%2Bcu121-$suffix" "$wheel/cu121/torchvision-0.19.1%2Bcu121-$suffix"
+# Use the same geometry utilities and matching code as the two Docker images.
+mkdir -p "$base/geometry"
+download https://codeload.github.com/EasternJournalist/utils3d/tar.gz/c5daf6f6c244d251f252102d09e9b7bcef791a38 geometry.tgz \
+    3ab4bad5f0e97d0534d2251f9958d0a76f698426c38026389c64bd01501e5bf8
+tar -xzf "$base/geometry.tgz" -C "$base/geometry" --strip-components=1 --wildcards '*/utils3d' '*/LICENSE'
+PYTHONPATH="$PWD/FoundationGeo:$base/geometry" "$camera" -c 'from foundationgeo.model.v1 import FoundationGeo'
+
+echo 'Preparing XFeat and LighterGlue ...'
+xfeat=e92685f57f8318b18725c5c8c0bd28c7fe188d9a
+if [[ ! -d "$base/xfeat/.git" ]]; then git init -q "$base/xfeat"; fi
+if [[ $(git -C "$base/xfeat" rev-parse --verify HEAD 2>/dev/null || true) != "$xfeat" ]]; then
+    git -C "$base/xfeat" fetch -q --depth=1 https://github.com/verlab/accelerated_features.git "$xfeat"
+    git -C "$base/xfeat" checkout -q --detach "$xfeat"
+fi
+
 echo 'Installing TensorRT ...'
 "$uv" pip install --python "$camera" --only-binary=:all: --no-deps --extra-index-url https://pypi.nvidia.com \
     tensorrt-cu12-bindings==10.13.3.9 tensorrt-cu12-libs==10.13.3.9

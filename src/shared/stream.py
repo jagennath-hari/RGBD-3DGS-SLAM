@@ -90,7 +90,7 @@ def read_frame(pipe, *, semantics=False):
     packet = stamp, rgb, depth, peak, used, intrinsics, elapsed
     if semantics:
         raw = take(int(np.prod(FEATURE_SHAPE)) * 2)
-        grid = np.frombuffer(raw, np.float16).reshape(FEATURE_SHAPE)
+        grid = np.frombuffer(raw, np.float16).reshape(FEATURE_SHAPE).copy()
         if not np.isfinite(grid).all():
             raise ValueError("Nonfinite semantic feature grid")
         return (*packet, grid)

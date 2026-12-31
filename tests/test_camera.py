@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/camera"))
 import predict
-from tools.benchmark_foundation import compare
+from scripts.benchmark_foundation import compare
 from stream import (
     HEADER,
     HEIGHT,
@@ -116,8 +116,13 @@ class InterruptTests(unittest.TestCase):
         measured = np.full((HEIGHT, WIDTH), 1.25, np.float32)
         stream = iter((float(i), image, measured) for i in range(7))
         camera = MagicMock(live=True, info_topic=None, depth_topic="/depth")
-        args = MagicMock(backend="foundationgeo-trt", semantics=False, intrinsics=None,
-                         fixed_camera=True, frames=None)
+        args = MagicMock(
+            backend="foundationgeo-trt",
+            semantics=False,
+            intrinsics=None,
+            fixed_camera=True,
+            frames=None,
+        )
         model, torch = MagicMock(), MagicMock()
         torch.cuda.mem_get_info.return_value = (10, 30)
         k = torch.stack.return_value.mean.return_value
@@ -234,9 +239,7 @@ class InterruptTests(unittest.TestCase):
             ):
                 predict.main(pipe)
         self.assertEqual(pipe.getvalue(), b"")
-        self.assertEqual(
-            output.getvalue(), "--depth-scale 1.300 from 3 images, 1.200 to 1.400\n"
-        )
+        self.assertEqual(output.getvalue(), "--depth-scale 1.300 from 3 images, 1.200 to 1.400\n")
 
     def test_check_and_live_use_existing_signal_handlers(self):
         for args, topic in ((["--check"], ""), ([], "/camera/image")):

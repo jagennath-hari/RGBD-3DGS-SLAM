@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from src.mapper.regions import RegionMap, components, project_visible
+from src.mapper.semantics.regions import RegionMap, components, project_visible
 from src.shared.stream import FEATURE_SHAPE, HEIGHT, WIDTH, finish, read_frame, write_frame
 
 
@@ -120,13 +120,13 @@ class RegionTests(unittest.TestCase):
         memory = RegionMap(4)
         groups = np.zeros(4, int)
         for _ in range(4):
-            memory.associate(rows, groups, np.array([[1., 0., 0.]]))
-        for feature in ([0., 1., 0.], [0., 0., 1.], [0., 1., 0.]):
+            memory.associate(rows, groups, np.array([[1.0, 0.0, 0.0]]))
+        for feature in ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]):
             memory.associate(rows, groups, np.array([feature]))
         np.testing.assert_array_equal(memory.support, 4)
         challenger = memory.alternative[0]
         for _ in range(5):
-            memory.associate(rows, groups, np.array([[0., 1., 0.]]))
+            memory.associate(rows, groups, np.array([[0.0, 1.0, 0.0]]))
         np.testing.assert_array_equal(memory.ids, challenger)
         np.testing.assert_array_equal(memory.alternative, 0)
         self.assertGreater(memory.support.min(), 1)

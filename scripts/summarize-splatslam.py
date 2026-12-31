@@ -10,7 +10,11 @@ def summarize(run):
     result = json.loads(report.read_text())
     samples = run.parent / "peak-device-mib.txt"
     # Notebook runs sample GPU memory in the mapping loop only.
-    peak = samples.read_text().strip() if samples.exists() else round(result["sampled_device_peak_mib"])
+    peak = (
+        samples.read_text().strip()
+        if samples.exists()
+        else round(result["sampled_device_peak_mib"])
+    )
     interrupted = result.get("interrupted", False)
     status = "Interrupted" if interrupted else "Completed"
     if result.get("evaluation_interrupted"):

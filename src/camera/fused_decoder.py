@@ -77,7 +77,9 @@ def _compile(device):
 
     nvrtc = ct.CDLL(str(Path(lib.__file__).with_name("libnvrtc.so.12")))
     program = ct.c_void_p()
-    _check(nvrtc.nvrtcCreateProgram(ct.byref(program), _SOURCE, b"decoder.cu", 0, None, None), "create")
+    _check(
+        nvrtc.nvrtcCreateProgram(ct.byref(program), _SOURCE, b"decoder.cu", 0, None, None), "create"
+    )
     try:
         arch = b"--gpu-architecture=compute_%d%d" % torch.cuda.get_device_capability(device)
         if nvrtc.nvrtcCompileProgram(program, 1, (ct.c_char_p * 1)(arch)):
@@ -113,9 +115,14 @@ def _launch(x, uv=None):
     driver, prepare, activate = _kernels(x.device)
     _, c, h, w = x.shape
     if uv is not None:
-        if ((c, h, w) != (64, 280, 368) or x.dtype != torch.float16
-                or uv.shape != (1, 2, 561, 748) or uv.dtype != torch.float32
-                or uv.device != x.device or not uv.is_contiguous()):
+        if (
+            (c, h, w) != (64, 280, 368)
+            or x.dtype != torch.float16
+            or uv.shape != (1, 2, 561, 748)
+            or uv.dtype != torch.float32
+            or uv.device != x.device
+            or not uv.is_contiguous()
+        ):
             raise ValueError("Unexpected FoundationGeo upsampling inputs")
         output = x.new_empty((1, 66, 563, 750))
         args = [ct.c_void_p(t.data_ptr()) for t in (x, uv, output)]
@@ -130,15 +137,24 @@ def _launch(x, uv=None):
     pointers = (ct.c_void_p * len(args))(*(ct.addressof(a) for a in args))
     with torch.cuda.device(x.device):
         stream = ct.c_void_p(torch.cuda.current_stream().cuda_stream)
-        _check(driver.cuLaunchKernel(kernel, (width + 255) // 256, height, c, 256, 1, 1, 0,
-                                     stream, pointers, None), "launch")
+        _check(
+            driver.cuLaunchKernel(
+                kernel, (width + 255) // 256, height, c, 256, 1, 1, 0, stream, pointers, None
+            ),
+            "launch",
+        )
     return output
 
 
 def _validate_conv(conv):
-    if not (isinstance(conv, nn.Conv2d) and conv.padding_mode == "replicate"
-            and conv.padding == (1, 1) and conv.kernel_size == (3, 3) and conv.groups == 1
-            and conv.stride == conv.dilation == (1, 1)):
+    if not (
+        isinstance(conv, nn.Conv2d)
+        and conv.padding_mode == "replicate"
+        and conv.padding == (1, 1)
+        and conv.kernel_size == (3, 3)
+        and conv.groups == 1
+        and conv.stride == conv.dilation == (1, 1)
+    ):
         raise ValueError("Expected a replicate-padded 3x3 convolution")
 
 
@@ -146,8 +162,12 @@ class _Decoder:
     def __init__(self, head):
         from foundationgeo.model.v1 import normalized_view_plane_uv
 
-        if (head.training or len(head.output_block) != 4 or len(head.projects) != 4
-                or len(head.upsample_blocks) != 3):
+        if (
+            head.training
+            or len(head.output_block) != 4
+            or len(head.projects) != 4
+            or len(head.upsample_blocks) != 3
+        ):
             raise ValueError("Expected the evaluation head of FoundationGeo v1.1")
         device = next(head.parameters()).device
         _kernels(device)
@@ -157,22 +177,34 @@ class _Decoder:
             upsample, *residuals = stage
             for block in residuals:
                 layers = block.layers
-                if (len(layers) != 6 or not isinstance(block.skip_connection, nn.Identity)
-                        or not all(isinstance(layers[i], nn.ReLU) for i in (1, 4))):
+                if (
+                    len(layers) != 6
+                    or not isinstance(block.skip_connection, nn.Identity)
+                    or not all(isinstance(layers[i], nn.ReLU) for i in (1, 4))
+                ):
                     raise ValueError("Unexpected residual block")
                 for i in (2, 5):
                     _validate_conv(layers[i])
             self.stages.append((upsample, [b.layers for b in residuals]))
-        self.uv = normalized_view_plane_uv(width=748, height=561, aspect_ratio=748 / 561,
-                                           dtype=torch.float32, device=device).permute(2, 0, 1)[None].contiguous()
+        self.uv = (
+            normalized_view_plane_uv(
+                width=748, height=561, aspect_ratio=748 / 561, dtype=torch.float32, device=device
+            )
+            .permute(2, 0, 1)[None]
+            .contiguous()
+        )
         self.coordinates = normalized_view_plane_uv
         self.pairs = []
         for idx in (0, 2):
-            a, b = head.output_block[idx], head.output_block[idx+1]
+            a, b = head.output_block[idx], head.output_block[idx + 1]
             for branch in (a, b):
                 _validate_conv(branch[0])
-                if (len(branch) != 3 or branch[0].weight.shape[:2] != (32, 66)
-                        or not isinstance(branch[1], nn.ReLU) or branch[2].kernel_size != (1, 1)):
+                if (
+                    len(branch) != 3
+                    or branch[0].weight.shape[:2] != (32, 66)
+                    or not isinstance(branch[1], nn.ReLU)
+                    or branch[2].kernel_size != (1, 1)
+                ):
                     raise ValueError("Unexpected decoder output branch")
             weight = torch.cat([a[0].weight, b[0].weight]).half()
             bias = torch.cat([a[0].bias, b[0].bias]).half()
@@ -180,25 +212,34 @@ class _Decoder:
 
     def __call__(self, hidden_states, image):
         if image.shape[-2:] != (561, 748) or image.shape[0] != 1 or len(hidden_states) != 4:
-            raise ValueError("Fused FoundationGeo requires a single 561x748 image and four feature taps")
-        parts = [project(tap.transpose(1, 2).unflatten(2, (35, 46)).contiguous())
-                 for project, (tap, _) in zip(self.projects, hidden_states)]
+            raise ValueError(
+                "Fused FoundationGeo requires a single 561x748 image and four feature taps"
+            )
+        parts = [
+            project(tap.transpose(1, 2).unflatten(2, (35, 46)).contiguous())
+            for project, (tap, _) in zip(self.projects, hidden_states)
+        ]
         x = torch.stack(parts, dim=1).sum(dim=1)
         for upsample, residuals in self.stages:
             h, w = x.shape[-2:]
-            uv = self.coordinates(width=w, height=h, aspect_ratio=748 / 561, dtype=x.dtype, device=x.device)
+            uv = self.coordinates(
+                width=w, height=h, aspect_ratio=748 / 561, dtype=x.dtype, device=x.device
+            )
             x = upsample(torch.cat([x, uv.permute(2, 0, 1)[None]], dim=1))
             for layers in residuals:
                 skip = x
                 for i in (0, 3):
-                    conv = layers[i+2]
+                    conv = layers[i + 2]
                     x = F.conv2d(_launch(layers[i](x)), conv.weight, conv.bias)
                 x = x + skip
         padded = _launch(x, self.uv)
         outputs = []
         for weight, bias, tails in self.pairs:
             pair = F.conv2d(padded, weight, bias).relu_()
-            outputs.extend(F.conv2d(part, tail.weight, tail.bias) for part, tail in zip(pair.chunk(2, 1), tails))
+            outputs.extend(
+                F.conv2d(part, tail.weight, tail.bias)
+                for part, tail in zip(pair.chunk(2, 1), tails)
+            )
             del pair
         return outputs
 

@@ -73,8 +73,11 @@ class LiveViewer:
             with log.open("w") as stream:
                 self.process = subprocess.Popen(
                     [scratch / "viewer/bin/python", "-I", "-u", Path(__file__).resolve(), bundle],
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stream,
-                    text=True, start_new_session=True,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=stream,
+                    text=True,
+                    start_new_session=True,
                     env=dict(os.environ, OPENBLAS_NUM_THREADS="1", PYTHONNOUSERSITE="1"),
                 )
             # Bound the external sharing handshake, which can otherwise stall replay.

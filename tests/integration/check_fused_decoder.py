@@ -33,8 +33,14 @@ class DecoderChecks(unittest.TestCase):
     @torch.inference_mode()
     def test_capture_and_feature_hook(self):
         torch.manual_seed(42)
-        head = Head(num_features=4, dim_in=1024, dim_out=[3, 1, 1, 2],
-                    dim_upsample=[256, 128, 64], dim_times_res_block_hidden=2, num_res_blocks=2)
+        head = Head(
+            num_features=4,
+            dim_in=1024,
+            dim_out=[3, 1, 1, 2],
+            dim_upsample=[256, 128, 64],
+            dim_times_res_block_hidden=2,
+            num_res_blocks=2,
+        )
         head.eval().cuda()
         image = torch.zeros((1, 3, 561, 748), device="cuda")
         taps = [(torch.randn(1, 1610, 1024, device="cuda"), None) for _ in range(4)]

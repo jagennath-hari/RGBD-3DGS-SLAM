@@ -30,14 +30,14 @@ class GraphChecks(unittest.TestCase):
         pca(changed)
         torch.testing.assert_close(pca.basis, basis)
         torch.testing.assert_close(pca(taps), initial)
-        torch.testing.assert_close(initial.float().norm(dim=-1), torch.ones(1, 200, device="cuda"),
-                                   rtol=0, atol=.001)
+        torch.testing.assert_close(
+            initial.float().norm(dim=-1), torch.ones(1, 200, device="cuda"), rtol=0, atol=0.001
+        )
 
     @torch.inference_mode()
     def test_features_preserve_depth_and_replay(self):
         selection = SimpleNamespace(check=False, start=0, stride=17)
-        frames = [torch.from_numpy(rgb).permute(2, 0, 1)
-                  for _, rgb in islice(images(selection), 2)]
+        frames = [torch.from_numpy(rgb).permute(2, 0, 1) for _, rgb in islice(images(selection), 2)]
         plain = GeometryCamera("foundationgeo-trt", semantics=False, decoder="trt")
         reference = [plain.infer(frame) for frame in frames]
         camera = GeometryCamera("foundationgeo-trt", semantics=True, decoder="trt")
@@ -54,8 +54,7 @@ class GraphChecks(unittest.TestCase):
     def test_calibration_changes_and_output_lifetime(self):
         camera = GeometryCamera("foundationgeo-trt", semantics=False, decoder="trt")
         selection = SimpleNamespace(check=False, start=0, stride=17)
-        frames = [torch.from_numpy(rgb).permute(2, 0, 1)
-                  for _, rgb in islice(images(selection), 3)]
+        frames = [torch.from_numpy(rgb).permute(2, 0, 1) for _, rgb in islice(images(selection), 3)]
         self.assertEqual(len(frames), 3)
         first = camera.infer(frames[0])
         self.assertEqual(set(first), {"depth", "intrinsics"})
