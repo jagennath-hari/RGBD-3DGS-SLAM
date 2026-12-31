@@ -7,6 +7,8 @@ and refines recent camera poses together with the map.
 | Task | Guide |
 | --- | --- |
 | Run a fresh checkout or stop early | [Validation and troubleshooting](splatslam-validation.md) |
+| Browse RGB and semantic clips for all 18 sequences | [Reconstruction gallery](gallery.md) |
+| Compare Pioneer runs with and without wheels | [Wheel fusion](inputs.md#wheel-odometry) and [paired metrics](full-frame.md#pioneer-with-and-without-wheel-odometry) |
 | Inspect the scene and camera path | [Browser viewer](splatslam-viewer.md) |
 | Use a ROS 2 camera or replay your own images | [Input formats and topics](inputs.md#datasets) |
 | Explore persistent feature regions | [Semantics](semantic-regions.md) |

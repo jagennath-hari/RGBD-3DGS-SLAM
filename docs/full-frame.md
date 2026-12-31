@@ -1,6 +1,6 @@
 # Full-frame reconstruction on TUM RGB-D
 
-[RGB only](#rgb-only) · [Wheel comparison](#pioneer-with-and-without-wheel-odometry) · [Commands](#run-the-same-settings)
+[Replay gallery](gallery.md) · [RGB only](#rgb-only) · [Wheel comparison](#pioneer-with-and-without-wheel-odometry) · [Commands](#run-the-same-settings)
 
 We processed all **33,725 RGB frames across 18 sequences** without wheel
 odometry. We reran the four Pioneer drives with wheel fusion,
@@ -89,6 +89,7 @@ Use dedicated hardware to measure end-to-end speed and total GPU memory.
 
 ## Pioneer with and without wheel odometry
 
+[Compare the clips](gallery.md#pioneer) at the same frame numbers.
 Each metric reads **RGB only → RGB with wheels**. Both runs used the
 same images, depth predictions and estimated intrinsics. The median here
 covers only the four Pioneer drives. Both settings scored 8,658 matched
@@ -139,24 +140,26 @@ correction, semantic regions and a cap of 60,000 Gaussians. Revisit
 correction, the viewer and ROS publishing were off. The mapper used seed 42,
 10 updates per keyframe and one per regular frame after initialization.
 
-From the repository root, run the [reconstruction options](reconstruction.md#pose-refinement-and-region-ids)
-on any [supported sequence](inputs.md#datasets). The normal launcher
+Use a checkout of the [measured revision](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/tree/d9af0d241a115cd09ca859a5962125beee678e5d)
+or a later build with these [reconstruction options](reconstruction.md#pose-refinement-and-region-ids).
+For the RGB-only run, substitute any [supported sequence](inputs.md#datasets). The normal launcher
 runs FoundationGeo during replay. The benchmark cached its outputs so
 each pair used exactly the same predictions.
 
 ```bash
 SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
-  ./run.sh --headless --no-ros --sequence fr2-pioneer-slam
+  ./run.sh --headless --no-ros --sequence fr2-pioneer-360
 ```
 
 This runs without wheels even if a wheel file exists. To repeat the
-same drive with wheels, extract `/pose` from the matching ROS bag using
-the [wheel converter](../scripts/bag_wheels.py) with `rosbags` installed.
+same drive with wheels, download the [Pioneer 360 ROS bag](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_360.bag)
+and extract `/pose` with the [wheel converter](../scripts/bag_wheels.py).
+Install `rosbags` in your Python environment first.
 
 ```bash
-python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_slam.bag wheels.txt
+python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_360.bag wheels.txt
 SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
-  ./run.sh --headless --no-ros --sequence fr2-pioneer-slam \
+  ./run.sh --headless --no-ros --sequence fr2-pioneer-360 \
   --wheels wheels.txt --wheel-fusion graph --wheel-offset 0.1,-0.04
 ```
 

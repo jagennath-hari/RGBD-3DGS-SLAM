@@ -138,6 +138,10 @@ can itself have scale error, so evaluate transfer on the target scene.
 
 ## Wheel odometry
 
+[Watch the four Pioneer drives](gallery.md#pioneer) or compare
+[tracking and map quality with and without wheels](full-frame.md#pioneer-with-and-without-wheel-odometry).
+The paired runs use estimated intrinsics and no depth scale correction.
+
 For a replay with a level, forward-facing camera, pass a synchronized file of
 wheel poses. The RGB-only demo still works without this file. For example, with
 the TUM Pioneer 360 ROS bag in the current directory, run
