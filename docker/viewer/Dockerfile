@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Viser's browser renders splats. Keep it independent of Nerfstudio's older Viser pin.
-FROM python:3.12-slim AS viewer-base
+FROM python:3.15-slim AS viewer-base
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --only-binary=:all: viser==1.1.1 scipy==1.15.3 && pip check
 
