@@ -188,7 +188,11 @@ grep -Fxq -- --wheel-offset=0.1,-0.04 "$DOCKER_LOG"
 [[ $(grep -Fc wheels.txt:ro "$DOCKER_LOG") == 1 ]]
 "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-fusion filter
 check_launcher_option --wheel-fusion filter
-for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb'; do
+if grep -Fxq -- --wheel-depth "$DOCKER_LOG"; then exit 1; fi
+"$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-depth
+grep -Fxq -- --wheel-depth "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-depth 2>/dev/null; then exit 1; fi
+for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb' '--motion-prior orb-pnp --wheel-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" "${options[@]}" 2>/dev/null; then exit 1; fi
 done

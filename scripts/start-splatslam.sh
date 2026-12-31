@@ -32,6 +32,7 @@ Usage: scripts/start-splatslam.sh [options]
                  (timestamp_s x_m y_m yaw_rad, needs orb-xfeat or orb-pnp)
   --wheel-offset X,Y  Camera position in the wheel base, in metres (default 0,0)
   --wheel-fusion MODE  graph (default), filter or scale
+  --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -84,6 +85,7 @@ revisit=()
 wheels=
 wheel_offset=0,0
 wheel_fusion=
+wheel_depth=()
 rotation=()
 seed_spacing=8
 refinements=()
@@ -131,6 +133,7 @@ while (($#)); do
         --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
         --revisit) revisit=(--revisit); shift ;;
+        --wheel-depth) wheel_depth=(--wheel-depth); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
         --build-only|--check|--calibrate-depth)
@@ -244,6 +247,8 @@ if [[ -n $wheels || -n $wheel_fusion || $wheel_offset != 0,0 ]]; then
     check_wheels "$wheels" "$wheel_offset"
     [[ $sequence != live && ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]] || fail 'Use --wheels with a replay and orb-xfeat or orb-pnp'
 fi
+((${#wheel_depth[@]} == 0)) || [[ -n $wheels && -z $depth_topic && ${prior[1]:-} == orb-xfeat ]] \
+    || fail 'Use --wheel-depth with --wheels, predicted depth and orb-xfeat'
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${revisit[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
 case "$profile" in
     splatslam-keyframes|splatslam-window|splatslam-rgbd)
@@ -387,7 +392,7 @@ fi
 map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
 if [[ -n $wheels ]]; then
     map_rgbd+=(-v "$(realpath -- "$wheels"):/wheels.txt:ro")
-    profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}")
+    profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}" "${wheel_depth[@]}")
 fi
 if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_LIVE_MAP=1 -v "$SPLATSLAM_LIVE_DIR:/live")

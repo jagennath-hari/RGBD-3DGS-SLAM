@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/mapper"))
 
-from wheels import WheelOdometry  # noqa: E402
+from wheels import WheelDepth, WheelOdometry  # noqa: E402
 
 OFFSET = (0.5, 0.1)
 
@@ -165,6 +165,55 @@ class WheelOdometryTests(unittest.TestCase):
             with tempfile.NamedTemporaryFile("w", suffix=".txt") as file:
                 np.savetxt(file.name, bad)
                 self.assertRaises(ValueError, WheelOdometry, file.name)
+
+
+class WheelDepthTests(unittest.TestCase):
+    """A camera driving at a wall, with predicted depth off by a factor that changes."""
+
+    K = (500.0, 500.0, 320.0, 240.0)
+
+    def drive(self, scales, *, missing=(), step=0.1):
+        wall = np.random.default_rng(0).uniform([-1, -1, 4], [1, 1, 6], (200, 3))
+        stamps = np.arange(0, len(scales), 0.1)
+        rows = np.column_stack((stamps, stamps * step, 0 * stamps, 0 * stamps))
+        file = io.StringIO()
+        np.savetxt(file, rows)
+        file.seek(0)
+        wheels = WheelOdometry(file)
+
+        def pixels(i):
+            points = wall - [0, 0, i * step]
+            return np.rint(points[:, :2] / points[:, 2:] * 500 + self.K[2:]), points[:, 2]
+
+        def matcher(old, new):
+            return (np.empty((0, 2)),) * 2 if new in missing else (pixels(old)[0], pixels(new)[0])
+
+        estimate = WheelDepth(wheels, matcher, 0.2)
+        result = []
+        for i, scale in enumerate(scales):
+            depth = np.zeros((480, 640), np.float32)
+            uv, z = pixels(i)
+            x, y = uv.astype(int).T
+            depth[y, x] = z / scale
+            # The fake images are only their index.
+            result.append(estimate.update(float(i), i, depth, self.K))
+        return np.array(result)
+
+    def test_scale_belongs_to_the_current_image(self):
+        scales = np.array([1.2] * 8 + [1.5] * 8)
+        result = self.drive(scales)
+        self.assertEqual(result[0], 1.0)
+        np.testing.assert_allclose(result[5:8], 1.2, rtol=0.05)
+        # The first image after the change already moves most of the way.
+        self.assertGreater(result[8], 1.38)
+        np.testing.assert_allclose(result[10:], 1.5, rtol=0.05)
+
+    def test_keeps_the_scale_without_matches_or_motion(self):
+        result = self.drive(np.full(9, 1.2), missing=(6,))
+        # Without a measurement the estimate fades slowly toward the level of the scene.
+        self.assertAlmostEqual(result[6], result[5], delta=0.03)
+        still = self.drive(np.full(9, 1.2), step=0.001)
+        np.testing.assert_array_equal(still, 1.0)
 
 
 if __name__ == "__main__":

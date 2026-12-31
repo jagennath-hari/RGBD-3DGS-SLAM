@@ -1,7 +1,10 @@
 """Fuse metric planar wheel odometry with camera-frame PnP measurements."""
 
+from collections import deque
+
 import numpy as np
 
+from orb_pnp import solve_motion
 from pose_graph import optimize, wheel_edges
 
 # OpenCV camera axes (right, down, forward) in a base with x forward and y left.
@@ -75,6 +78,10 @@ class WheelOdometry:
         pose[:3, 3] = turn @ [*self.offset, 0.0] + [x, y, 0.0]
         return pose
 
+    def gap(self, before, after):
+        """Whether odometry is missing somewhere between two timestamps."""
+        return bool(np.any((before < self.gaps) & (self.gaps <= after)))
+
     def keyframe_measurements(self):
         """Consume independent sensor chains. Never use a fused step as a second observation."""
         wheel, visual = self.wheel_chain, self.visual_chain
@@ -88,11 +95,7 @@ class WheelOdometry:
         before, previous = self.pose, self.stamp
         self.pose, self.stamp = self.camera(stamp), stamp
         self.source = None
-        if (
-            before is None
-            or self.pose is None
-            or np.any((previous < self.gaps) & (self.gaps <= stamp))
-        ):
+        if before is None or self.pose is None or self.gap(previous, stamp):
             self.wheel_chain = self.visual_chain = None
             self.scale = VisualScale()
             return delta
@@ -153,3 +156,70 @@ class WheelOdometry:
         # Anchor the previous camera. Reuse the same robust factors as loop closure.
         edges = wheel_edges(0, 1, wheel, visual, support=support)
         return optimize([np.eye(4), wheel], edges, iterations=4)[1]
+
+
+class WheelDepth:
+    """Metres per predicted unit for each image, measured on that image.
+
+    PnP from the current depth back to an earlier view gives their distance in the
+    units of the current depth. The wheels give it in metres. The ratio is the scale
+    of this image, so the correction does not lag behind the network.
+    """
+
+    BASELINE = 0.15  # metres. Shorter steps measure PnP noise rather than scale.
+    SPREAD, MEMORY = 0.2, 2.5  # size (log) and duration (s) of the deviations
+
+    def __init__(self, wheels, matcher, near_plane):
+        self.wheels, self.matcher, self.near_plane = wheels, matcher, near_plane
+        # Log scale: a constant level for this scene plus a deviation that fades.
+        self.state, self.covariance = np.zeros(2), np.diag([0.3**2, self.SPREAD**2])
+        self.stamp = None
+        self.views = deque()
+
+    def update(self, stamp, rgb, depth, intrinsics):
+        if self.stamp is not None:
+            keep = np.exp((self.stamp - stamp) / self.MEMORY)
+            self.state[1] *= keep
+            self.covariance *= np.outer([1, keep], [1, keep])
+            self.covariance[1, 1] += self.SPREAD**2 * (1 - keep**2)
+            if self.wheels.gap(self.stamp, stamp):
+                self.views.clear()
+        self.stamp = stamp
+        camera = self.wheels.camera(stamp)
+        if camera is None:
+            self.views.clear()
+            return np.exp(self.state.sum())
+        # Keep the latest view at least one baseline away, and everything after it.
+        distances = [np.linalg.norm(camera[:3, 3] - view[:3, 3]) for view, _ in self.views]
+        far = [i for i, distance in enumerate(distances) if distance >= self.BASELINE]
+        for _ in range(far[-1] if far else 0):
+            self.views.popleft()
+        if far:
+            length = self._length(self.views[0][1], rgb, depth, intrinsics)
+            self._observe(distances[far[-1]], length)
+        # A robot at rest would otherwise fill the memory with the same view.
+        if not distances or distances[-1] >= 0.03:
+            self.views.append((camera, rgb))
+        return np.exp(self.state.sum())
+
+    def _length(self, old_rgb, rgb, depth, intrinsics):
+        old, new = self.matcher(old_rgb, rgb)
+        x, y = np.rint(new).astype(int).T
+        z = depth[y, x]
+        valid = np.isfinite(z) & (z > self.near_plane)
+        fx, fy, cx, cy = intrinsics
+        rays = (new[valid] - [cx, cy]) / [fx, fy]
+        points = np.column_stack((rays * z[valid, None], z[valid]))
+        motion, _ = solve_motion(points, old[valid], intrinsics, fewest=40, ratio=0.1, trials=300)
+        return 0.0 if motion is None else np.linalg.norm(motion[:3, 3])
+
+    def _observe(self, distance, length):
+        if length < 0.02:
+            return
+        residual = np.log(distance / length) - self.state.sum()
+        if abs(residual) > 0.7:
+            return
+        noise = 0.05**2 + (0.016 / distance) ** 2
+        gain = self.covariance.sum(1) / (self.covariance.sum() + noise)
+        self.state += gain * residual
+        self.covariance -= np.outer(gain, self.covariance.sum(0))

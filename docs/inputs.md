@@ -167,7 +167,8 @@ measurements in place of the corresponding fused steps.
 
 For comparison, `--wheel-fusion scale` uses the original distance prior and
 `--wheel-fusion filter` blends translations while keeping the visual rotation.
-These settings affect the pose estimate only. Predicted depth stays unchanged.
+These settings affect the pose estimate only. To correct the depth as well, add
+[`--wheel-depth`](#depth-scale-from-the-wheels).
 All modes fall back to visual tracking across wheel sample gaps over 250 ms.
 They can use wheel motion alone when matches fail. Sustained slip, clock
 offsets and a tilted camera can still bias the result.
@@ -253,7 +254,58 @@ better than either. Mean error in displacement, in cm:
 | fr2-pioneer-slam3 | 83 | 24 | 31 |
 
 The 10 degrees and 20 cm were chosen on these four sequences. The depth itself is
-not rescaled. Wheels that slip pass their error on.
+not rescaled here. Wheels that slip pass their error on.
+
+### Depth scale from the wheels
+
+The scale of predicted depth changes along a drive. On the four Pioneer sequences the
+factor to the sensor goes from about 1.0 to 1.7. The wheels then correct the poses but not the depth, and the same
+wall lands in several places. `--wheel-depth` measures the scale of every image:
+
+```bash
+./run.sh --sequence fr2-pioneer-slam3 --wheels wheels.txt --wheel-offset 0.1,-0.04 \
+  --wheel-depth
+```
+
+It matches the new image to the latest view at least 15 cm away and solves PnP from
+the **new** depth. That gives the distance in the units of this image, the wheels give
+it in metres, and the ratio is the scale of this image, with no lag. A two-state
+Kalman filter separates the level of the scene from deviations that fade in 2.5 s. The
+depth is corrected before tracking and mapping. `wheel_depth_scale` in
+`trajectory.jsonl` records the factor.
+
+One frame in 8 on a T4 with FoundationGeo PyTorch, supplied intrinsics, no revisits or
+semantics, and up to 60 tracking steps. Mean and range across three seeds.
+
+Without `--depth-scale`:
+
+| Sequence | F1 at 10 cm (%), graph | F1, graph and `--wheel-depth` | ATE (cm), graph | ATE, graph and `--wheel-depth` |
+|---|---:|---:|---:|---:|
+| fr2-pioneer-360 | 41 (40 to 42) | 62 (59 to 66) | 11.0 (10.9 to 11.0) | 8.9 (8.6 to 9.0) |
+| fr2-pioneer-slam | 49 (45 to 54) | 69 (67 to 71) | 21.3 (20.5 to 22.2) | 12.4 (12.1 to 12.5) |
+| fr2-pioneer-slam2 | 36 (35 to 38) | 48 (46 to 51) | 28.6 (27.4 to 30.0) | 31.8 (30.2 to 32.6) |
+| fr2-pioneer-slam3 | 48 (44 to 49) | 77 (75 to 79) | 9.7 (8.8 to 10.3) | 9.2 (8.6 to 9.9) |
+| **Mean** | 43 | 64 | 17.7 | 15.6 |
+
+With `--depth-scale 1.199` in both:
+
+| Sequence | F1 at 10 cm (%), graph | F1, graph and `--wheel-depth` | ATE (cm), graph | ATE, graph and `--wheel-depth` |
+|---|---:|---:|---:|---:|
+| fr2-pioneer-360 | 61 (57 to 65) | 55 (54 to 58) | 9.7 (9.4 to 10.0) | 8.8 (8.5 to 9.2) |
+| fr2-pioneer-slam | 68 (66 to 72) | 75 (69 to 78) | 17.5 (16.4 to 18.5) | 11.6 (11.0 to 12.1) |
+| fr2-pioneer-slam2 | 47 (46 to 48) | 50 (49 to 51) | 30.4 (30.1 to 30.7) | 31.1 (30.6 to 31.7) |
+| fr2-pioneer-slam3 | 63 (61 to 67) | 73 (72 to 76) | 7.9 (7.8 to 8.0) | 9.5 (8.8 to 9.8) |
+| **Mean** | 60 | 64 | 16.4 | 15.2 |
+
+On average the calibrated factor is no longer needed. It still changes single drives.
+
+- With the calibrated factor, surface F1 on 360 drops in all three seeds.
+- ATE gets worse on SLAM2 in both tables, and on SLAM3 with the factor, in all three
+  seeds.
+- The 15 cm, the noise and the 2.5 s were chosen on these same four sequences, after a
+  first version that did worse on 360. No other drive has been tested.
+- It needs `orb-xfeat` and adds about 35 ms per frame on a T4. Without matches or
+  motion the estimate returns to the level of the scene.
 
 ## ROS 2 and camera input
 
