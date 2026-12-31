@@ -76,6 +76,14 @@ def parse_args(argv=None):
             "normalized",
             "fused",
             "fused-adam",
+            "viewcolor",
+            "ray",
+            "normal",
+            "uncertain",
+            "landmarks",
+            "jointdepth",
+            "transmit",
+            "dual",
         }
     )
     if unknown:
@@ -86,13 +94,18 @@ def parse_args(argv=None):
         args.motion_prior = "orb-xfeat"
     elif args.motion_prior == "none":
         args.motion_prior = None
-    if "anchors" in experiments and args.motion_prior not in ("orb-pnp", "orb-xfeat"):
-        parser.error("Anchor tracks require an ORB motion prior")
+    if {"uncertain", "fused"} <= experiments:
+        parser.error("Use normalized with uncertain. The fused loss uses uniform weights.")
+    if experiments & {"anchors", "landmarks", "jointdepth"} and args.motion_prior not in (
+        "orb-pnp",
+        "orb-xfeat",
+    ):
+        parser.error("Feature tracks require an ORB motion prior")
     if experiments & loop and not args.revisit:
         parser.error("Loop experiments and Gaussian deformation require --revisit")
     if "deform" in experiments and not experiments & refinement:
         parser.error("Gaussian deformation requires multiview or spatial depth refinement")
-    if experiments & refinement:
+    if experiments & (refinement | {"jointdepth"}):
         if args.motion_prior not in ("orb-pnp", "orb-xfeat"):
             parser.error("Depth refinement requires an ORB motion prior")
         if os.getenv("SPLATSLAM_DEPTH_TOPIC") or os.getenv("DEPTH_BACKEND") == "sensor":

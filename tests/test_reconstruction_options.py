@@ -36,6 +36,16 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertEqual(args.motion_prior, "orb-xfeat")
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
+    def test_surface_policy_dependencies(self):
+        args = self.parse("viewcolor,ray,normal,uncertain,jointdepth,transmit,dual")
+        self.assertTrue(args.local_ba)
+        self.parse("landmarks", backend="sensor")
+        for mode in ("uncertain,fused", "jointdepth"):
+            with self.subTest(mode=mode), self.assertRaises(SystemExit):
+                self.parse(mode, backend="sensor")
+        with self.assertRaises(SystemExit):
+            self.parse("landmarks", "--motion-prior", "last")
+
     def test_reject_incomplete_experiments(self):
         for name in ("register", "confidence", "overlap", "spatial,deform"):
             with self.subTest(name=name), self.assertRaises(SystemExit):

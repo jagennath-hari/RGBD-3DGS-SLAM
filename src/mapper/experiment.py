@@ -53,9 +53,12 @@ def evaluate_depth(outputs, batch, run):
 def save_map(mapper, entry, run, pose):
     # Publish each completed update atomically so a reader never sees a partial map.
     temporary = run / "map.tmp"
+    state = mapper.model.state_dict()
+    geometry = state.pop("geometry_logits", None)
     torch.save(
         {
-            "model": mapper.model.state_dict(),
+            "model": state,
+            **({"geometry_logits": geometry} if geometry is not None else {}),
             **({"regions": mapper.region_state()} if hasattr(mapper, "regions") else {}),
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
@@ -71,6 +74,8 @@ def save_map(mapper, entry, run, pose):
 def evaluate(mapper, camera, batch, run):
     state = torch.load(run / "map.pt", map_location="cpu", weights_only=True)
     model = mapper.model
+    if "geometry_logits" in state:
+        state["model"]["geometry_logits"] = state["geometry_logits"]
     model.load_state_dict(state["model"])
     model.step_cb(state["step"] - 1)
     outputs = model.eval()(camera)
@@ -222,6 +227,11 @@ def train(args, run, report, output):
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
+    display = None
+    if "viewcolor" in report.get("experiments", ()):
+        from live_map import DisplayExposure
+
+        display = DisplayExposure()
     preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
@@ -286,6 +296,8 @@ def train(args, run, report, output):
                     batch["depth_image"][..., 0],
                 )
                 region_ms = (time.perf_counter() - begin_regions) * 1000
+            if display is not None:
+                display.update(entry)
             if places:
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
             if experiments:
@@ -338,6 +350,7 @@ def train(args, run, report, output):
                         total_frames,
                         (i + 1) / (time.perf_counter() - start),
                         tracker.near_plane,
+                        display=display,
                         preview=preview,
                         preview_splats=preview_splats,
                         region_ids=mapper.surface_ids if args.semantics else None,
@@ -369,6 +382,8 @@ def train(args, run, report, output):
         gaussians=mapper.model.num_points,
         mapping_seconds=time.perf_counter() - start,
     )
+    if display is not None:
+        report["display_exposure"] = display.orbit
     if keyframe_mode:
         report["keyframes"] = mapper.keyframes
     if args.semantics:

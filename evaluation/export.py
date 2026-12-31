@@ -169,6 +169,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     for key in (
         "experiments",
         "experiment_counts",
+        "display_exposure",
         "depth_scale",
         "depth_token_budget",
         "revisit",

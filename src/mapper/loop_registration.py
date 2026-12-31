@@ -15,6 +15,8 @@ class _Submap:
     @torch.no_grad()
     def __init__(self, model, mask, pose, view, batch, near):
         fields = ("means", "quats", "scales", "opacities", "features_dc", "features_rest")
+        if hasattr(model, "geometry_logits"):
+            fields += ("geometry_logits",)
         subset = SimpleNamespace(
             **{name: getattr(model, name)[mask] for name in fields},
             step=model.step,
