@@ -5,7 +5,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --only-binary=:all: viser==1.1.1 scipy==1.15.3 && pip check
 
 # Compile the browser client separately so the runtime has no Node dependencies.
-FROM node:24-slim AS viewer-client
+FROM node:26-slim AS viewer-client
 COPY --from=viewer-base /usr/local/lib/python3.12/site-packages/viser /viser
 WORKDIR /viser/client
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
