@@ -64,11 +64,20 @@ See the [FoundationGeo calibration experiment](depth-scale-lab.md) for saved
 profiles, the TensorRT encoder, wheel odometry and independent A6000 runs.
 
 A depth model can be consistent and still be too short or too long. FoundationGeo
-reads about 20% short on the Freiburg 1 camera, and the error barely changes
-between sequences of the same camera. One factor per camera is then enough. Record
-a few seconds with a depth sensor next to the RGB camera, in the TUM layout with
-`depth/` and `depth.txt` (16-bit PNG, 5,000 units per metre, registered to RGB),
-and measure it once:
+reads about 20% short on the Freiburg 1 camera, and one factor fixes most of it. How
+far that factor carries depends on the scene. Median of sensor over predicted depth,
+on frames spread along each sequence:
+
+| Camera | Factor by sequence |
+|---|---|
+| Freiburg 1 | 360 1.21, room 1.23, desk 1.24, desk2 1.26, plant 1.27 |
+| Freiburg 2 | flowerbouquet 0.98, coke 1.09, desk 1.23 |
+| Freiburg 3 | walking_xyz 1.12, large_cabinet 1.16, teddy 1.26, a flat poster up close 2.33 |
+
+So measure it in the place where the camera will run, and again when the scene
+changes. Record a few seconds with a depth sensor next to the RGB camera, in the TUM
+layout with `depth/` and `depth.txt` (16-bit PNG, 5,000 units per metre, registered
+to RGB), then:
 
 ```bash
 ./scripts/start-splatslam.sh --calibrate-depth --sequence fr1-desk --stride 16 \
