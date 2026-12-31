@@ -1,7 +1,7 @@
 [dependency-groups]
 # Local checks and CI. Runtime dependencies live in the Docker images.
 dev = [
-    "numpy==1.26.4",
+    "numpy==2.5.5",
     "scipy==1.15.3",
     "Pillow==11.3.0",
     "nbformat==5.11.1",
