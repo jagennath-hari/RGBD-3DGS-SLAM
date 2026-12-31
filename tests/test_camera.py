@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 
@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/camera"))
 import predict
 from scripts.benchmark_foundation import compare
 from stream import (
+    FOUNDATIONGEO,
     HEADER,
     HEIGHT,
     WIDTH,
@@ -24,6 +25,48 @@ from stream import (
     read_frame,
     valid_count,
 )
+
+
+class WeightDownloadTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the real retry loop without the GPU image or a network connection.
+        hub = MagicMock()
+        self.download = hub.hf_hub_download
+        modules = {
+            "torch": MagicMock(),
+            "huggingface_hub": hub,
+            "requests.exceptions": MagicMock(ConnectionError=ConnectionError, Timeout=TimeoutError),
+        }
+        with patch.dict(sys.modules, modules):
+            from geometry_camera import _download_weights
+
+            self.fetch = _download_weights
+
+    @patch("time.sleep")
+    def test_transient_errors_retry_the_same_revision(self, sleep):
+        self.download.side_effect = [TimeoutError(), ConnectionError(), "weights.pt"]
+        self.assertEqual(self.fetch(), "weights.pt")
+        request = call(
+            "mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=FOUNDATIONGEO.revision
+        )
+        self.assertEqual(self.download.call_args_list, [request] * 3)
+        self.assertEqual(sleep.call_args_list, [call(2), call(4)])
+
+    @patch("time.sleep")
+    def test_download_stops_after_three_timeouts(self, sleep):
+        self.download.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            self.fetch()
+        self.assertEqual(self.download.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("time.sleep")
+    def test_invalid_revision_fails_immediately(self, sleep):
+        self.download.side_effect = ValueError("invalid revision")
+        with self.assertRaisesRegex(ValueError, "invalid revision"):
+            self.fetch()
+        self.download.assert_called_once()
+        sleep.assert_not_called()
 
 
 class InterruptDuringRGB(io.BytesIO):
@@ -162,8 +205,8 @@ class InterruptTests(unittest.TestCase):
                 self.assertEqual(torch.tensor.call_args.args[0], k)
                 # One inference per frame, with no extra pass to estimate the camera.
                 self.assertEqual(model.infer.call_count, 3)
-                for call in model.infer.call_args_list:
-                    self.assertIs(call.kwargs["camera"], torch.tensor.return_value)
+                for prediction in model.infer.call_args_list:
+                    self.assertIs(prediction.kwargs["camera"], torch.tensor.return_value)
 
     def test_invalid_calibration_fails_before_loading_the_model(self):
         for value in ("500,500,320", "0,500,320,240", "nan,500,320,240", "500,500,700,240"):
