@@ -77,6 +77,8 @@ jobs:
         run: |
           docker build --check -f docker/camera/Dockerfile .
           docker build --check -f docker/mapper/Dockerfile .
+      - name: Test ROS 2 bridge and require the DDS round trip
+        run: bash tests/integration/ros.sh
       - name: Build and start the Gaussian viewer
         run: |
           docker build -f docker/viewer/Dockerfile -t "gaussian-viewer:$GITHUB_SHA" .
