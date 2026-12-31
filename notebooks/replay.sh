@@ -11,6 +11,9 @@ export SPLATSLAM_LIVE_MAP=0 SPLATSLAM_ROS=0 SPLATSLAM_SEQUENCE="${3-fr1-desk}"
 export SPLATSLAM_VALIDATION=1 FIXED_CAMERA=1 DEPTH_BACKEND=foundationgeo-trt
 export XFEAT_DIR="$base/xfeat"
 export XDG_CACHE_HOME="$base/cache" TORCH_HOME="$base/cache/torch" HF_HOME="$base/cache/huggingface"
+# The first response from the model CDN can exceed the hub's 10 s default.
+export HF_HUB_DOWNLOAD_TIMEOUT=${HF_HUB_DOWNLOAD_TIMEOUT:-180}
+export HF_HUB_ETAG_TIMEOUT=${HF_HUB_ETAG_TIMEOUT:-60}
 export CUDA_VISIBLE_DEVICES=0
 RGBD_SLAM_REVISION=$(git describe --always --dirty --abbrev=40)
 SPLATSLAM_REVISION=$(git -C SplatSLAM rev-parse HEAD)
