@@ -1,5 +1,8 @@
 # Comparing reconstruction settings across TUM
 
+For the combined settings at stride 1, see the [full-frame benchmark](full-frame.md).
+It reports RGB-only results separately from wheel fusion.
+
 The comparison uses [RGBD-3DGS-SLAM 4949cc5](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/4949cc532e5508ec97b7da8f4ce9e7d4329243c9)
 and [SplatSLAM 9118927](https://github.com/jagennath-hari/SplatSLAM/commit/911892765edc1d6cfe8fcd258e5b03fddfbf122f).
 Of 84 runs, 83 passed the frame audit and produced complete reports.

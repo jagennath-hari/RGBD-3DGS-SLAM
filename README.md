@@ -44,7 +44,7 @@ the map and trajectories under `output/validation/`.
 <p align="center">
   <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the replay and report</a> ·
   <a href="notebooks/README.md">Notebook downloads</a> ·
-  <a href="docs/tum-comparison.md">Benchmark results</a>
+  <a href="docs/full-frame.md">Benchmark results</a>
 </p>
 
 ## Third-person view

@@ -1,5 +1,8 @@
 # FoundationGeo on TUM RGB-D
 
+See the [full-frame benchmark](full-frame.md) for all 18 RGB-only sequences
+and a comparison of Pioneer tracking with and without wheel odometry.
+
 These replays use only RGB and timestamps for SLAM. FoundationGeo v1.1
 estimates depth and a fixed camera from RGB. No scale correction was
 applied. Reference poses and registered depth enter only during
