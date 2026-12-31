@@ -325,6 +325,9 @@ if [[ $backend != sensor ]]; then
     predict+=(--gpus "device=$gpu" -v "$(realpath -- "$depth_cache"):/cache")
 fi
 map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(realpath -- "$cache_dir"):/cache" -e "FOUNDATIONGEO_REVISION=$depth_revision")
+if [[ -n ${SPLAT_EXPERIMENTS:-} ]]; then
+    map_rgbd+=(-e "SPLAT_EXPERIMENTS=$SPLAT_EXPERIMENTS")
+fi
 if [[ $sequence == live ]]; then
     inputs=(-e "SPLATSLAM_INFO_TOPIC=$info_topic" -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_SCALE=$depth_scale")
     predict+=("${inputs[@]}")

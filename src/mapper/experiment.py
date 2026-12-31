@@ -53,9 +53,12 @@ def evaluate_depth(outputs, batch, run):
 def save_map(mapper, entry, run, pose):
     # Publish each completed update atomically so a reader never sees a partial map.
     temporary = run / "map.tmp"
+    state = mapper.model.state_dict()
+    geometry = state.pop("geometry_logits", None)
     torch.save(
         {
-            "model": mapper.model.state_dict(),
+            "model": state,
+            **({"geometry_logits": geometry} if geometry is not None else {}),
             **({"regions": mapper.region_state()} if hasattr(mapper, "regions") else {}),
             "step": mapper.step,
             "intrinsics": entry["intrinsics"],
@@ -71,6 +74,8 @@ def save_map(mapper, entry, run, pose):
 def evaluate(mapper, camera, batch, run):
     state = torch.load(run / "map.pt", map_location="cpu", weights_only=True)
     model = mapper.model
+    if "geometry_logits" in state:
+        state["model"]["geometry_logits"] = state["geometry_logits"]
     model.load_state_dict(state["model"])
     model.step_cb(state["step"] - 1)
     outputs = model.eval()(camera)
@@ -93,6 +98,10 @@ def mapping_progress(processed, total, gaussians, start):
 
 
 def train(args, run, report, output):
+    experiments = os.getenv("SPLAT_EXPERIMENTS", "")
+    if experiments:
+        report["experiments"] = sorted(set(experiments.split(",")) - {""})
+        report["experiment_counts"] = Counter()
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
     depth_name = FOUNDATIONGEO.name
     peak_key = f"{backend}_peak_allocated_mib"
@@ -218,6 +227,11 @@ def train(args, run, report, output):
     interrupted = False
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
+    display = None
+    if "viewcolor" in report.get("experiments", ()):
+        from live_map import DisplayExposure
+
+        display = DisplayExposure()
     preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
@@ -235,9 +249,18 @@ def train(args, run, report, output):
                 image=torch.from_numpy(rgb).cuda(),
                 depth_image=torch.from_numpy(depth).cuda()[..., None],
             )
+            input_depth = batch["depth_image"]
             camera, stats = tracker.update(
                 mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth)
             )
+            if tracker.refined_depth is not None:
+                depth = tracker.refined_depth
+            if tracker.previous_depth_scale is not None:
+                from deformation import deform_keyframe
+
+                stats["deformed_gaussians"] = deform_keyframe(
+                    mapper, places, tracker.previous_depth_scale
+                )
             if args.wheels and i:
                 report["wheel_motion_sources"][stats.get("motion_source") or "unavailable"] += 1
             pose = tracker.pose.tolist()
@@ -256,6 +279,7 @@ def train(args, run, report, output):
             if args.rgbd_preset and i:
                 batch["rendered_median_m"] = stats["rendered_median_m"]
             entry.update(mapper.update(camera, batch, iterations))
+            tracker.previous_is_keyframe = entry.get("keyframe", False)
             if args.local_ba and entry["keyframe"]:
                 # Keep the incoming estimate in the log. Propagate the refined
                 # current camera to the next track, including motion history.
@@ -272,8 +296,21 @@ def train(args, run, report, output):
                     batch["depth_image"][..., 0],
                 )
                 region_ms = (time.perf_counter() - begin_regions) * 1000
+            if display is not None:
+                display.update(entry)
             if places:
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
+            if experiments:
+                counts = report["experiment_counts"]
+                if "pnp-guard" in report["experiments"]:
+                    counts["guarded_frames"] += int(entry.get("pnp_weight", 0) > 0)
+                counts["refined_frames"] += int(entry.get("depth_refined", False))
+                counts["deformed_rows"] += entry.get("deformed_gaussians", 0)
+                counts["graph_updates"] += int("corrections" in entry)
+                counts["overlap_steps"] += entry.get("overlap_steps", 0)
+                for edge in entry.get("revisits", ()):
+                    counts["registration_candidates"] += int("registered" in edge)
+                    counts["registration_updates"] += int(edge.get("registered", False))
             if args.semantics and (entry["keyframe"] or i + 1 == total_frames):
                 begin_cleanup = time.perf_counter()
                 mapper.refresh_regions(force="corrections" in entry or i + 1 == total_frames)
@@ -315,6 +352,7 @@ def train(args, run, report, output):
                         total_frames,
                         (i + 1) / (time.perf_counter() - start),
                         tracker.near_plane,
+                        display=display,
                         preview=preview,
                         preview_splats=preview_splats,
                         region_ids=mapper.surface_ids if args.semantics else None,
@@ -346,6 +384,8 @@ def train(args, run, report, output):
         gaussians=mapper.model.num_points,
         mapping_seconds=time.perf_counter() - start,
     )
+    if display is not None:
+        report["display_exposure"] = display.orbit
     if keyframe_mode:
         report["keyframes"] = mapper.keyframes
     if args.semantics:
@@ -361,7 +401,10 @@ def train(args, run, report, output):
             np.median(timings[1:] or timings, axis=0).tolist(),
         )
     )
-    report["last_frame_reconstruction"] = evaluate(mapper, camera, batch, run)
+    # Preserve agreement with the actual input even when the mapper refined depth.
+    report["last_frame_reconstruction"] = evaluate(
+        mapper, camera, dict(batch, depth_image=input_depth), run
+    )
     report["mapper_peak_allocated_mib"] = torch.cuda.max_memory_allocated() / 2**20
     report["sampled_device_peak_mib"] = peak / 2**20
 

@@ -100,6 +100,7 @@ def main():
             elif line.startswith(
                 (
                     "During mapping,",
+                    "Retrying FoundationGeo download",
                     "Waiting for calibration on ",
                     "Waiting for aligned depth on ",
                     "Listening for 640x480 RGB on ",

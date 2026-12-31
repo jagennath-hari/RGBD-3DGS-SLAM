@@ -55,34 +55,34 @@ Only SplatSLAM and FoundationGeo are needed for the default demo.
 
 ## First-person recordings
 
-Follow the estimated camera path through each final Gaussian map. Both
-panels use the same camera pose. The left shows rendered RGB and the right
-shows [semantic regions](semantic-regions.md). Gray marks unassigned Gaussians.
+The [reconstruction gallery](gallery.md) covers every supported sequence,
+including the [four Pioneer runs with and without wheels](gallery.md#pioneer).
+Both panels use the same final map and camera pose. The left shows RGB.
+The right shows [semantic regions](semantic-regions.md).
 
-Each clip samples 60 poses from the [recorded runs](tum-comparison.md#recorded-maps)
-and plays at 10 FPS. Frame numbers refer to the processed sequence.
-
-**FR1 Desk** · Frames 436–613, every third pose
-
-![Camera moving from the monitors toward a game controller on the desk, in RGB and semantic colors](assets/fr1-desk-first-person.gif)
-
-**FR1 Plant** · Frames 227–286, every pose
-
-![Camera circling a potted plant, in RGB and semantic colors](assets/fr1-plant-first-person.gif)
-
-**FR3 Office** · Frames 265–324, every pose
-
-![Camera passing a globe and objects on an office desk, in RGB and semantic colors](assets/fr3-office-first-person.gif)
+<p align="center">
+  <img src="assets/replays/fr1-desk.webp" alt="FR1 Desk with monitors and a game controller in RGB and semantic colors">
+</p>
 
 ## Third-person recordings
 
-These time-lapses render saved Gaussian snapshots from a fixed external
-view. Both panels use the same pose and map at each step. Yellow shows
-the estimated camera orientation and position. Cyan traces its path.
-Distant surfaces and foreground obstructions are clipped for display only.
-The recordings use the [FoundationGeo demo runs](tum-comparison.md#recorded-maps).
+These time-lapses use live map snapshots from a fixed external viewpoint.
+Yellow shows camera position and orientation. Cyan traces the estimated
+path. The renderer clips distant surfaces and obstructions for display.
 
-**[FR1 Desk](assets/fr1-desk-regions.gif)** · All 613 input frames
+The [FR1 Desk](assets/fr1-desk-regions.gif) and [Pioneer 360](assets/fr2-pioneer-360-wheels-regions.gif)
+recordings use the [full-frame settings](full-frame.md#run-the-same-settings)
+in separate runs with live snapshots enabled. FR1 Desk used all 613 RGB
+frames. Pioneer 360 used all 1,225 frames and graph fusion with wheel
+odometry. Each GIF samples 70 snapshots, including the first and last.
+
+### Earlier recordings
+
+**FR1 Teddy** · The camera circles a teddy bear on an office chair.
+
+![FR1 Teddy with the camera path in both maps](assets/fr1-teddy-regions.gif)
+
+[FR1 Plant and FR3 Office](tum-comparison.md#recorded-maps) used wider frame intervals.
 
 **FR1 Plant** · Every fourth input frame
 

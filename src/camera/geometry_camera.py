@@ -1,9 +1,32 @@
 """RGB to metric axial depth, camera intrinsics and optional region features."""
 
+import sys
+import time
+
 import torch
 from huggingface_hub import hf_hub_download
+from requests.exceptions import ConnectionError, Timeout
 
 from stream import DEPTH_BACKENDS, FEATURE_SHAPE, FOUNDATIONGEO, HEIGHT, WIDTH
+
+
+def _download_weights():
+    # The hub retries interrupted transfers, but the initial GET can also time out.
+    for attempt in range(3):
+        try:
+            return hf_hub_download(
+                "mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=FOUNDATIONGEO.revision
+            )
+        except (ConnectionError, Timeout) as error:
+            if attempt == 2:
+                raise
+            print(
+                f"Retrying FoundationGeo download after {type(error).__name__} "
+                f"(attempt {attempt + 2}/3)",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(2 ** (attempt + 1))
 
 
 class GeometryCamera:
@@ -13,9 +36,7 @@ class GeometryCamera:
         if backend not in DEPTH_BACKENDS:
             raise ValueError(f"Unknown depth backend {backend}")
         self.spec = FOUNDATIONGEO
-        path = hf_hub_download(
-            "mxliu-hku/FoundationGeo-1.1", "FoundationGeo.pt", revision=self.spec.revision
-        )
+        path = _download_weights()
         self.model = FoundationGeo.from_pretrained(path).eval().cuda()
         backbone = self.model.backbone
         if semantics:

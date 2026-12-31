@@ -1,6 +1,7 @@
 """Camera conventions and causal tracking against the last completed Gaussian map."""
 
 import math
+import os
 from collections import deque
 
 import torch
@@ -137,14 +138,29 @@ class MapTracker:
             raise ValueError("The original tracker has a built-in motion prior")
         self.motion_prior = motion_prior if keyframe_mode else "last"
         self.orb = None
+        experiments = set(os.getenv("SPLAT_EXPERIMENTS", "").split(",")) if rgbd_preset else set()
+        sensor = os.getenv("SPLATSLAM_DEPTH_TOPIC") or os.getenv("DEPTH_BACKEND") == "sensor"
+        self.refine = bool(experiments & {"multiview", "spatial"}) and not sensor
+        self.spatial = "spatial" in experiments
+        self.deform = "deform" in experiments
+        self.refined_depth = self.previous_depth_scale = None
+        self.landmarks = None
+        self.previous_is_keyframe = False
+        self.frame = -1
+        if experiments & {"landmarks", "jointdepth"}:
+            from landmarks import LandmarkTracks
+
+            self.landmarks = LandmarkTracks(joint_depth="jointdepth" in experiments and not sensor)
+        self.pnp_guard = "pnp-guard" in experiments
+        retain = self.refine or self.landmarks is not None or self.pnp_guard
         if motion_prior == "orb-pnp":
             from orb_pnp import OrbPnP
 
-            self.orb = OrbPnP(near_plane)
+            self.orb = OrbPnP(near_plane, retain_matches=retain)
         elif motion_prior == "orb-xfeat":
             from orb_pnp import OrbXFeat
 
-            self.orb = OrbXFeat(near_plane)
+            self.orb = OrbXFeat(near_plane, retain_matches=retain)
         self.hold_pnp = hold_pnp
         if wheels is not None and self.orb is None:
             raise ValueError("Wheel odometry requires an ORB motion prior")
@@ -158,6 +174,7 @@ class MapTracker:
         self.stamp = float("-inf")
 
     def update(self, model, stamp, intrinsics, batch, *, rgbd=None):
+        self.refined_depth = self.previous_depth_scale = None
         if stamp <= self.stamp:
             raise ValueError("RGB timestamps must increase")
         delta, inliers = None, 0
@@ -210,9 +227,16 @@ class MapTracker:
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
             if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
+                guarded = self.pnp_guard and pnp_used and self.wheels is None
                 if source in ("points", "wheels"):
                     # Depth and wheels can differ in scale. Refine close to the measured motion.
                     weight = WHEEL_WEIGHT
+                elif guarded:
+                    from landmarks import pnp_weight
+
+                    weight = pnp_weight(
+                        self.orb.matches, delta, rgbd[1], intrinsics, stamp - self.stamp
+                    )
                 try:
                     pose, stats = track_keyframe_rgbd(
                         model,
@@ -233,6 +257,8 @@ class MapTracker:
                     if delta is None or not supported or "coverage" not in str(error):
                         raise
                     pose, stats = initial, dict(tracking_skipped=True)
+                if guarded and not stats.get("tracking_skipped"):
+                    stats["pnp_weight"] = weight
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
             if self.hold_pnp and pnp_used and inliers >= 100:
@@ -255,9 +281,51 @@ class MapTracker:
                     stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
+        if self.refine or self.landmarks is not None:
+            matches = None
+            relative = None
+            if (
+                self.pose is not None
+                and pnp_used
+                and not (stats.get("tracking_skipped") or stats.get("tracking_rejected"))
+            ):
+                matches = self.orb.matches
+                relative = torch.linalg.solve(self.pose, pose).detach().cpu().numpy()
+                if self.refine:
+                    from depth_refine import refine_depth
+
+                    self.refined_depth, self.previous_depth_scale = refine_depth(
+                        matches,
+                        relative,
+                        rgbd[1],
+                        intrinsics,
+                        spatial=self.spatial,
+                        split=self.deform and self.previous_is_keyframe,
+                    )
+                    if self.refined_depth is not None:
+                        self.orb.replace_depth(self.refined_depth)
+                        batch["depth_image"] = torch.as_tensor(
+                            self.refined_depth, device=pose.device
+                        )[..., None]
+            if self.refine:
+                stats["depth_refined"] = self.refined_depth is not None
+            if self.landmarks is not None:
+                depth = self.refined_depth if self.refined_depth is not None else rgbd[1]
+                links = self.landmarks.update(
+                    matches,
+                    relative,
+                    depth,
+                    intrinsics,
+                    self.frame if self.previous_is_keyframe else None,
+                    self.previous_depth_scale,
+                )
+                stats["landmark_count"] = 0 if links is None else len(links[1])
+                if links is not None:
+                    batch["landmarks"] = links
         if self.motion_prior in ("smooth", "regularized"):
             self.history.append((stamp, pose))
         if self.pose is not None:
             self.previous_interval = stamp - self.stamp
         self.previous, self.pose, self.stamp = self.pose, pose, stamp
+        self.frame += 1
         return make_view(pose, intrinsics, batch), stats

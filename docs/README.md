@@ -7,16 +7,20 @@ and refines recent camera poses together with the map.
 | Task | Guide |
 | --- | --- |
 | Run a fresh checkout or stop early | [Validation and troubleshooting](splatslam-validation.md) |
+| Browse RGB and semantic clips for all 18 sequences | [Reconstruction gallery](gallery.md) |
+| Compare Pioneer runs with and without wheels | [Wheel fusion](inputs.md#wheel-odometry) and [paired metrics](full-frame.md#pioneer-with-and-without-wheel-odometry) |
 | Inspect the scene and camera path | [Browser viewer](splatslam-viewer.md) |
 | Use a ROS 2 camera or replay your own images | [Input formats and topics](inputs.md#datasets) |
 | Explore persistent feature regions | [Semantics](semantic-regions.md) |
 | Run or view results on Kaggle | [Notebooks](../notebooks/README.md) |
 | Adjust tracking, mapping and keyframes | [Mapping options](mapping.md) |
+| Test reconstruction policies and rendering prototypes | [Reconstruction experiments](reconstruction.md) |
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
 | Choose a motion prior | [ORB, PnP and XFeat](orb-pnp.md) |
 | Correct drift when the camera returns to a place | [Revisited places](revisits.md) |
-| Compare tracking speed, accuracy and reconstruction | [FoundationGeo replays on TUM](tum-comparison.md) |
+| Compare all 18 RGB-only sequences and four paired Pioneer runs | [Full-frame TUM benchmark](full-frame.md) |
+| Compare earlier tracking and depth settings | [FoundationGeo replays on TUM](tum-comparison.md) |
 
 ## Common commands
 
@@ -38,8 +42,8 @@ Run these from the repository root after the demo has initialized the submodules
 ## Dependencies
 
 The recursive clone in the [quick start](../README.md#run-the-demo) checks out
-[SplatSLAM](https://github.com/jagennath-hari/SplatSLAM/tree/2e49bea4ead97384463187fc8ceab42922ae4b7c)
-and [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) at pinned commits.
+[SplatSLAM](https://github.com/jagennath-hari/SplatSLAM/tree/911892765edc1d6cfe8fcd258e5b03fddfbf122f)
+and [FoundationGeo](https://github.com/mx-liu6/FoundationGeo/tree/66cf25886b34808405049a8b4579ed9c583a22e9) at pinned commits.
 After pulling changes to those pins, run `git submodule update --init --recursive`.
 
 ## Architecture and measurements

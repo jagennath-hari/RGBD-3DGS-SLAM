@@ -7,8 +7,9 @@ from gaussian_viewer import BLUE, depth_colors, xy_plot
 
 
 class NotebookPreview:
-    def __init__(self, snapshot):
+    def __init__(self, snapshot, title="Gaussian SLAM"):
         self.snapshot = snapshot
+        self.title = title
         self.path = []
         self.frame = 0
 
@@ -30,7 +31,7 @@ class NotebookPreview:
         label = ImageFont.load_default(size=16)
         value = ImageFont.load_default(size=23)
         total = int(data["total"])
-        draw.text((12, 10), "FR1 Desk    /    Gaussian SLAM", fill=BLUE, font=label)
+        draw.text((12, 10), self.title, fill=BLUE, font=label)
         draw.text((674, 10), f"Frame {self.frame} / {total}", font=label)
         draw.rectangle((0, 38, 959, 41), fill=(53, 59, 72))
         draw.rectangle((0, 38, int(959 * self.frame / total), 41), fill=BLUE)

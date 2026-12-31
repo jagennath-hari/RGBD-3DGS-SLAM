@@ -30,11 +30,13 @@ class NotebookRun:
     def setup(self):
         self._run("setup")
 
-    def replay(self, bundle):
+    def replay(self, bundle, *, sequence="fr1-desk", use_wheels=False, experiments=()):
+        if not isinstance(use_wheels, bool):
+            raise ValueError("Set use_wheels to True or False")
         self.viewer.start(self.scratch, bundle)
         self._show_link()
         try:
-            self._run("replay", bundle)
+            self._run("replay", bundle, sequence, use_wheels, experiments)
         finally:
             self.viewer.finish()
 
@@ -53,7 +55,7 @@ class NotebookRun:
                 display(FileLink(str(path.relative_to(Path.cwd()))))
         return report
 
-    def _preview(self, env, bundle):
+    def _preview(self, env, bundle, title):
         snapshot = bundle / "preview.npz"
         env["SPLATSLAM_PREVIEW"] = str(snapshot)
         if self.viewer.url:
@@ -63,15 +65,17 @@ class NotebookRun:
         except ImportError as error:
             print(f"Preview unavailable ({error}). Continuing with text progress.")
             return None
-        return NotebookPreview(snapshot)
+        return NotebookPreview(snapshot, title)
 
-    def _run(self, stage, bundle=None):
+    def _run(self, stage, bundle=None, sequence=None, use_wheels=False, experiments=()):
         env = os.environ.copy()
         command = ["bash", f"notebooks/{stage}.sh", self.scratch]
         preview = None
         if bundle is not None:
-            command.append(bundle)
-            preview = self._preview(env, bundle)
+            command.extend([bundle, sequence, "wheels" if use_wheels else "rgb"])
+            env["SPLAT_EXPERIMENTS"] = ",".join(experiments)
+            mode = "RGB + wheels" if use_wheels else "RGB only"
+            preview = self._preview(env, bundle, f"{sequence}    /    {mode}")
 
         log = self.scratch / f"{stage}.log"
         with (

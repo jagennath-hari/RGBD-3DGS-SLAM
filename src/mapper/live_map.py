@@ -6,6 +6,28 @@ import numpy as np
 import torch
 
 from gaussian_splatting_slam.raster_tracking import FrozenMap
+from gaussian_splatting_slam.tracking_loss import apply_exposure
+
+
+class DisplayExposure:
+    """Use the tracked camera for its preview and a robust reference for free orbit."""
+
+    def __init__(self):
+        self.keyframes = {}
+        self.orbit = self.current = [0.0, 0.0]
+
+    def update(self, entry):
+        index = entry["index"]
+        if entry.get("keyframe"):
+            self.keyframes[index] = entry["exposure"]
+            if len(self.keyframes) > 128:
+                del self.keyframes[next(iter(self.keyframes))]
+        for change in entry.get("keyframe_updates", ()):
+            if change["index"] in self.keyframes and "exposure" in change:
+                self.keyframes[change["index"]] = change["exposure"]
+        if self.keyframes:
+            self.orbit = np.median(list(self.keyframes.values()), axis=0).tolist()
+        self.current = self.keyframes.get(index, entry["exposure"])
 
 
 @torch.no_grad()
@@ -19,6 +41,7 @@ def publish(
     fps,
     near_plane,
     *,
+    display=None,
     preview=None,
     preview_splats=False,
     region_ids=None,
@@ -36,6 +59,8 @@ def publish(
     )
     color, z, alpha = scene.render(pose.new_zeros(6), normalize=False)
     z = torch.where(alpha > 0.05, z / alpha.clamp_min(0.05), 0)
+    if display is not None:
+        color = apply_exposure(color, display.current)
     target = Path(preview) if preview else Path("/live/current.npz")
     tmp = target.with_suffix(".tmp.npz")
     data = dict(
@@ -58,12 +83,15 @@ def publish(
     # the CPU when a 3D viewer needs it.
     if not preview or preview_splats:
         # SplatSLAM's RGB-D preset uses degree-zero color and scalar-first quaternions.
+        colors = model.features_dc * 0.28209479177387814 + 0.5
+        if display is not None:
+            colors = apply_exposure(colors, display.orbit)
         splats = torch.cat(
             (
                 model.means,
                 scene.scales,
                 scene.quats,
-                (model.features_dc * 0.28209479177387814 + 0.5).clamp(0, 1),
+                colors.clamp(0, 1),
                 scene.opacity,
             ),
             dim=1,

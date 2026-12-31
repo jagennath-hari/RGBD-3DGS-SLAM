@@ -219,7 +219,7 @@ def score_geometry(
         model.means,
         model.scales.exp(),
         torch.nn.functional.normalize(model.quats),
-        model.opacities.sigmoid(),
+        getattr(model, "geometry_logits", model.opacities).sigmoid(),
     )
 
     def render(pose, camera):

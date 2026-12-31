@@ -43,6 +43,11 @@ def load_map(run, dataset):
     mapper.initialize(points, torch.zeros_like(points, dtype=torch.uint8))
     model = mapper.model
     model.load_state_dict(state["model"])
+    if "geometry_logits" in state:
+        logits = state["geometry_logits"]
+        if logits.shape != model.opacities.shape or not torch.isfinite(logits).all():
+            raise ValueError("Invalid geometry opacity")
+        model.geometry_logits = logits.to(model.means)
     model.step_cb(state["step"] - 1)
     model.eval()
     return model, rows, images, report

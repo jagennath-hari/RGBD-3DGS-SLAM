@@ -11,16 +11,16 @@
 
 Build a **3D Gaussian map from RGB video** with [SplatSLAM](https://github.com/alepot55/SplatSLAM).
 [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) estimates depth and camera intrinsics.
-Its features group Gaussians into persistent regions without class labels.
+The mapper reuses its features to group Gaussians into persistent regions without class labels.
 
-![TUM FR1 Desk from above, with RGB and semantic maps side by side and the moving camera following its estimated path](docs/assets/fr1-desk-regions.gif)
-
-*FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
+![FR1 Desk as the RGB map and semantic regions grow around the estimated camera path](docs/assets/fr1-desk-regions.gif)
 
 <p align="center">
-  <a href="#third-person-view">FR1 Teddy</a> ·
+  <b>FR1 Desk · RGB input only</b> · Yellow marks the camera. Cyan traces its path.<br>
+  <a href="#wheel-odometry">Wheel fusion</a> ·
   <a href="#first-person-clips">First-person clips</a> ·
-  <a href="docs/splatslam-viewer.md#third-person-recordings">More third-person clips</a>
+  <a href="docs/gallery.md">All 18 sequences</a> ·
+  <a href="docs/full-frame.md">Benchmarks</a>
 </p>
 
 ## Run the demo
@@ -42,30 +42,45 @@ Press **Ctrl+C once** during mapping to finish early. Find `report.json`,
 the map and trajectories under `output/validation/`.
 
 <p align="center">
-  <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the replay and report</a> ·
-  <a href="notebooks/README.md">Notebook downloads</a> ·
-  <a href="docs/tum-comparison.md">Benchmark results</a>
+  <a href="https://github.com/jagennath-hari/RGBD-3DGS-SLAM/releases/tag/fr1-desk-7e3b251">Download the FR1 Desk replay and report</a> ·
+  <a href="notebooks/README.md#run-the-pipeline">Choose a Kaggle dataset</a> ·
+  <a href="docs/splatslam-viewer.md#third-person-recordings">More recordings</a>
 </p>
 
-## Third-person view
+## Wheel odometry
 
-In **TUM FR1 Teddy**, the camera circles a teddy bear on an office chair.
-The yellow marker shows the camera’s position and orientation. Cyan traces its estimated path.
+On a mobile robot, [wheel odometry](docs/inputs.md#wheel-odometry) can help initialize
+camera motion before Gaussian tracking refines the pose. The demo uses RGB alone
+unless you supply a wheel file.
 
-![FR1 Teddy from above as the RGB map and semantic regions build up side by side](docs/assets/fr1-teddy-regions.gif)
+![Pioneer 360 mapping with wheel odometry, rendered in RGB and semantic colors](docs/assets/fr2-pioneer-360-wheels-regions.gif)
 
-Replay all 1,419 RGB frames with `./run.sh --sequence fr1-teddy`.
+<p align="center">
+  <b>FR2 Pioneer 360 · RGB and wheels</b> · 1,225 frames<br>
+  <a href="https://www.kaggle.com/code/hari4747/rgbd-3dgs-slam-splatslam">Run on Kaggle</a> ·
+  <a href="docs/gallery.md#pioneer">Compare with and without wheels</a> ·
+  <a href="docs/full-frame.md#run-the-same-settings">Reproduce both runs</a>
+</p>
 
 ## First-person clips
 
-Follow the estimated camera path through each final map. Both panels show
-the same view, with RGB on the left and semantic regions on the right.
+Follow the estimated camera through each final map. The left panel shows
+rendered RGB. The right shows region IDs. Gray marks unassigned Gaussians.
 
-![TUM FR1 Desk with monitors and a game controller in RGB and semantic colors](docs/assets/fr1-desk-first-person.gif)
+<p align="center">
+  <img src="docs/assets/replays/fr1-plant.webp" alt="FR1 Plant with a potted plant and desk">
+</p>
 
-![TUM FR1 Plant with a potted plant in RGB and semantic colors](docs/assets/fr1-plant-first-person.gif)
+<p align="center">
+  <img src="docs/assets/replays/fr2-xyz.webp" alt="FR2 XYZ with a monitor, keyboard and teddy bear">
+</p>
 
-![TUM FR3 Office with a globe and desk in RGB and semantic colors](docs/assets/fr3-office-first-person.gif)
+<p align="center">
+  <img src="docs/assets/replays/fr3-office.webp" alt="FR3 Office with a globe and desk">
+</p>
+
+[Browse all 22 clips](docs/gallery.md) from the [full-frame experiments](docs/full-frame.md).
+The overhead recordings use the same experimental settings in separate runs.
 
 ## ROS 2 camera
 

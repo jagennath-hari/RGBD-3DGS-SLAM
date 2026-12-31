@@ -1,5 +1,7 @@
 """Recognize places seen before and move the keyframes and the map to agree with them."""
 
+import os
+
 import numpy as np
 import torch
 from gaussian_splatting_slam.online import OnlineMapper
@@ -17,10 +19,34 @@ CANDIDATES = 3
 MAX_SHIFT_M, MAX_SHIFT_RATIO, MAX_TURN_DEG = 0.10, 0.2, 5.0
 
 
+def cycle_weight(forward, backward):
+    """Scale inverse standard deviations by the rotation and translation cycle errors."""
+    if backward is None:
+        return np.repeat([0.25, 0.1], 3)
+    cycle = backward @ forward
+    angle = Rotation.from_matrix(cycle[:3, :3]).magnitude()
+    shift = np.linalg.norm(cycle[:3, 3])
+    return np.repeat(1 / np.hypot(1, [angle / np.radians(3), shift / 0.05]), 3)
+
+
 class OwnedMapper(OnlineMapper):
     """Remember which keyframe created each Gaussian. Clones and splits keep the parent's."""
 
     owner = None
+    replay_until = 0
+    replay_targets = ()
+    replay_steps = 0
+
+    def _history_views(self):
+        """Reserve one history slot for a fixed loop anchor during joint adjustment."""
+        selected = super()._history_views()
+        if self.step >= self.replay_until or not self.replay_targets or not selected:
+            return selected
+        target = self.replay_targets[self.step % len(self.replay_targets)]
+        self.replay_steps += 1
+        if all(other is not target for other in selected):
+            selected[-1] = target
+        return selected
 
     @torch.no_grad()
     def _resize(self, keep, additions, *, parents=None, split_count=0):
@@ -46,25 +72,36 @@ class PlaceMemory:
         self.odometry = []
         self.revisits = []
         self.uncertain = False
+        self.experiments = {"register", "confidence", "overlap"} & set(
+            os.getenv("SPLAT_EXPERIMENTS", "").split(",")
+        )
 
     def update(self, mapper, tracker, view, rgb, depth, entry):
         """Process one mapped frame. Return what to add to its log entry."""
+        if "overlap" in self.experiments:
+            entry["overlap_steps"] = mapper.replay_steps
+            mapper.replay_steps = 0
         # A step across a pose without PnP or refinement is less certain.
         self.uncertain |= entry.get("tracking_skipped", False) or not entry.get("pnp_used", True)
         if not entry["keyframe"]:
             return {}
         wheels = getattr(tracker, "wheels", None)
         measurements = wheels.keyframe_measurements() if wheels is not None else None
+        before = len(self.revisits)
         deltas, revisits = self.observe(
-            view, rgb, depth, entry["intrinsics"], mapper.window, measurements
+            view, rgb, depth, entry["intrinsics"], mapper.window, measurements, mapper=mapper
         )
         if deltas is None:
             return dict(revisits=revisits)
         move_map(mapper.model, mapper.owner, deltas)
         self.move_cameras(deltas, tracker, mapper.adjustment)
+        if "overlap" in self.experiments:
+            matched = {id(self.views[edge[0]]) for edge in self.revisits[before:]}
+            mapper.replay_targets = [pair for pair in mapper.history if id(pair[0]) in matched]
+            mapper.replay_until = mapper.step + 10
         return dict(revisits=revisits, corrections=deltas.tolist())
 
-    def observe(self, view, rgb, depth, intrinsics, window, measurements=None):
+    def observe(self, view, rgb, depth, intrinsics, window, measurements=None, *, mapper=None):
         """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""
         features = self.matcher.extract(rgb)
         pixels = features["keypoints"].double().cpu().numpy()
@@ -73,6 +110,7 @@ class PlaceMemory:
         fx, fy, cx, cy = intrinsics
         features["points"] = np.column_stack(((pixels - [cx, cy]) / [fx, fy] * z[:, None], z))
         features["valid"] = np.isfinite(z) & (z > self.near_plane)
+        features["intrinsics"] = tuple(intrinsics)
         self.views.append(view)
         self.features.append(features)
         k = len(self.views) - 1
@@ -91,10 +129,12 @@ class PlaceMemory:
 
         revisits = []
         drifted = []
+        staged = []
         # Recent views and the mapping window already constrain each other.
         active = {id(camera) for camera, _ in window}
         older = [i for i in range(k + 1 - len(window)) if id(self.views[i]) not in active]
         for old in self.similar(features, older):
+            self.weight = 1.0
             measured = self.match(old, features, pixels, intrinsics, rgb.shape)
             if measured is None:
                 continue
@@ -106,10 +146,26 @@ class PlaceMemory:
             tolerance = max(MAX_SHIFT_M, MAX_SHIFT_RATIO * np.linalg.norm(measured[:3, 3]))
             agrees = shift < tolerance and turn < MAX_TURN_DEG
             drifted.append(not agrees)
-            self.revisits.append([old, k, current if agrees else measured, 1.0])
+            if not self.experiments or agrees:
+                self.revisits.append([old, k, current if agrees else measured, self.weight])
+            else:
+                staged.append(([old, k, measured, self.weight], revisits[-1]))
+            if "confidence" in self.experiments:
+                revisits[-1]["weight"] = np.asarray(self.weight).tolist()
         # One disagreeing match can be a wrong match. Most of them have to agree on the drift.
         if not drifted or np.mean(drifted) <= 0.5:
             return None, revisits
+        # Never let a rejected minority re-enter the next graph solve. Only
+        # spend the registration budget on edges that passed the drift vote.
+        for edge, log in staged:
+            if "register" in self.experiments and mapper is not None:
+                from loop_registration import register
+
+                refined = register(mapper, self.views, poses, edge[0], edge[2], self.near_plane)
+                log["registered"] = refined is not None
+                if refined is not None:
+                    edge[2] = refined
+            self.revisits.append(edge)
         edges = self.steps + self.odometry + self.revisits
         return optimize(poses, edges) @ inverse(poses), revisits
 
@@ -151,6 +207,19 @@ class PlaceMemory:
             ratio=0.1,
             trials=300,
         )
+        if delta is not None and "confidence" in self.experiments:
+            good = features["valid"][second]
+            reverse = None
+            if good.sum() >= MIN_INLIERS:
+                reverse, _ = solve_motion(
+                    features["points"][second[good]],
+                    old["keypoints"].double().cpu().numpy()[first[good]],
+                    old["intrinsics"],
+                    fewest=MIN_INLIERS,
+                    ratio=0.1,
+                    trials=300,
+                )
+            self.weight = cycle_weight(delta, reverse)
         return delta
 
     @torch.no_grad()

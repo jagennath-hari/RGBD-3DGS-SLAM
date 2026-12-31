@@ -1,5 +1,8 @@
 # FoundationGeo on TUM RGB-D
 
+See the [full-frame benchmark](full-frame.md) for all 18 RGB-only sequences
+and a comparison of Pioneer tracking with and without wheel odometry.
+
 These replays use only RGB and timestamps for SLAM. FoundationGeo v1.1
 estimates depth and a fixed camera from RGB. No scale correction was
 applied. Reference poses and registered depth enter only during
@@ -35,8 +38,8 @@ budget. See [tracking options](orb-pnp.md) and the separate
 
 ## Recorded maps
 
-The [third-person GIFs](splatslam-viewer.md#third-person-recordings) use
-earlier recordings from [`7e3b251`](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/7e3b251de5f448974a8e844bb8a20a3c00dec90f).
+The downloadable FR1 Desk replay and the older Plant and Office
+[third-person recordings](splatslam-viewer.md#third-person-recordings) come from [`7e3b251`](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/7e3b251de5f448974a8e844bb8a20a3c00dec90f).
 All three used RTX A6000 GPUs, TensorRT, ORB with XFeat fallback, up to
 60 pose updates, semantic mapping and live snapshots. ROS and revisit
 correction were off. Each run reached the end of the sequence. Plant and
