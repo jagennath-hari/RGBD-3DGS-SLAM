@@ -66,11 +66,17 @@ unless you supply a wheel file.
 Follow the estimated camera through each final map. The left panel shows
 rendered RGB. The right shows region IDs. Gray marks unassigned Gaussians.
 
-![FR1 Plant with a potted plant and desk](docs/assets/replays/fr1-plant.webp)
+<p align="center">
+  <img src="docs/assets/replays/fr1-plant.webp" alt="FR1 Plant with a potted plant and desk">
+</p>
 
-![FR2 XYZ with a monitor, keyboard and teddy bear](docs/assets/replays/fr2-xyz.webp)
+<p align="center">
+  <img src="docs/assets/replays/fr2-xyz.webp" alt="FR2 XYZ with a monitor, keyboard and teddy bear">
+</p>
 
-![FR3 Office with a globe and desk](docs/assets/replays/fr3-office.webp)
+<p align="center">
+  <img src="docs/assets/replays/fr3-office.webp" alt="FR3 Office with a globe and desk">
+</p>
 
 [Browse all 22 clips](docs/gallery.md) from the [full-frame experiments](docs/full-frame.md).
 The overhead recordings use the same experimental settings in separate runs.

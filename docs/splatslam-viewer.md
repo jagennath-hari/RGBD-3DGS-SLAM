@@ -60,7 +60,9 @@ including the [four Pioneer runs with and without wheels](gallery.md#pioneer).
 Both panels use the same final map and camera pose. The left shows RGB.
 The right shows [semantic regions](semantic-regions.md).
 
-![FR1 Desk with monitors and a game controller in RGB and semantic colors](assets/replays/fr1-desk.webp)
+<p align="center">
+  <img src="assets/replays/fr1-desk.webp" alt="FR1 Desk with monitors and a game controller in RGB and semantic colors">
+</p>
 
 ## Third-person recordings
 
