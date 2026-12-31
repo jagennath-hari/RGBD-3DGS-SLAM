@@ -17,7 +17,7 @@ from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from scipy.spatial.transform import Rotation
 
 from orb_pnp import OrbPnP, OrbXFeat, solve_motion
-from scene import MapTracker, make_view, predict_motion, raster_seed
+from scene import WHEEL_WEIGHT, MapTracker, make_view, predict_motion, raster_seed
 
 
 class TrackingChecks(unittest.TestCase):
@@ -358,6 +358,31 @@ class TrackingChecks(unittest.TestCase):
             self.assertEqual(stats["exposure"], [0.0, 0.0])
             depth = self.batch["depth_image"]
             self.assertEqual(stats["rendered_median_m"], depth.median().item())
+
+    def test_wheels_hold_the_pose_and_replace_lost_motion(self):
+        class Wheels:
+            source = None
+
+            def update(self, stamp, delta):
+                self.source = "wheels" if stamp else None
+                moved = np.eye(4)
+                moved[2, 3] = 0.3
+                return moved if stamp else None
+
+        tracker = MapTracker(
+            60, keyframe_mode=True, motion_prior="orb-pnp", exposure=True, wheels=Wheels()
+        )
+        lost = RuntimeError("Insufficient map coverage for RGB-D tracking")
+        with (
+            patch.object(tracker.orb, "update", return_value=(None, 0)),
+            patch("scene.track_keyframe_rgbd", side_effect=lost) as refine,
+        ):
+            tracker.update(None, 0, self.intrinsics, dict(self.batch))
+            _, stats = tracker.update(None, 0.1, self.intrinsics, dict(self.batch))
+        self.assertEqual(refine.call_args.kwargs["motion_weight"], WHEEL_WEIGHT)
+        self.assertAlmostEqual(tracker.pose[2, 3].item(), 0.3, places=6)
+        self.assertTrue(stats["tracking_skipped"])
+        self.assertEqual(stats["motion_source"], "wheels")
 
     def test_xfeat_runs_only_on_weak_pairs(self):
         prior = OrbXFeat(0.2)

@@ -13,6 +13,7 @@ ros=(--ros)
 headless=0
 prior=()
 revisit=()
+wheels=()
 camera=()
 scaling=()
 tracking=()
@@ -55,6 +56,9 @@ while (($#)); do
         --motion-prior)
             [[ ${2:-} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose orb-xfeat, orb-pnp, raster or none'
             prior=(--motion-prior "$2"); shift 2 ;;
+        --wheels|--wheel-offset)
+            [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
+            wheels+=("$1" "$2"); shift 2 ;;
         --revisit) revisit=(--revisit); shift ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
@@ -79,6 +83,8 @@ Optional settings
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  orb-xfeat (default) or orb-pnp (60 updates), raster or none (100)
   --revisit            Correct drift at places seen before (requires orb-xfeat)
+  --wheels FILE        Take the length of camera motion from wheel odometry (docs/inputs.md)
+  --wheel-offset X,Y   Camera position in the wheel base, in metres
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
                        Use this calibration instead of estimating it from RGB
@@ -96,6 +102,7 @@ done
 if ((${#inputs[@]})); then
     [[ -n $rgb_topic && -z $sequence && ${#ros[@]} == 1 ]] || fail 'Use --rgb-topic without --sequence or --no-ros for live inputs'
     [[ $stride == 1 ]] || fail 'Live RGB does not support replay indexing'
+    ((${#wheels[@]} == 0)) || fail 'Use --wheels with a replay'
     sequence=live
     folder=
 else
@@ -261,7 +268,7 @@ fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
 echo "Starting $sequence. Initializing the map from the first RGB frames ..."
-"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" "${revisit[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" "${revisit[@]}" "${wheels[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"

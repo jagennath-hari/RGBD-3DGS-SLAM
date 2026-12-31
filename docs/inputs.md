@@ -18,6 +18,10 @@ replay all 2,965 RGB frames of FR2 Desk. The standalone
 | `fr2-coke` | `rgbd_dataset_freiburg2_coke` | 2,521 |
 | `fr2-desk` | `rgbd_dataset_freiburg2_desk` | 2,965 |
 | `fr2-flowerbouquet` | `rgbd_dataset_freiburg2_flowerbouquet` | 2,972 |
+| `fr2-pioneer-360` | `rgbd_dataset_freiburg2_pioneer_360` | 1,225 |
+| `fr2-pioneer-slam` | `rgbd_dataset_freiburg2_pioneer_slam` | 2,921 |
+| `fr2-pioneer-slam2` | `rgbd_dataset_freiburg2_pioneer_slam2` | 2,113 |
+| `fr2-pioneer-slam3` | `rgbd_dataset_freiburg2_pioneer_slam3` | 2,544 |
 | `fr2-xyz` | `rgbd_dataset_freiburg2_xyz` | 3,669 |
 | `fr3-large-cabinet` | `rgbd_dataset_freiburg3_large_cabinet` | 1,011 |
 | `fr3-office` | `rgbd_dataset_freiburg3_long_office_household` | 2,585 |
@@ -131,6 +135,54 @@ Every frame, same settings:
 
 FR1 Desk2 was held out from calibration. The sensor used for calibration
 can itself have scale error, so evaluate transfer on the target scene.
+
+## Wheel odometry
+
+On a ground robot the wheels measure distance well and lose heading. Matched image
+points do the opposite: they turn accurately, but the length of each step follows
+the scale of predicted depth, which changes along a sequence. With `--wheels` each
+step keeps the rotation and direction of the points and takes its length from the
+wheels. If the two differ by more than 10 degrees or 20 cm, as when the camera
+stalls while the robot turns, the wheels replace the step.
+
+```bash
+./scripts/start-splatslam.sh --profile splatslam-rgbd --sequence fr2-pioneer-slam \
+  --wheels wheels.txt --wheel-offset 0.1,-0.04
+```
+
+`wheels.txt` has four columns: timestamp in seconds, x and y in metres, yaw in
+radians. Timestamps share the clock of the images. `--wheel-offset` is the position
+of the camera in the wheel base, forward and left. The camera must look forward and
+stay level. `scripts/bag_wheels.py` writes the file from a ROS bag:
+
+```bash
+pip install rosbags
+python3 scripts/bag_wheels.py rgbd_dataset_freiburg2_pioneer_slam.bag wheels.txt
+```
+
+ATE in cm on a T4, one frame in 8, with FoundationGeo PyTorch, `--depth-scale 1.199`,
+supplied intrinsics and up to 60 tracking steps. Results show the mean and range
+across three seeds.
+
+| Sequence | Frames | Images | Images and wheels | Wheels alone |
+|---|---:|---:|---:|---:|
+| fr2-pioneer-360 | 154 | 35.5 (30.7 to 38.4) | 22.8 (22.6 to 23.0) | 15.8 |
+| fr2-pioneer-slam | 366 | 112.1 (96.6 to 133.0) | 29.3 (28.8 to 30.3) | 22.3 |
+| fr2-pioneer-slam2 | 265 | 129.0 (125.3 to 131.3) | 44.6 (43.9 to 45.2) | 45.9 |
+| fr2-pioneer-slam3 | 318 | 49.9 (42.5 to 58.3) | 16.8 (15.6 to 17.8) | 22.6 |
+
+Over a whole run this is about as good as the wheels alone. Over 30 seconds it is
+better than either. Mean error in displacement, in cm:
+
+| Sequence | Images | Images and wheels | Wheels alone |
+|---|---:|---:|---:|
+| fr2-pioneer-360 | 59 | 33 | 48 |
+| fr2-pioneer-slam | 115 | 29 | 41 |
+| fr2-pioneer-slam2 | 148 | 46 | 59 |
+| fr2-pioneer-slam3 | 83 | 24 | 31 |
+
+The 10 degrees and 20 cm were chosen on these four sequences. The depth itself is
+not rescaled. Wheels that slip pass their error on.
 
 ## ROS 2 and camera input
 
