@@ -18,6 +18,7 @@ Its features group Gaussians into persistent regions without class labels.
 *FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
 
 <p align="center">
+  <a href="#third-person-view">FR1 Teddy</a> ·
   <a href="#first-person-clips">First-person clips</a> ·
   <a href="docs/splatslam-viewer.md#third-person-recordings">More third-person clips</a>
 </p>
@@ -45,6 +46,15 @@ the map and trajectories under `output/validation/`.
   <a href="notebooks/README.md">Notebook downloads</a> ·
   <a href="docs/tum-comparison.md">Benchmark results</a>
 </p>
+
+## Third-person view
+
+In **TUM FR1 Teddy**, the camera circles a teddy bear on an office chair.
+The yellow marker shows the camera’s position and orientation. Cyan traces its estimated path.
+
+![FR1 Teddy from above as the RGB map and semantic regions build up side by side](docs/assets/fr1-teddy-regions.gif)
+
+Replay all 1,419 RGB frames with `./run.sh --sequence fr1-teddy`.
 
 ## First-person clips
 
