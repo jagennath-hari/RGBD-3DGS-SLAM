@@ -302,6 +302,8 @@ def train(args, run, report, output):
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
             if experiments:
                 counts = report["experiment_counts"]
+                if "pnp-guard" in report["experiments"]:
+                    counts["guarded_frames"] += int(entry.get("pnp_weight", 0) > 0)
                 counts["refined_frames"] += int(entry.get("depth_refined", False))
                 counts["deformed_rows"] += entry.get("deformed_gaussians", 0)
                 counts["graph_updates"] += int("corrections" in entry)

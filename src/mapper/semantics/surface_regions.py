@@ -1,12 +1,66 @@
 """Consolidate visible-region votes without writing back into the observation history."""
 
 import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 from scipy.spatial import cKDTree
 
 # Neighbours beyond this radius are never evidence, even on a sparse map.
 MAX_GAP_M = 0.10
 MIN_FRAGMENT = 8
 REFRESH_INTERVAL = 6
+
+
+class SurfaceTracks:
+    """Follow consolidated surfaces without feeding display IDs into the codebook."""
+
+    def __init__(self, size):
+        self.raw = np.zeros(size, np.int32)
+        self.next_id = 1
+        self.raw_changes = 0
+
+    def resize(self, keep, added, parents):
+        fresh = np.zeros(added, np.int32) if parents is None else self.raw[parents]
+        self.raw = np.concatenate((self.raw[keep], fresh))
+
+    def update(self, current, previous):
+        """Maximize shared rows under a one-to-one assignment, including splits."""
+        shared = (current > 0) & (previous > 0)
+        self.raw_changes += int(np.count_nonzero(shared & (self.raw != current)))
+        names, index = np.unique(np.r_[0, current], return_inverse=True)
+        rows = index.ravel()[1:] - 1
+        n = len(names) - 1
+        labels = np.zeros(n + 1, dtype=np.int32)
+        if shared.any():
+            old, cols = np.unique(previous[shared], return_inverse=True)
+            m = len(old)
+            # Compact pair indices keep memory proportional to observed overlaps.
+            pairs, count = np.unique(rows[shared] * m + cols.ravel(), return_counts=True)
+            r, c = np.divmod(pairs, m)
+            # Ignore incidental contact. A region may keep its original anchor
+            # even when there are very few surviving rows.
+            old_raw = np.zeros(m, dtype=np.int32)
+            old_raw[cols.ravel()] = self.raw[shared]
+            keep = (names[r + 1] == old_raw[c]) | (
+                (count >= 3)
+                & (3 * count >= np.maximum(np.bincount(rows[shared])[r], np.bincount(cols)[c]))
+            )
+            # Every new group can instead choose a private, fresh identity.
+            dummy = np.arange(n)
+            graph = csr_matrix(
+                (
+                    np.r_[count[keep] + 1, np.ones(n)],
+                    (np.r_[r[keep], dummy], np.r_[c[keep], m + dummy]),
+                ),
+                shape=(n, m + n),
+            )
+            i, j = min_weight_full_bipartite_matching(graph, maximize=True)
+            labels[i[j < m] + 1] = old[j[j < m]]
+        fresh = np.flatnonzero(labels[1:] == 0) + 1
+        labels[fresh] = self.next_id + np.arange(len(fresh))
+        self.next_id += len(fresh)
+        self.raw = current
+        return labels[rows + 1]
 
 
 def _neighbors(xyz, colors, embeddings):

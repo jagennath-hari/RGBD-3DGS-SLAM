@@ -3,6 +3,28 @@
 import numpy as np
 
 
+def pnp_weight(matches, delta, depth, intrinsics):
+    """Trust spatially distributed inliers consistent with the new RGB-D frame."""
+    if matches is None:
+        return 0.0
+    _, uv, points = matches
+    h, w = depth.shape
+    # PnP returns previous_from_current. Check the inverse against both
+    # observations before penalizing motion away from the initial pose.
+    xyz = (points - delta[:3, 3]) @ delta[:3, :3]
+    valid = (xyz[:, 2] > 0) & np.isfinite(xyz).all(axis=1)
+    valid &= ((uv >= 0) & (uv < [w - 0.5, h - 0.5])).all(axis=1)
+    xyz, uv = xyz[valid], uv[valid]
+    x, y = np.rint(uv).astype(int).T
+    projected = xyz[:, :2] / xyz[:, 2:] * intrinsics[:2] + intrinsics[2:]
+    agree = np.linalg.norm(projected - uv, axis=1) <= 2.0
+    agree &= np.abs(depth[y, x] - xyz[:, 2]) <= 0.1 * xyz[:, 2]
+    # Cap each grid cell's vote so a single moving object cannot dominate.
+    cells = (y[agree] * 3 // h) * 4 + x[agree] * 4 // w
+    support = np.minimum(np.bincount(cells), 20).sum()
+    return 100.0 * float(np.clip((support - 80) / 120, 0, 1))
+
+
 class LandmarkTracks:
     def __init__(self, joint_depth):
         self.joint_depth = joint_depth

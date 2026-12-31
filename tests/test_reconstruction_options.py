@@ -37,6 +37,11 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
     def test_surface_policy_dependencies(self):
+        self.parse("landmarks,transmit,pnp-guard,region-tracks", "--semantics")
+        with self.assertRaises(SystemExit):
+            self.parse("pnp-guard", "--motion-prior", "last")
+        with self.assertRaises(SystemExit):
+            self.parse("region-tracks")
         args = self.parse("viewcolor,ray,normal,uncertain,jointdepth,transmit,dual")
         self.assertTrue(args.local_ba)
         self.parse("landmarks", backend="sensor")

@@ -5,7 +5,40 @@ import unittest
 import numpy as np
 
 from src.mapper.semantics.regions import region_targets
-from src.mapper.semantics.surface_regions import consolidate
+from src.mapper.semantics.surface_regions import SurfaceTracks, consolidate
+
+
+class SurfaceTrackChecks(unittest.TestCase):
+    def test_relabel_split_and_merge_do_not_change_membership(self):
+        raw = np.array([0] + [23] * 7 + [99] * 4, np.int32)
+        tracks = SurfaceTracks(len(raw))
+        first = tracks.update(raw, np.zeros_like(raw))
+        renamed = np.array([0] + [99] * 7 + [23] * 4, np.int32)
+        second = tracks.update(renamed, first)
+        np.testing.assert_array_equal(second, first)
+        self.assertEqual(tracks.raw_changes, 11)
+        split = renamed.copy()
+        split[1:4] = 5000
+        third = tracks.update(split, second)
+        self.assertEqual(third[4], first[4])
+        self.assertNotIn(third[1], first)
+        self.assertEqual(third[0], 0)
+        np.testing.assert_array_equal(third[:, None] == third, split[:, None] == split)
+        np.testing.assert_array_equal(tracks.update(renamed, third), first)
+
+    def test_parent_rows_and_expired_ids(self):
+        tracks = SurfaceTracks(4)
+        initial = np.full(4, 70, np.int32)
+        first = tracks.update(initial, np.zeros_like(initial))
+        tracks.resize(np.array([True, False, False, False]), 2, np.array([1, 1]))
+        np.testing.assert_array_equal(tracks.raw, initial[:3])
+        tracks.resize(np.ones(3, bool), 1, None)
+        np.testing.assert_array_equal(tracks.raw, [70, 70, 70, 0])
+        current = tracks.update(initial, np.r_[first[:3], 0])
+        np.testing.assert_array_equal(current, first)
+        empty = tracks.update(np.zeros_like(initial), current)
+        self.assertFalse(empty.any())
+        self.assertGreater(tracks.update(initial, empty)[0], first[0])
 
 
 class SurfaceRegionChecks(unittest.TestCase):

@@ -294,6 +294,32 @@ The tracks are local. A lost match chain drops the constraint, and sparse
 depth offsets expire with the active adjustment. These updates do not replace
 the metric depth model or estimate absolute scale independently.
 
+### Pose refinement and region IDs
+
+Try the two independent experiments on top of the Landmarks setting with
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks ./run.sh
+```
+
+- `pnp-guard` adds a soft penalty for moving away from the ORB or XFeat
+  pose during RGB-D refinement. Inliers must reproject within two pixels
+  and agree with current depth to within 10% of projected depth. Each
+  cell in a 4 × 3 grid contributes up to 20 votes. The penalty weight
+  grows linearly from zero at 80 votes to 100 at 200 votes. It leaves
+  the tracking budget, failed PnP fallback and wheel fusion unchanged.
+  The trajectory records `pnp_weight` on refined visual PnP frames.
+  The report counts frames with positive weight under
+  `experiment_counts.guarded_frames`.
+- `region-tracks` matches consolidated regions across refreshes by the
+  maximum number of shared Gaussian rows. A split can pass its ID to one
+  child. A merge can inherit one ID. The viewer and export share these
+  identities. Group membership, unassigned rows and the feature codebook
+  stay unchanged. The report compares `semantics.raw_id_change_rate` and
+  `semantics.id_change_rate` on the same rows assigned at both refreshes.
+  These rates measure label continuity. They do not evaluate object
+  segmentation accuracy.
+
 ### Display check
 
 We rendered 32 evenly spaced estimated poses from each saved full-frame

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from src.mapper.landmarks import LandmarkTracks
+from src.mapper.landmarks import LandmarkTracks, pnp_weight
 
 
 class LandmarkTests(unittest.TestCase):
@@ -14,6 +14,23 @@ class LandmarkTests(unittest.TestCase):
         self.k = (100, 100, 80, 60)
         self.motion = np.eye(4)
         self.motion[0, 3] = 0.02
+
+    def test_guard_checks_inverse_pose_and_depth_agreement(self):
+        y, x = np.mgrid[10:110:4, 10:150:4]
+        uv = np.column_stack([x.ravel(), y.ravel()])
+        points = np.column_stack([(uv - self.k[2:]) * 0.02, self.depth[y, x].ravel()])
+        delta = np.eye(4)
+        delta[0, 3] = 0.08
+        points[:, 0] += delta[0, 3]
+        matches = (uv + [4, 0], uv, points)
+        self.assertEqual(pnp_weight(matches, delta, self.depth, self.k), 100)
+        self.assertEqual(pnp_weight(matches, np.linalg.inv(delta), self.depth, self.k), 0)
+        self.assertEqual(pnp_weight(matches, delta, self.depth * 2, self.k), 0)
+        self.assertEqual(pnp_weight(None, delta, self.depth, self.k), 0)
+        cluster = tuple(np.repeat(a[:1], 300, axis=0) for a in matches)
+        self.assertEqual(pnp_weight(cluster, delta, self.depth, self.k), 0)
+        self.depth[:, :80] = np.nan
+        self.assertAlmostEqual(pnp_weight(matches, delta, self.depth, self.k), 100 / 3)
 
     def matches(self, shift):
         v, u = np.mgrid[10:110:5, 10:150:5]

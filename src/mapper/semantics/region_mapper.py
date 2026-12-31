@@ -10,7 +10,7 @@ from torch.nn.functional import normalize
 from .feature_views import refine, sample_view, select_views
 from .patch_groups import associate_centers, group_patches
 from .regions import RegionMap
-from .surface_regions import REFRESH_INTERVAL, consolidate
+from .surface_regions import REFRESH_INTERVAL, SurfaceTracks, consolidate
 
 
 class FeatureMemory:
@@ -73,6 +73,7 @@ class RegionMapper(OnlineMapper):
         super().initialize(points, colors)
         self.regions = RegionMap(len(points))
         self.surface_ids = np.zeros(len(points), np.int32)
+        self.tracks = SurfaceTracks(len(points)) if "region-tracks" in self.experiments else None
         self.last_refresh = 0
         self.region_changes = 0
         self.region_comparisons = 0
@@ -89,6 +90,8 @@ class RegionMapper(OnlineMapper):
         self.regions.resize(keep, added, source, split_count)
         fresh = np.zeros(added, np.int32) if source is None else self.surface_ids[source]
         self.surface_ids = np.concatenate((self.surface_ids[keep], fresh))
+        if self.tracks is not None:
+            self.tracks.resize(keep, added, source)
 
     @torch.no_grad()
     def observe_regions(self, camera, pose, intrinsics, rgb, grid, device_depth):
@@ -153,8 +156,10 @@ class RegionMapper(OnlineMapper):
             self.memory.embedding.cpu().numpy(),
             self.regions.ids,
             self.regions.support,
-            self.surface_ids,
+            self.surface_ids if self.tracks is None else self.tracks.raw,
         )
+        if self.tracks is not None:
+            current = self.tracks.update(current, self.surface_ids)
         shared = (current > 0) & (self.surface_ids > 0)
         self.region_comparisons += int(shared.sum())
         self.region_changes += int(np.count_nonzero(shared & (self.surface_ids != current)))
@@ -166,6 +171,13 @@ class RegionMapper(OnlineMapper):
         report["feature_refinements"] = self.refinements
         report["id_changes"] = self.region_changes
         report["id_comparisons"] = self.region_comparisons
+        if self.tracks is not None:
+            report["raw_id_changes"] = self.tracks.raw_changes
+            report["raw_id_change_rate"] = (
+                self.tracks.raw_changes / self.region_comparisons
+                if self.region_comparisons
+                else None
+            )
         report["id_change_rate"] = (
             self.region_changes / self.region_comparisons if self.region_comparisons else None
         )

@@ -151,7 +151,10 @@ class MapTracker:
             from landmarks import LandmarkTracks
 
             self.landmarks = LandmarkTracks(joint_depth="jointdepth" in experiments and not sensor)
-        retain = "anchors" in experiments or self.refine or self.landmarks is not None
+        self.pnp_guard = "pnp-guard" in experiments
+        retain = (
+            "anchors" in experiments or self.refine or self.landmarks is not None or self.pnp_guard
+        )
         self.anchors = None
         if "anchors" in experiments and motion_prior in ("orb-pnp", "orb-xfeat"):
             from anchors import AnchorTracks
@@ -231,9 +234,14 @@ class MapTracker:
                 initial[:3, :3] = torch.stack((x, torch.cross(z, x, dim=0), z), dim=1)
             if self.keyframe_mode:
                 weight = self.motion_weight if len(self.history) >= 2 else 0.0
+                guarded = self.pnp_guard and pnp_used and self.wheels is None
                 if source in ("points", "wheels"):
                     # Depth and wheels can differ in scale. Refine close to the measured motion.
                     weight = WHEEL_WEIGHT
+                elif guarded:
+                    from landmarks import pnp_weight
+
+                    weight = pnp_weight(self.orb.matches, delta, rgbd[1], intrinsics)
                 try:
                     pose, stats = track_keyframe_rgbd(
                         model,
@@ -254,6 +262,8 @@ class MapTracker:
                     if delta is None or not supported or "coverage" not in str(error):
                         raise
                     pose, stats = initial, dict(tracking_skipped=True)
+                if guarded and not stats.get("tracking_skipped"):
+                    stats["pnp_weight"] = weight
             else:
                 pose, stats = track(model, initial, intrinsics, batch, self.iterations)
             if self.hold_pnp and pnp_used and inliers >= 100:

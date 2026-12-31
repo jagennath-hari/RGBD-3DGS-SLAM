@@ -312,6 +312,27 @@ class TrackingChecks(unittest.TestCase):
             self.assertEqual(prior.update(frame, depth, self.intrinsics), (None, 0))
             self.assertIsNone(prior.matches)
 
+    @patch.dict("os.environ", SPLAT_EXPERIMENTS="pnp-guard")
+    def test_visual_guard_preserves_refinement_and_wheel_policy(self):
+        wheels = unittest.mock.Mock(source="points")
+        wheels.update.return_value = np.eye(4)
+        for odometry, expected in ((None, 25.0), (wheels, WHEEL_WEIGHT)):
+            tracker = MapTracker(
+                60, keyframe_mode=True, rgbd_preset=True, motion_prior="orb-pnp", wheels=odometry
+            )
+            self.assertTrue(tracker.orb.retain_matches)
+            with (
+                patch.object(tracker.orb, "update", side_effect=[(None, 0), (np.eye(4), 120)]),
+                patch("landmarks.pnp_weight", return_value=25.0) as weight,
+                patch("scene.track_keyframe_rgbd", return_value=(self.pose, {})) as refine,
+            ):
+                tracker.update(None, 0, self.intrinsics, self.batch)
+                _, stats = tracker.update(None, 0.03, self.intrinsics, self.batch)
+                self.assertEqual(weight.call_count, int(odometry is None))
+                self.assertEqual(refine.call_count, 1)
+                self.assertEqual(refine.call_args.kwargs["motion_weight"], expected)
+                self.assertEqual("pnp_weight" in stats, odometry is None)
+
     def test_orb_prior_always_refines_and_falls_back_by_interval(self):
         delta = np.eye(4)
         delta[0, 3] = 0.1

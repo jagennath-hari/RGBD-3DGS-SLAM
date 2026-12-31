@@ -3,6 +3,8 @@
 The comparison uses [RGBD-3DGS-SLAM 4949cc5](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/4949cc532e5508ec97b7da8f4ce9e7d4329243c9)
 and [SplatSLAM 9118927](https://github.com/jagennath-hari/SplatSLAM/commit/911892765edc1d6cfe8fcd258e5b03fddfbf122f).
 Of 84 runs, 83 passed the frame audit and produced complete reports.
+The [follow-up](#pose-and-region-stability) repeats the Pioneer tests
+and evaluates two new options separately from the original ranking.
 
 **Keep the control as the default.** For further work on localization and
 surface reconstruction, try Landmarks first. It combines persistent
@@ -85,6 +87,7 @@ changes in the original units.
 - **Image** uses PSNR, SSIM and LPIPS on observed views.
 - **Regions** uses the fraction of assigned Gaussians and the region ID
   change rate. These measure coverage and consistency. No semantic labels were used.
+
 ## Dropped frames
 
 17 matched scenes and 2,069 RGB frames per setting.
@@ -175,3 +178,78 @@ Lower ATE and higher F1 are better.
 | fr1-360 | 756 | 17.56 / 27.97 | 16.82 / 31.20 | 38.61 / 27.86 | 35.57 / 24.60 |
 | fr2-pioneer-360 | 1225 | 97.84 / 55.68 | 114.62 / 37.19 | 127.74 / 52.74 | 101.55 / 57.68 |
 | fr3-walking-xyz | 859 | 71.92 / 26.44 | 27.51 / 63.78 | 70.85 / 25.21 | 88.18 / 15.15 |
+
+## Pose and region stability
+
+We tested [two opt-in changes](reconstruction.md#pose-refinement-and-region-ids)
+on top of Landmarks. The guard penalizes departures from well-supported
+PnP estimates. Region tracking assigns persistent IDs after grouping.
+Both use the same cached RGB predictions and settings as the original
+RTX A6000 comparison, including 60 tracking steps and no wheel input.
+Only offline evaluation reads reference poses and sensor depth.
+
+### Full-frame Pioneer 360
+
+Means of two runs per setting, 1,225 RGB frames each. The control and
+Landmarks each include one original run and one repeat. The guard
+applied a positive weight on 1,063 of 1,224 frame pairs in each run.
+
+| Setting | Final ATE cm ↓ | ARE ° ↓ | F1 at 10 cm % ↑ | Chamfer cm ↓ | PSNR dB ↑ | SSIM ↑ | LPIPS ↓ | ID changes % ↓ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Control | 114.32 | 10.26 | 57.28 | 22.93 | 18.85 | 0.6969 | 0.5947 | 3.90 |
+| Landmarks | 113.38 | 10.76 | 49.15 | 23.19 | 18.94 | 0.7077 | 0.5954 | 4.75 |
+| Landmarks + guard | 70.17 | 8.35 | 52.64 | 17.84 | 19.55 | 0.7144 | 0.5650 | 4.63 |
+| Landmarks + guard + region tracking | 75.64 | 8.18 | 60.86 | 18.35 | 19.53 | 0.7159 | 0.5602 | 4.14 |
+
+The combined setting reduced average estimated path length from about
+53.5 m with Landmarks to 26.0 m. The reference path measured 16.3 m.
+Landmarks alone scored 37.19% and 61.11% F1 on repeat runs. The ID
+assignment has no path back into geometry or pose optimization, so we
+cannot attribute differences in those metrics to region tracking.
+
+### Other full-frame checks
+
+One complete run per setting. The Landmarks results come from the original
+comparison. The combined setting improved ATE and PSNR on both scenes, but
+lost 8.85 percentage points of F1 on the walking sequence.
+
+| Sequence | Frames | Landmarks → combined ATE cm ↓ | F1 at 10 cm % ↑ | PSNR dB ↑ | ID changes % ↓ |
+|---|---:|---:|---:|---:|---:|
+| fr1-360 | 756 | 16.82 → 15.23 | 31.20 → 33.80 | 15.93 → 16.32 | 4.74 → 4.62 |
+| fr3-walking-xyz | 859 | 27.51 → 9.82 | 63.78 → 54.93 | 13.83 → 14.54 | 6.49 → 6.82 |
+
+### Every sixteenth frame
+
+We compared the first complete Landmarks and combined runs on each of
+18 sequences, 2,117 RGB frames per setting. The combined setting reduced
+ATE on 8 scenes, improved F1 on 7 and reduced ID changes on 14. Median
+changes were +0.35 cm ATE, −1.05 percentage points F1, −0.07 dB PSNR and
+−0.93 percentage points ID changes.
+
+To isolate renaming, we also scored the exact same Gaussian rows before and
+after assigning display IDs within each combined replay. ID changes fell in
+all 18 scenes by a median of 0.22 percentage points. The groups and the
+number of assigned Gaussians stayed identical by construction. This
+comparison isolates a smaller effect than comparing separate SLAM runs.
+
+We repeated both settings on all four Pioneer sequences. Each cell gives
+the two-run mean final ATE in cm / F1 at 10 cm in percent.
+
+| Sequence | Frames per run | Landmarks | Combined |
+|---|---:|---:|---:|
+| fr2-pioneer-360 | 77 | 49.32 / 28.61 | 40.84 / 2.39 |
+| fr2-pioneer-slam | 183 | 114.88 / 28.68 | 119.94 / 28.05 |
+| fr2-pioneer-slam2 | 133 | 148.18 / 12.08 | 157.85 / 10.68 |
+| fr2-pioneer-slam3 | 159 | 63.25 / 31.04 | 80.70 / 33.25 |
+
+On Pioneer 360 the combined runs scored 3.28% and 1.50% F1 at 10 cm.
+At 20 cm the two-run mean reached 64.88%, compared with 68.11% for
+Landmarks. All four runs scored the same 53 matched depth views.
+The looser threshold hides a severe loss of surface precision.
+
+**Keep the defaults unchanged.** For steadier colors without changing
+poses or grouping, try `SPLAT_EXPERIMENTS=region-tracks ./run.sh`.
+Keep the pose guard experimental, particularly with dropped frames.
+The follow-up added 34 complete replays covering 12,186 processed frames
+including repeats. The small repeat counts leave uncertainty about
+the size of the gains.

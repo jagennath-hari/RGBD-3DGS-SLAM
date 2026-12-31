@@ -81,6 +81,8 @@ def parse_args(argv=None):
             "normal",
             "uncertain",
             "landmarks",
+            "pnp-guard",
+            "region-tracks",
             "jointdepth",
             "transmit",
             "dual",
@@ -90,13 +92,20 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
+    if "region-tracks" in experiments and not args.semantics:
+        parser.error("Region tracking requires --semantics")
     if args.motion_prior is None and args.rgbd_preset:
         args.motion_prior = "orb-xfeat"
     elif args.motion_prior == "none":
         args.motion_prior = None
     if {"uncertain", "fused"} <= experiments:
         parser.error("Use normalized with uncertain. The fused loss uses uniform weights.")
-    if experiments & {"anchors", "landmarks", "jointdepth"} and args.motion_prior not in (
+    if experiments & {
+        "anchors",
+        "landmarks",
+        "jointdepth",
+        "pnp-guard",
+    } and args.motion_prior not in (
         "orb-pnp",
         "orb-xfeat",
     ):
