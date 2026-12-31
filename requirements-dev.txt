@@ -1,9 +1,0 @@
-# CPU tests and local checks. Runtime dependencies live in the Docker images.
-numpy==1.26.4
-scipy==1.15.3
-Pillow==11.3.0
-nbformat==5.11.1
-pre-commit==4.7.0
-pyright[nodejs]==1.1.414
-ruff==0.17.8
-shellcheck-py==0.12.0.1

@@ -1,4 +1,4 @@
-# Use the same tools from requirements-dev.txt locally and in CI.
+# Use the dev dependency group in pyproject.toml locally and in CI.
 repos:
   - repo: local
     hooks:
@@ -26,6 +26,6 @@ repos:
       - id: notebooks
         name: Validate Kaggle notebooks
         language: system
-        entry: python tools/check_notebooks.py
-        files: '^(notebooks/.*\.ipynb|tools/check_notebooks\.py)$'
+        entry: python scripts/check_notebooks.py
+        files: '^(notebooks/.*\.ipynb|scripts/check_notebooks\.py)$'
         pass_filenames: false

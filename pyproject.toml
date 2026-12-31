@@ -1,3 +1,16 @@
+[dependency-groups]
+# Local checks and CI. Runtime dependencies live in the Docker images.
+dev = [
+    "numpy==1.26.4",
+    "scipy==1.15.3",
+    "Pillow==11.3.0",
+    "nbformat==5.11.1",
+    "pre-commit==4.7.0",
+    "pyright[nodejs]==1.1.414",
+    "ruff==0.17.8",
+    "shellcheck-py==0.12.0.1",
+]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 100
@@ -14,5 +27,5 @@ typeCheckingMode = "basic"
 include = [
     "src/shared/stream.py",
     "scripts/summarize-splatslam.py",
-    "tools/check_notebooks.py",
+    "scripts/check_notebooks.py",
 ]

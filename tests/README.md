@@ -36,7 +36,7 @@ for the three decoder paths and the replay setup.
 
 ## GitHub Actions
 
-[CI](../.github/workflows/ci.yml) runs the [local hooks](../CONTRIBUTING.md#local-checks)
+[CI](../.github/workflows/ci.yml) runs the [local hooks](../.github/CONTRIBUTING.md#local-checks)
 and the first two tests on pull requests to `main` and on every merge.
 It also verifies submodule revisions, runs actionlint, checks the camera
 and mapper Dockerfiles and starts the viewer. [CodeQL](../.github/workflows/codeql.yml)

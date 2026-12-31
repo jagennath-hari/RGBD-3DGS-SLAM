@@ -134,7 +134,7 @@ Device use is a snapshot of the entire GPU, including TensorRT and other
 allocations. It is distinct from peak memory and PyTorch-only counters.
 
 For reproduction, run these commands inside the `foundationgeo-trt` image
-with `tools/benchmark_foundation.py` mounted in `/opt/inference`, the Desk2
+with `scripts/benchmark_foundation.py` mounted in `/opt/inference`, the Desk2
 RGB index and folder under `/data`, a writable cache at `/cache` and a
 shared output mount at `/out`.
 
@@ -184,7 +184,7 @@ absolute depth difference, 5.08 mm P95 and 0.99990 mean patch cosine similarity.
 ## Wheel odometry prototype
 
 ```bash
-python3 tools/wheel_scale.py path/to/run wheels.txt --offset 0.25 0
+python3 scripts/wheel_scale.py path/to/run wheels.txt --offset 0.25 0
 ```
 
 Use a separate calibration run without revisits and synchronized wheel

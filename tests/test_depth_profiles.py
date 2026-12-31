@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from src.shared.depth_profiles import identity, load, save
-from tools.wheel_scale import estimate
+from scripts.wheel_scale import estimate
 
 
 class ProfileTests(unittest.TestCase):

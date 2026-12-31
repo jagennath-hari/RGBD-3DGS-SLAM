@@ -13,7 +13,7 @@ Build a **3D Gaussian map from RGB video** with [SplatSLAM](https://github.com/a
 [FoundationGeo](https://github.com/mx-liu6/FoundationGeo) estimates depth and camera intrinsics.
 Its features group Gaussians into persistent regions without class labels.
 
-![TUM FR1 Desk from above, with RGB and semantic maps side by side and the moving camera following its estimated path](assets/fr1-desk-regions.gif)
+![TUM FR1 Desk from above, with RGB and semantic maps side by side and the moving camera following its estimated path](docs/assets/fr1-desk-regions.gif)
 
 *FR1 Desk · Yellow marks the camera. Cyan traces its estimated path.*
 
@@ -51,11 +51,11 @@ the map and trajectories under `output/validation/`.
 Follow the estimated camera path through each final map. Both panels show
 the same view, with RGB on the left and semantic regions on the right.
 
-![TUM FR1 Desk with monitors and a game controller in RGB and semantic colors](assets/fr1-desk-first-person.gif)
+![TUM FR1 Desk with monitors and a game controller in RGB and semantic colors](docs/assets/fr1-desk-first-person.gif)
 
-![TUM FR1 Plant with a potted plant in RGB and semantic colors](assets/fr1-plant-first-person.gif)
+![TUM FR1 Plant with a potted plant in RGB and semantic colors](docs/assets/fr1-plant-first-person.gif)
 
-![TUM FR3 Office with a globe and desk in RGB and semantic colors](assets/fr3-office-first-person.gif)
+![TUM FR3 Office with a globe and desk in RGB and semantic colors](docs/assets/fr3-office-first-person.gif)
 
 ## ROS 2 camera
 
@@ -72,7 +72,7 @@ are optional. Supplying both skips FoundationGeo. Sensor depth disables semantic
   <a href="docs/inputs.md">Datasets</a> ·
   <a href="docs/inputs.md#depth-scale">Depth calibration</a> ·
   <a href="docs/README.md">Guides</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href=".github/CONTRIBUTING.md">Contributing</a> ·
   <a href="LICENSE">License</a>
 </p>
 

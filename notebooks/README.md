@@ -39,4 +39,4 @@ Both process every RGB image. No reference pose, sensor depth or fitted
 scale is supplied to the tracker. Outputs vary across runs and GPUs.
 
 The notebook pins a complete Git revision. When updating it, publish the
-runner commit first, update the pin and run `python tools/check_notebooks.py`.
+runner commit first, update the pin and run `python scripts/check_notebooks.py`.

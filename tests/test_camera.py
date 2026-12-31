@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/shared"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/camera"))
 import predict
-from tools.benchmark_foundation import compare
+from scripts.benchmark_foundation import compare
 from stream import (
     HEADER,
     HEIGHT,

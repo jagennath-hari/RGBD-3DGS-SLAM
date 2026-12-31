@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: pyproject.toml
       - name: Verify pinned submodules
         run: |
           status=$(git submodule status --recursive)
@@ -42,10 +42,12 @@ jobs:
           docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
             rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
       - name: Install developer tools
-        run: python -m pip install -r requirements-dev.txt
+        run: |
+          python -m pip install "pip>=25.1"
+          python -m pip install --group dev
       - name: Check Python, shell and Kaggle notebooks
         run: |
-          python -m compileall -q src scripts evaluation tests tools docker notebooks
+          python -m compileall -q src scripts evaluation tests docker notebooks
           pre-commit run --all-files --show-diff-on-failure
       - name: Test camera input, mapping outputs and viewer
         run: python -m unittest discover -s tests
