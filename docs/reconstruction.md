@@ -1,5 +1,8 @@
 # Reconstruction experiments
 
+See the [four-configuration comparison across 18 TUM sequences](reconstruction-comparison.md)
+for the dropped-frame results and three full-frame checks.
+
 The standard demo keeps its current mapper. To try an experiment on the same
 FR1 Desk sequence, select the policies in the environment before launch.
 
