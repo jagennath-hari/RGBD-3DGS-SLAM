@@ -20,7 +20,7 @@ from PIL import Image
 from options import parse_args
 from scene import MapTracker
 from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
-from wheels import WheelOdometry
+from wheels import WheelDepth, WheelOdometry
 
 
 def evaluate_depth(outputs, batch, run):
@@ -157,6 +157,9 @@ def train(args, run, report, output):
         if args.wheels
         else None,
     )
+    wheel_depth = None
+    if args.wheel_depth:
+        wheel_depth = WheelDepth(tracker.wheels, tracker.orb.matcher, tracker.near_plane)
     places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
@@ -175,6 +178,7 @@ def train(args, run, report, output):
         wheel_odometry=bool(args.wheels),
         wheel_fusion=args.wheel_fusion if args.wheels else None,
         wheel_offset=args.wheel_offset if args.wheels else None,
+        wheel_depth=args.wheel_depth,
         seed_spacing=mapper.seed_spacing,
         rotation_keyframes=mapper.rotation_keyframes,
         adaptive_seeds=mapper.adaptive_seeds,
@@ -245,6 +249,9 @@ def train(args, run, report, output):
                 break
             stamp, rgb, depth, allocated, inference_used, intrinsics, inference_ms, *grids = packet
             received = time.perf_counter()
+            if wheel_depth is not None:
+                scale = float(wheel_depth.update(stamp, rgb, depth, intrinsics))
+                depth = depth * scale
             batch = dict(
                 image=torch.from_numpy(rgb).cuda(),
                 depth_image=torch.from_numpy(depth).cuda()[..., None],
@@ -253,6 +260,8 @@ def train(args, run, report, output):
             camera, stats = tracker.update(
                 mapper.model, stamp, intrinsics, batch, rgbd=(rgb, depth)
             )
+            if wheel_depth is not None:
+                stats["wheel_depth_scale"] = scale
             if tracker.refined_depth is not None:
                 depth = tracker.refined_depth
             if tracker.previous_depth_scale is not None:

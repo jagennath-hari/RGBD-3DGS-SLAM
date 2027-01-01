@@ -59,6 +59,7 @@ while (($#)); do
         --wheels|--wheel-offset|--wheel-fusion)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             wheels+=("$1" "$2"); shift 2 ;;
+        --wheel-depth) wheels+=("$1"); shift ;;
         --revisit) revisit=(--revisit); shift ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
@@ -85,6 +86,7 @@ Optional settings
   --revisit            Correct drift at places seen before (requires orb-xfeat)
   --wheels FILE        Fuse wheel odometry during replay (docs/inputs.md)
   --wheel-fusion MODE  graph (default), filter or scale
+  --wheel-depth        Scale each predicted depth image by the wheels
   --wheel-offset X,Y   Camera position in the wheel base, in metres
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
