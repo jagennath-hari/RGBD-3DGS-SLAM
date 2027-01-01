@@ -193,13 +193,17 @@ constrain relative pose. XFeat and LighterGlue match the incoming frame to an
 earlier view, preferring 25 cm of displacement and requiring at least 15 cm.
 Reverse PnP uses the incoming raw depth. Its translation is multiplied by the
 incoming frame's estimated scale inside a robust pose factor. GTSAM jointly
-refines camera poses and log depth scales with Levenberg–Marquardt. Adjacent
-scales have a smoothness prior. The oldest pose anchors the window.
+refines camera poses and log depth scales with Levenberg–Marquardt. The solver
+also compares the raw depths of matched surfaces after transforming them into
+the earlier camera frame. The median log depth ratio constrains relative scale
+when at least 30 valid inliers agree. Adjacent scales have a smoothness prior.
+The oldest pose anchors the window.
 
 The solved pose initializes Gaussian raster tracking. The corrected depth feeds
 tracking, mapping and the next frame's PnP. Without an accepted visual edge,
 the solver keeps the last scale and uses wheel motion when available. Wheel
-gaps reset the pose window. The graph is local and causal. It does not move
+gaps reset the pose window. With continuous odometry, a long RGB gap can
+still carry valid wheel displacement. The graph is local and causal. It does not move
 previously mapped Gaussians when an older pose changes inside the window.
 
 Joint mode implies `--wheel-depth` and bypasses both scale filters. It requires

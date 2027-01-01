@@ -8,6 +8,7 @@ from gtsam.symbol_shorthand import S, X
 from scipy.spatial.transform import Rotation
 
 from pose_graph import inverse, skew
+from wheels import MAX_GAP
 
 
 def visual_error(a, b, s, measured):
@@ -49,6 +50,22 @@ def _visual_factor(i, j, measured, support):
     return g.CustomFactor(noise, [X(i), X(j), S(j)], error)
 
 
+def depth_change(measured, points, pixels, anchor_depth, near_plane):
+    """Estimate log(s_current / s_anchor) on PnP inliers in the anchor's camera."""
+    x, y = np.rint(pixels).astype(int).T
+    z = anchor_depth[y, x]
+    projected = points @ measured[2, :3] + measured[2, 3]
+    valid = np.isfinite(z) & (z > near_plane) & (projected > near_plane)
+    if valid.sum() < 30:
+        return None
+    ratios = np.log(z[valid] / projected[valid])
+    center = np.median(ratios)
+    spread = 1.4826 * np.median(abs(ratios - center))
+    if spread > 0.2:
+        return None
+    return float(center), max(0.05, float(spread))
+
+
 def solve_window(poses, scales, wheels, links):
     """Jointly refine a short pose chain and log scales. Fix its oldest camera."""
     graph, initial = g.NonlinearFactorGraph(), g.Values()
@@ -71,8 +88,14 @@ def solve_window(poses, scales, wheels, links):
                 )
             )
             graph.add(g.BetweenFactorDouble(S(k - 1), S(k), 0.0, iso(1, 0.16)))
-    for link in links:
-        graph.add(_visual_factor(*link))
+    for i, j, measured, support, change in links:
+        graph.add(_visual_factor(i, j, measured, support))
+        if change is not None:
+            offset, sigma = change
+            noise = g.noiseModel.Robust.Create(
+                g.noiseModel.mEstimator.Huber.Create(1.5), iso(1, sigma)
+            )
+            graph.add(g.BetweenFactorDouble(S(i), S(j), offset, noise))
     params = g.LevenbergMarquardtParams()
     params.setMaxIterations(6)
     answer = g.LevenbergMarquardtOptimizer(graph, initial, params).optimize()
@@ -86,6 +109,7 @@ def solve_window(poses, scales, wheels, links):
 class View:
     wheel: np.ndarray
     rgb: np.ndarray
+    depth: np.ndarray
     intrinsics: tuple
     pose: np.ndarray
     log_scale: float
@@ -111,25 +135,41 @@ class JointGraph:
         rays = (new[valid] - intrinsics[2:]) / intrinsics[:2]
         points = np.column_stack((rays * z[valid, None], z[valid]))
         # The 3D points are in the incoming camera. PnP returns current_from_anchor.
+        rows = []
         motion, count = solve_motion(
-            points, old[valid], anchor.intrinsics, fewest=40, ratio=0.1, trials=300
+            points,
+            old[valid],
+            anchor.intrinsics,
+            fewest=40,
+            ratio=0.1,
+            trials=300,
+            inlier_rows=rows,
         )
-        return (inverse(motion), count) if motion is not None else (None, 0)
+        if motion is None:
+            return None, 0, None
+        measured = inverse(motion)
+        change = depth_change(
+            measured, points[rows], old[valid][rows], anchor.depth, self.near_plane
+        )
+        return measured, count, change
 
     def update(self, stamp, rgb, depth, intrinsics, previous, delta, inliers):
         """Return world_from_camera prior, motion source and reverse PnP support."""
         wheel = self.wheels.camera(stamp)
         gap = self.stamp is not None and self.wheels.gap(self.stamp, stamp)
         last = self.last_wheel
+        short_interval = self.stamp is not None and stamp - self.stamp <= MAX_GAP
         self.last_wheel, self.stamp = wheel, stamp
         if (
             last is not None
             and wheel is not None
+            and short_interval
             and not gap
             and delta is not None
             and inliers >= 100
         ):
-            # A discontinuous encoder reading must not shift every subsequent anchor.
+            # Only test for isolated jumps over short intervals. With continuous
+            # odometry a long RGB gap can contain substantial real motion.
             distance = np.linalg.norm(wheel[:3, 3] - last[:3, 3])
             if distance > 2 * np.linalg.norm(delta[:3, 3]) + 0.1:
                 gap = True
@@ -141,7 +181,7 @@ class JointGraph:
                 previous = np.eye(4)
             seed = previous @ delta if delta is not None else previous
             if wheel is not None:
-                self.views.append(View(wheel, rgb, intrinsics, seed, np.log(self.scale)))
+                self.views.append(View(wheel, rgb, depth, intrinsics, seed, np.log(self.scale)))
             return None, "visual" if delta is not None else None, 0
 
         # Prefer a 25 cm baseline over adjacent frames with ill-conditioned translation.
@@ -149,14 +189,14 @@ class JointGraph:
         prev = self.views[-1]
         step = inverse(prev.wheel) @ wheel
         pose = prev.pose @ step
-        current = View(wheel, rgb, intrinsics, pose, np.log(self.scale))
+        current = View(wheel, rgb, depth, intrinsics, pose, np.log(self.scale))
         nodes = self.views + [current]
         links = self.links.copy()
         support = 0
         if shifts.max() >= 0.15:
             i = int(np.argmin(np.where(shifts >= 0.15, abs(shifts - 0.25), np.inf)))
             anchor = self.views[i]
-            measured, count = self._measure(anchor, rgb, depth, intrinsics)
+            measured, count, change = self._measure(anchor, rgb, depth, intrinsics)
             if measured is not None:
                 expected = inverse(anchor.wheel) @ wheel
                 length = np.linalg.norm(measured[:3, 3])
@@ -165,7 +205,7 @@ class JointGraph:
                 if length >= 0.02 and shifts[i] >= 0.15 and turn < np.deg2rad(10):
                     cosine = expected[:3, 3] @ measured[:3, 3] / (length * shifts[i])
                     if cosine > 0.8 and 0.4 < shifts[i] / length < 3:
-                        links.append((i, len(self.views), measured, min(1.0, count / 150)))
+                        links.append((i, len(self.views), measured, min(1.0, count / 150), change))
                         support = count
 
         retain = shifts[-1] >= 0.08 or Rotation.from_matrix(step[:3, :3]).magnitude() >= 0.12
@@ -188,5 +228,5 @@ class JointGraph:
             self.views, self.links = nodes, links
             if len(self.views) > 10:
                 self.views.pop(0)
-                self.links = [(i - 1, j - 1, m, w) for i, j, m, w in links if i > 0]
+                self.links = [(i - 1, j - 1, *data) for i, j, *data in links if i > 0]
         return current.pose, "points" if support else "wheels", support

@@ -14,12 +14,25 @@ HAS_GTSAM = find_spec("gtsam") is not None
 if HAS_GTSAM:
     import gtsam
 
-    from joint_graph import JointGraph, solve_window, visual_error
+    from joint_graph import JointGraph, depth_change, solve_window, visual_error
     from wheels import WheelOdometry
 
 
 @unittest.skipUnless(HAS_GTSAM, "GTSAM required for joint graph tests")
 class JointGraphTests(unittest.TestCase):
+    def test_depth_agreement_reprojects_inliers_into_anchor_camera(self):
+        x = np.arange(60)
+        pixels = np.column_stack((x, x * 0))
+        points = np.column_stack((x * 0, x * 0, np.linspace(1, 2, len(x))))
+        depth = (points[:, 2] + 0.25)[None] * 1.3
+        depth[0, :10] = np.nan
+        depth[0, 10:16] *= 3
+        shift, sigma = depth_change(forward(0.25), points, pixels, depth, 0.2)
+        self.assertAlmostEqual(np.exp(shift), 1.3)
+        self.assertGreater(sigma, 0)
+        depth[0, :40] = 0
+        self.assertIsNone(depth_change(forward(0.25), points, pixels, depth, 0.2))
+
     def test_visual_jacobians_match_gtsam_retractions(self):
         a = gtsam.Pose3.Expmap(np.array([0.12, -0.23, 0.15, 0.4, -0.3, 0.8]))
         b = gtsam.Pose3.Expmap(np.array([0.09, -0.14, 0.18, 0.6, -0.2, 1.3]))
@@ -69,7 +82,7 @@ class JointGraphTests(unittest.TestCase):
             i = max(0, j - 2)
             raw = np.linalg.solve(truth[i], truth[j])
             raw[:3, 3] /= 1.4
-            links.append((i, j, raw, 1.0))
+            links.append((i, j, raw, 1.0, None))
         solved, scales = solve_window(poses, [0.0] * len(poses), wheels, links)
         np.testing.assert_allclose(solved[0], origin, atol=1e-6)
         np.testing.assert_allclose(solved[-1], truth[-1], atol=0.02)
@@ -98,7 +111,7 @@ class RollingWindowTests(unittest.TestCase):
         graph = JointGraph(WheelOdometry(wheel_file, mode="joint"), None, 0.2)
         # Stand in for image matching with the position encoded in each RGB packet.
         graph._measure = Mock(
-            side_effect=lambda anchor, x, *_: (forward((x - anchor.rgb) / 1.4), 150)
+            side_effect=lambda anchor, x, *_: (forward((x - anchor.rgb) / 1.4), 150, None)
         )
         return graph
 
@@ -111,6 +124,7 @@ class RollingWindowTests(unittest.TestCase):
             graph._measure.side_effect = lambda anchor, x, *_: (
                 forward((x - anchor.rgb) / scale),
                 150,
+                None,
             )
             graph.update(t, x, None, None, np.eye(4), None, 0)
             estimates.append(graph.scale)
@@ -169,11 +183,19 @@ class RollingWindowTests(unittest.TestCase):
         np.testing.assert_allclose(pose, forward(0.16), atol=1e-8)
         graph._measure.assert_not_called()
 
+    def test_continuous_wheels_survive_a_long_camera_outage(self):
+        graph = self.graph([(i / 10, i * 0.03) for i in range(31)])
+        graph._measure = Mock(return_value=(None, 0, None))
+        graph.update(0, 0, None, None, None, None, 0)
+        pose, source, _ = graph.update(3, 0.9, None, None, np.eye(4), forward(0.06), 1100)
+        self.assertEqual(source, "wheels")
+        np.testing.assert_allclose(pose, forward(0.9), atol=1e-8)
+
     def test_invalid_reverse_motion_uses_wheels_and_keeps_prior_scale(self):
         for bad in (None, forward(0), forward(-0.2), forward(0.03), forward(2)):
             with self.subTest(measured=bad):
                 graph = self.graph([(0, 0), (0.1, 0.2)])
-                graph._measure = Mock(return_value=(bad, 0 if bad is None else 150))
+                graph._measure = Mock(return_value=(bad, 0 if bad is None else 150, None))
                 graph.update(0, 0, None, None, np.eye(4), None, 0)
                 pose, source, count = graph.update(0.1, 0.2, None, None, np.eye(4), None, 0)
                 graph._measure.assert_called_once()
@@ -190,7 +212,7 @@ class RollingWindowTests(unittest.TestCase):
             if pose is not None:
                 previous = pose
             self.assertLessEqual(len(graph.views), 10)
-            for i, j, measured, _ in graph.links:
+            for i, j, measured, _, _ in graph.links:
                 self.assertTrue(0 <= i < j < len(graph.views))
                 baseline = graph.views[j].rgb - graph.views[i].rgb
                 self.assertAlmostEqual(measured[2, 3] * 1.4, baseline)
