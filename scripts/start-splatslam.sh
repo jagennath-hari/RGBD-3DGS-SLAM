@@ -31,7 +31,9 @@ Usage: scripts/start-splatslam.sh [options]
   --wheels FILE  Fuse wheel odometry with camera tracking during replay
                  (timestamp_s x_m y_m yaw_rad, needs orb-xfeat or orb-pnp)
   --wheel-offset X,Y  Camera position in the wheel base, in metres (default 0,0)
-  --wheel-fusion MODE  graph (default), filter or scale
+  --wheel-fusion MODE  graph (default), joint, filter or scale
+                       joint optimizes pose and predicted depth scale with GTSAM
+                       (splatslam-rgbd with orb-xfeat, without --revisit)
   --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
@@ -144,7 +146,7 @@ while (($#)); do
             case "$1" in
                 --wheels) wheels="$2" ;;
                 --wheel-fusion)
-                    [[ $2 =~ ^(graph|filter|scale)$ ]] || fail 'Choose graph, filter or scale for --wheel-fusion'
+                    [[ $2 =~ ^(graph|joint|filter|scale)$ ]] || fail 'Choose graph, joint, filter or scale for --wheel-fusion'
                     wheel_fusion="$2" ;;
                 --wheel-offset) wheel_offset="$2" ;;
                 --intrinsics) intrinsics="$2" ;;
@@ -246,6 +248,13 @@ fi
 if [[ -n $wheels || -n $wheel_fusion || $wheel_offset != 0,0 ]]; then
     check_wheels "$wheels" "$wheel_offset"
     [[ $sequence != live && ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]] || fail 'Use --wheels with a replay and orb-xfeat or orb-pnp'
+fi
+if [[ $wheel_fusion == joint ]]; then
+    [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat && -z $depth_topic ]] \
+        || fail 'Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth'
+    [[ ${#revisit[@]} == 0 && ! ,${SPLAT_EXPERIMENTS:-}, =~ ,(multiview|spatial|jointdepth), ]] \
+        || fail 'Joint wheel fusion cannot combine with revisits or depth refinement'
+    wheel_depth=(--wheel-depth)
 fi
 ((${#wheel_depth[@]} == 0)) || [[ -n $wheels && -z $depth_topic && ${prior[1]:-} == orb-xfeat ]] \
     || fail 'Use --wheel-depth with --wheels, predicted depth and orb-xfeat'

@@ -152,7 +152,8 @@ class MapTracker:
 
             self.landmarks = LandmarkTracks(joint_depth="jointdepth" in experiments and not sensor)
         self.pnp_guard = "pnp-guard" in experiments
-        retain = self.refine or self.landmarks is not None or self.pnp_guard
+        joint = getattr(wheels, "mode", None) == "joint"
+        retain = self.refine or self.landmarks is not None or self.pnp_guard or joint
         if motion_prior == "orb-pnp":
             from orb_pnp import OrbPnP
 
@@ -165,6 +166,11 @@ class MapTracker:
         if wheels is not None and self.orb is None:
             raise ValueError("Wheel odometry requires an ORB motion prior")
         self.wheels = wheels
+        self.joint = None
+        if joint:
+            from joint_graph import JointGraph
+
+            self.joint = JointGraph(wheels, self.orb.matcher, near_plane)
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -179,6 +185,7 @@ class MapTracker:
             raise ValueError("RGB timestamps must increase")
         delta, inliers = None, 0
         source = None
+        prior = None
         pnp_used = False
         if self.orb is not None:
             # Reuse the incoming CPU packet to avoid reading images back from CUDA.
@@ -186,7 +193,19 @@ class MapTracker:
                 rgbd = batch["image"].cpu().numpy(), batch["depth_image"][..., 0].cpu().numpy()
             delta, inliers = self.orb.update(*rgbd, intrinsics)
             pnp_used = delta is not None
-            if self.wheels is not None:
+            if self.joint is not None:
+                previous = self.pose.detach().cpu().numpy() if self.pose is not None else None
+                prior, source, support = self.joint.update(
+                    stamp, *rgbd, intrinsics, previous, delta, inliers
+                )
+                # The graph measures raw depth. Raster tracking, mapping and the next
+                # frame's forward PnP must all see the same corrected depths.
+                self.refined_depth = rgbd[1] * self.joint.scale
+                self.orb.replace_depth(self.refined_depth)
+                batch["depth_image"] = batch["depth_image"] * self.joint.scale
+                if prior is not None:
+                    pnp_used, inliers = support > 0, support
+            elif self.wheels is not None:
                 delta = self.wheels.update(stamp, delta, inliers=inliers)
                 source = self.wheels.source
                 pnp_used = pnp_used and source != "wheels"
@@ -199,7 +218,9 @@ class MapTracker:
             stats = {"exposure": [0.0, 0.0]} if self.exposure else {}
         else:
             initial = self.pose
-            if self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
+            if prior is not None:
+                initial = self.pose.new_tensor(prior)
+            elif self.motion_prior in ("smooth", "regularized") and len(self.history) >= 2:
                 initial = predict_motion(self.history, stamp)
             elif delta is not None:
                 initial = self.pose @ self.pose.new_tensor(delta)
@@ -254,7 +275,11 @@ class MapTracker:
                     # A fast turn can point at surfaces the map does not cover yet.
                     # A measured wheel step can bridge a complete loss of matches.
                     supported = source == "wheels" or (pnp_used and inliers >= 40)
-                    if delta is None or not supported or "coverage" not in str(error):
+                    if (
+                        (delta is None and prior is None)
+                        or not supported
+                        or "coverage" not in str(error)
+                    ):
                         raise
                     pose, stats = initial, dict(tracking_skipped=True)
                 if guarded and not stats.get("tracking_skipped"):
@@ -281,6 +306,8 @@ class MapTracker:
                     stats["motion_source"] = source
                 if self.motion_prior == "orb-xfeat":
                     stats["xfeat_used"] = self.orb.used_xfeat
+        if self.joint is not None:
+            stats.update(wheel_depth_scale=self.joint.scale, joint_inliers=support)
         if self.refine or self.landmarks is not None:
             matches = None
             relative = None

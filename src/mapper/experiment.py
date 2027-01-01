@@ -158,7 +158,7 @@ def train(args, run, report, output):
         else None,
     )
     wheel_depth = None
-    if args.wheel_depth:
+    if args.wheel_depth and args.wheel_fusion != "joint":
         wheel_depth = WheelDepth(tracker.wheels, tracker.orb.matcher, tracker.near_plane)
     places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps

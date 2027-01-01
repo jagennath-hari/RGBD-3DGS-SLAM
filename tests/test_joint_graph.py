@@ -1,0 +1,204 @@
+"""CPU checks for joint camera motion and monocular depth-scale factors."""
+
+import io
+import sys
+import unittest
+from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mapper"))
+HAS_GTSAM = find_spec("gtsam") is not None
+if HAS_GTSAM:
+    import gtsam
+
+    from joint_graph import JointGraph, solve_window, visual_error
+    from wheels import WheelOdometry
+
+
+@unittest.skipUnless(HAS_GTSAM, "GTSAM required for joint graph tests")
+class JointGraphTests(unittest.TestCase):
+    def test_visual_jacobians_match_gtsam_retractions(self):
+        a = gtsam.Pose3.Expmap(np.array([0.12, -0.23, 0.15, 0.4, -0.3, 0.8]))
+        b = gtsam.Pose3.Expmap(np.array([0.09, -0.14, 0.18, 0.6, -0.2, 1.3]))
+        measured = gtsam.Pose3.Expmap(np.array([0.04, 0.06, -0.01, 0.2, 0.05, 0.35])).matrix()
+        s = np.log(1.4)
+        residual, ja, jb, js = visual_error(a, b, s, measured)
+        self.assertEqual(residual.shape, (6,))
+        self.assertEqual(js.shape, (6, 1))
+
+        def evaluate(step):
+            moved = a.retract(step[:6]), b.retract(step[6:12])
+            return visual_error(*moved, s + step[12], measured)[0]
+
+        eps = 1e-6
+        numerical = np.column_stack(
+            [(evaluate(d) - evaluate(-d)) / (2 * eps) for d in eps * np.eye(13)]
+        )
+        np.testing.assert_allclose(np.hstack((ja, jb, js)), numerical, atol=1e-7)
+
+    def test_visual_translation_uses_log_scale_and_anchor_frame(self):
+        a = gtsam.Pose3.Expmap(np.array([0.2, 0.7, -0.1, 1.0, -0.3, 0.4]))
+        step = gtsam.Pose3.Expmap(np.array([0.01, -0.2, 0.05, 0.0, 0.0, 0.4]))
+        b = a.compose(step)
+        measured = step.matrix()
+        measured[:3, 3] /= 1.4
+        residual, *_ = visual_error(a, b, np.log(1.4), measured)
+        np.testing.assert_allclose(residual, 0, atol=1e-10)
+        wrong, *_ = visual_error(a, b, 0.0, measured)
+        self.assertGreater(np.linalg.norm(wrong), 0.1)
+
+    def test_rotation_alone_is_uninformative_about_scale(self):
+        a = gtsam.Pose3()
+        b = gtsam.Pose3.Expmap(np.array([0.0, 0.25, 0.0, 0.0, 0.0, 0.0]))
+        residual, _, _, js = visual_error(a, b, np.log(1.7), b.matrix())
+        np.testing.assert_allclose(residual, 0, atol=1e-10)
+        np.testing.assert_allclose(js, 0, atol=1e-10)
+
+    def test_metric_wheels_recover_scale_and_correct_pose_drift(self):
+        # Wheel and map coordinate systems have different origins and headings.
+        step = np.array([0, 0.08, 0, 0, 0, 0.25])
+        origin = gtsam.Pose3.Expmap(np.array([0, -0.6, 0, 1.2, 0, 0.5])).matrix()
+        wheels = [gtsam.Pose3.Expmap(i * step).matrix() for i in range(8)]
+        truth = [origin @ pose for pose in wheels]
+        poses = [origin @ gtsam.Pose3.Expmap(i * step * 0.95).matrix() for i in range(8)]
+        links = []
+        for j in range(1, len(poses)):
+            i = max(0, j - 2)
+            raw = np.linalg.solve(truth[i], truth[j])
+            raw[:3, 3] /= 1.4
+            links.append((i, j, raw, 1.0))
+        solved, scales = solve_window(poses, [0.0] * len(poses), wheels, links)
+        np.testing.assert_allclose(solved[0], origin, atol=1e-6)
+        np.testing.assert_allclose(solved[-1], truth[-1], atol=0.02)
+        np.testing.assert_allclose(np.exp(scales[-3:]), 1.4, atol=0.05)
+
+    def test_missing_visual_links_keep_motion_and_scale(self):
+        wheels = [np.eye(4) for _ in range(3)]
+        for i, pose in enumerate(wheels):
+            pose[2, 3] = i * 0.1
+        prior = np.log(1.3)
+        solved, scales = solve_window(wheels, [prior] * len(wheels), wheels, [])
+        np.testing.assert_allclose(solved, wheels, atol=1e-7)
+        np.testing.assert_allclose(scales, prior, atol=1e-7)
+
+
+def forward(distance):
+    step = np.eye(4)
+    step[2, 3] = distance
+    return step
+
+
+@unittest.skipUnless(HAS_GTSAM, "GTSAM required for joint graph tests")
+class RollingWindowTests(unittest.TestCase):
+    def graph(self, samples):
+        wheel_file = io.StringIO("".join(f"{t} {x} 0 0\n" for t, x in samples))
+        graph = JointGraph(WheelOdometry(wheel_file, mode="joint"), None, 0.2)
+        # Stand in for image matching with the position encoded in each RGB packet.
+        graph._measure = Mock(
+            side_effect=lambda anchor, x, *_: (forward((x - anchor.rgb) / 1.4), 150)
+        )
+        return graph
+
+    def test_scale_change_recovers_after_window_has_been_stable(self):
+        samples = [(i / 20, i * 0.04) for i in range(110)]
+        graph = self.graph(samples)
+        estimates = []
+        for i, (t, x) in enumerate(samples):
+            scale = 1.2 if i < 70 else 2.3
+            graph._measure.side_effect = lambda anchor, x, *_: (
+                forward((x - anchor.rgb) / scale),
+                150,
+            )
+            graph.update(t, x, None, None, np.eye(4), None, 0)
+            estimates.append(graph.scale)
+        self.assertAlmostEqual(estimates[69], 1.2, delta=0.02)
+        self.assertAlmostEqual(estimates[-1], 2.3, delta=0.05)
+
+    def test_repeated_transient_observation_does_not_move_anchor_prior(self):
+        samples = [(0, 0), (0.1, 0.2), (0.2, 0.24), (0.3, 0.24)]
+        graph = self.graph(samples)
+        for t, x in samples[:2]:
+            graph.update(t, x, None, None, np.eye(4), None, 0)
+        before = [(v.log_scale, v.pose.copy()) for v in graph.views]
+        for t, x in samples[2:]:
+            graph.update(t, x, None, None, np.eye(4), None, 0)
+        self.assertEqual(len(graph.views), len(before))
+        for view, (log_scale, pose) in zip(graph.views, before):
+            self.assertEqual(view.log_scale, log_scale)
+            np.testing.assert_array_equal(view.pose, pose)
+
+    def test_gap_resets_anchor_and_does_not_replay_wheel_jump(self):
+        samples = [(0, 0), (0.1, 0.2), (0.6, 8.0), (0.7, 8.1)]
+        graph = self.graph(samples)
+        graph.update(0, 0, None, None, np.eye(4), None, 0)
+        graph.update(0.1, 0.2, None, None, forward(0), None, 0)
+        self.assertTrue(graph.links)
+        pose, source, count = graph.update(0.6, 8.0, None, None, forward(0.2), forward(0.3), 80)
+        self.assertIsNone(pose)
+        self.assertEqual((source, count), ("visual", 0))
+        self.assertFalse(graph.links)
+        self.assertEqual(len(graph.views), 1)
+        pose, source, _ = graph.update(0.7, 8.1, None, None, forward(0.5), None, 0)
+        np.testing.assert_allclose(pose, forward(0.6), atol=1e-8)
+        self.assertEqual(source, "wheels")
+        self.assertEqual(graph._measure.call_count, 1)
+
+    def test_missing_odometry_breaks_the_window_until_a_new_anchor(self):
+        graph = self.graph([(0, 0), (0.1, 0.2), (0.6, 8.0), (0.7, 8.1)])
+        graph.update(0, 0, None, None, None, None, 0)
+        graph.update(0.1, 0.2, None, None, np.eye(4), None, 0)
+        self.assertTrue(graph.links)
+        pose, source, count = graph.update(0.3, 0.3, None, None, forward(0.2), None, 0)
+        self.assertEqual((pose, source, count), (None, None, 0))
+        self.assertFalse(graph.views)
+        self.assertFalse(graph.links)
+        graph.update(0.6, 8.0, None, None, forward(0.5), None, 0)
+        pose, source, _ = graph.update(0.7, 8.1, None, None, forward(0.5), None, 0)
+        np.testing.assert_allclose(pose, forward(0.6), atol=1e-8)
+        self.assertEqual(source, "wheels")
+
+    def test_strong_visual_evidence_rejects_discontinuous_encoder_motion(self):
+        graph = self.graph([(0, 0), (0.1, 2.0), (0.2, 2.1)])
+        graph.update(0, 0, None, None, np.eye(4), None, 0)
+        _, source, _ = graph.update(0.1, 2, None, None, np.eye(4), forward(0.06), 150)
+        self.assertEqual(source, "visual")
+        pose, _, _ = graph.update(0.2, 2.1, None, None, forward(0.06), None, 0)
+        np.testing.assert_allclose(pose, forward(0.16), atol=1e-8)
+        graph._measure.assert_not_called()
+
+    def test_invalid_reverse_motion_uses_wheels_and_keeps_prior_scale(self):
+        for bad in (None, forward(0), forward(-0.2), forward(0.03), forward(2)):
+            with self.subTest(measured=bad):
+                graph = self.graph([(0, 0), (0.1, 0.2)])
+                graph._measure = Mock(return_value=(bad, 0 if bad is None else 150))
+                graph.update(0, 0, None, None, np.eye(4), None, 0)
+                pose, source, count = graph.update(0.1, 0.2, None, None, np.eye(4), None, 0)
+                graph._measure.assert_called_once()
+                np.testing.assert_allclose(pose, forward(0.2), atol=1e-8)
+                self.assertEqual((source, count, graph.scale), ("wheels", 0, 1.0))
+                self.assertFalse(graph.links)
+
+    def test_anchor_eviction_preserves_link_endpoints_and_metric_scale(self):
+        samples = [(i * 0.1, i * 0.12) for i in range(25)]
+        graph = self.graph(samples)
+        previous = np.eye(4)
+        for t, x in samples:
+            pose, source, _ = graph.update(t, x, None, None, previous, None, 0)
+            if pose is not None:
+                previous = pose
+            self.assertLessEqual(len(graph.views), 10)
+            for i, j, measured, _ in graph.links:
+                self.assertTrue(0 <= i < j < len(graph.views))
+                baseline = graph.views[j].rgb - graph.views[i].rgb
+                self.assertAlmostEqual(measured[2, 3] * 1.4, baseline)
+        self.assertTrue(graph.links)
+        self.assertEqual(source, "points")
+        self.assertAlmostEqual(graph.scale, 1.4, delta=0.05)
+        np.testing.assert_allclose(pose, forward(samples[-1][1]), atol=0.02)
+
+
+if __name__ == "__main__":
+    unittest.main()

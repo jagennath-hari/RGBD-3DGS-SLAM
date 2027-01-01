@@ -46,6 +46,36 @@ class ReconstructionOptions(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.parse("", *wheels, "--wheel-depth", **source)
 
+    def test_joint_wheel_fusion_implies_depth_only_in_joint_mode(self):
+        wheels = ("--wheels", "wheels.txt")
+        default = self.parse("", *wheels)
+        self.assertEqual(default.wheel_fusion, "graph")
+        self.assertFalse(default.wheel_depth)
+        for flags in ((), ("--wheel-depth",)):
+            args = self.parse("landmarks", *wheels, "--wheel-fusion", "joint", *flags)
+            self.assertEqual(args.wheel_fusion, "joint")
+            self.assertTrue(args.wheel_depth)
+            self.assertEqual(args.motion_prior, "orb-xfeat")
+
+    def test_joint_wheel_fusion_requires_compatible_replay(self):
+        joint = ("--wheel-fusion", "joint")
+        with self.assertRaises(SystemExit):
+            self.parse("", *joint)
+        options = (*joint, "--wheels", "wheels.txt")
+        for flags in (
+            ("--revisit",),
+            ("--motion-prior", "orb-pnp"),
+            ("--profile", "splatslam-window", "--motion-prior", "orb-xfeat"),
+        ):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                self.parse("", *options, *flags)
+        for experiment in ("multiview", "spatial", "jointdepth"):
+            with self.subTest(experiment=experiment), self.assertRaises(SystemExit):
+                self.parse(experiment, *options)
+        for source in ({"backend": "sensor"}, {"depth_topic": "/camera/depth"}):
+            with self.subTest(source=source), self.assertRaises(SystemExit):
+                self.parse("", *options, **source)
+
     def test_surface_policy_dependencies(self):
         self.parse("landmarks,transmit,pnp-guard,region-tracks", "--semantics")
         with self.assertRaises(SystemExit):

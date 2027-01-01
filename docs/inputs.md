@@ -175,8 +175,39 @@ offsets and a tilted camera can still bias the result.
 
 The report records the mode, offset and per-step motion source counts.
 `points` means both sensors contributed, `wheels` means wheel-only initialization,
-`visual` means a wheel jump was rejected, and `unavailable` means there was no
+`visual` means only visual motion was used, and `unavailable` means there was no
 usable wheel interval. The initial frame has no motion estimate.
+
+### Joint pose and depth scale (experimental)
+
+To try the GTSAM solver, use the wheel file extracted from the **same** drive.
+For example, with the Pioneer 360 file above, run
+
+```bash
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint
+```
+
+The mapper keeps up to ten camera views spaced by motion. Wheel measurements
+constrain relative pose. XFeat and LighterGlue match the incoming frame to an
+earlier view, preferring 25 cm of displacement and requiring at least 15 cm.
+Reverse PnP uses the incoming raw depth. Its translation is multiplied by the
+incoming frame's estimated scale inside a robust pose factor. GTSAM jointly
+refines camera poses and log depth scales with Levenberg–Marquardt. Adjacent
+scales have a smoothness prior. The oldest pose anchors the window.
+
+The solved pose initializes Gaussian raster tracking. The corrected depth feeds
+tracking, mapping and the next frame's PnP. Without an accepted visual edge,
+the solver keeps the last scale and uses wheel motion when available. Wheel
+gaps reset the pose window. The graph is local and causal. It does not move
+previously mapped Gaussians when an older pose changes inside the window.
+
+Joint mode implies `--wheel-depth` and bypasses both scale filters. It requires
+the RGB-D profile with predicted depth and ORB + XFeat. It cannot be combined
+with `--revisit` or the separate depth refinement experiments. It does not use
+accelerometer data. Check `wheel_fusion` in `report.json` and `wheel_depth_scale`
+and `joint_inliers` in `trajectory.jsonl`. To compare against the existing filters,
+replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
 
 ### Pioneer SLAM reconstruction baseline
 

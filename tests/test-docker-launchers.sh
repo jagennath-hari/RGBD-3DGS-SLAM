@@ -192,6 +192,24 @@ if grep -Fxq -- --wheel-depth "$DOCKER_LOG"; then exit 1; fi
 "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-depth
 grep -Fxq -- --wheel-depth "$DOCKER_LOG"
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-depth 2>/dev/null; then exit 1; fi
+joint=(--profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-fusion joint)
+for flag in '' --wheel-depth; do
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" "${joint[@]}" ${flag:+"$flag"}
+    check_launcher_option --wheel-fusion joint
+    check_launcher_option --motion-prior orb-xfeat
+    [[ $(grep -Fxc -- --wheel-depth "$DOCKER_LOG") == 1 ]]
+done
+: > "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-fusion joint 2>/dev/null; then exit 1; fi
+for args in '--motion-prior orb-pnp' '--revisit' '--profile splatslam-window --motion-prior orb-xfeat'; do
+    read -ra options <<< "$args"
+    if "$launcher" "${paths[@]}" "${joint[@]}" "${options[@]}" 2>/dev/null; then exit 1; fi
+done
+for experiment in multiview spatial jointdepth; do
+    if SPLAT_EXPERIMENTS="landmarks,$experiment,transmit" "$launcher" "${paths[@]}" "${joint[@]}" 2>/dev/null; then exit 1; fi
+done
+[[ ! -s $DOCKER_LOG ]]
 for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb' '--motion-prior orb-pnp --wheel-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" "${options[@]}" 2>/dev/null; then exit 1; fi

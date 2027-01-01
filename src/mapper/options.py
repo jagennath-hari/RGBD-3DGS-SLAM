@@ -41,7 +41,11 @@ def parse_args(argv=None):
     )
     parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
-    parser.add_argument("--wheel-fusion", choices=("graph", "filter", "scale"))
+    parser.add_argument(
+        "--wheel-fusion",
+        choices=("graph", "joint", "filter", "scale"),
+        help="Use joint for GTSAM pose and depth-scale optimization (implies --wheel-depth)",
+    )
     parser.add_argument("--wheel-depth", action="store_true", help="Scale predicted depth")
     parser.add_argument("--wheel-offset", type=planar, default=(0.0, 0.0))
     parser.add_argument("--seed-spacing", type=int, default=8)
@@ -112,7 +116,16 @@ def parse_args(argv=None):
     sensor_depth = (
         bool(os.getenv("SPLATSLAM_DEPTH_TOPIC")) or os.getenv("DEPTH_BACKEND") == "sensor"
     )
-    if experiments & (refinement | {"jointdepth"}):
+    depth_refinement = experiments & (refinement | {"jointdepth"})
+    if args.wheel_fusion == "joint":
+        if not args.rgbd_preset or args.motion_prior != "orb-xfeat" or sensor_depth:
+            parser.error(
+                "Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth"
+            )
+        if args.revisit or depth_refinement:
+            parser.error("Joint wheel fusion cannot combine with revisits or depth refinement")
+        args.wheel_depth = True
+    if depth_refinement:
         if args.motion_prior not in ("orb-pnp", "orb-xfeat"):
             parser.error("Depth refinement requires an ORB motion prior")
         if sensor_depth:

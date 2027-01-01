@@ -45,7 +45,7 @@ class WheelOdometry:
         dt = np.diff(rows[:, 0])
         if not (dt > 0).all():
             raise ValueError("Wheel timestamps must increase")
-        if mode not in ("graph", "filter", "scale"):
+        if mode not in ("graph", "filter", "scale", "joint"):
             raise ValueError("Unknown wheel fusion mode")
         rows[:, 3] = np.unwrap(rows[:, 3])
         self.rows = rows
