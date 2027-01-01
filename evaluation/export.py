@@ -175,6 +175,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         "revisit",
         "wheel_odometry",
         "wheel_fusion",
+        "wheel_depth",
         "wheel_offset",
         "wheel_motion_sources",
         "foundationgeo-trt_peak_allocated_mib",

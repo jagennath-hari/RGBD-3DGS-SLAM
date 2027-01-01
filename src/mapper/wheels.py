@@ -173,7 +173,9 @@ class WheelDepth:
         # Log scale: a constant level for this scene plus a deviation that fades.
         self.state, self.covariance = np.zeros(2), np.diag([0.3**2, self.SPREAD**2])
         self.stamp = None
-        self.views = deque()
+        # Short back-and-forth motion can exceed the sample spacing forever
+        # without reaching a PnP baseline. Bound retained 640x480 RGB to 14 MiB.
+        self.views = deque(maxlen=16)
 
     def update(self, stamp, rgb, depth, intrinsics):
         if self.stamp is not None:
@@ -216,12 +218,19 @@ class WheelDepth:
         return 0.0 if motion is None else np.linalg.norm(motion[:3, 3])
 
     def _observe(self, distance, length):
-        if length < 0.02:
+        if not np.isfinite(length) or length < 0.02:
             return
-        residual = np.log(distance / length) - self.state.sum()
-        if abs(residual) > 0.7:
+        measurement = np.log(distance / length)
+        residual = measurement - self.state.sum()
+        # A succession of short PnP estimates can each pass the innovation
+        # test while driving the scale far from the long-term scene estimate.
+        scene_sigma = np.sqrt(self.covariance[0, 0] + self.SPREAD**2)
+        if abs(residual) > 0.7 or abs(measurement - self.state[0]) > 3 * scene_sigma:
             return
-        noise = 0.05**2 + (0.016 / distance) ** 2
+        # Split the baseline noise budget equally between the two lengths
+        # and propagate through log(distance) - log(length). Short PnP
+        # translations now receive less weight even with a long wheel baseline.
+        noise = 0.05**2 + 0.5 * 0.016**2 * (distance**-2 + length**-2)
         gain = self.covariance.sum(1) / (self.covariance.sum() + noise)
         self.state += gain * residual
         self.covariance -= np.outer(gain, self.covariance.sum(0))

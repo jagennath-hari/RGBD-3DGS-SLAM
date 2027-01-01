@@ -233,6 +233,28 @@ class WheelDepthTests(unittest.TestCase):
         still = self.drive(np.full(9, 1.2), step=0.001)
         np.testing.assert_array_equal(still, 1.0)
 
+    def test_short_pnp_translations_cannot_ratchet_up_scale(self):
+        # The wheel baseline spans four 4 cm steps. A burst of increasingly
+        # underestimated PnP translations passes a frame-to-frame gate alone.
+        scales = np.r_[np.full(100, 1.2), np.linspace(1.3, 4, 20), np.full(10, 1.2)]
+        stamps = np.arange(len(scales)) * 0.05
+        rows = np.column_stack((stamps, stamps * 0.8, 0 * stamps, 0 * stamps))
+        estimate = WheelDepth(odometry(rows), None, 0.2)
+        with patch.object(estimate, "_length", side_effect=0.16 / scales[4:]):
+            result = [estimate.update(t, i, None, self.K) for i, t in enumerate(stamps)]
+        self.assertLess(max(result), 2.0)
+        self.assertAlmostEqual(result[-1], 1.2, delta=0.05)
+
+    def test_oscillation_below_baseline_bounds_retained_images(self):
+        stamps = np.arange(100) * 0.05
+        x = np.arange(100) % 2 * 0.04
+        rows = np.column_stack((stamps, x, 0 * stamps, 0 * stamps))
+        estimate = WheelDepth(odometry(rows), None, 0.2)
+        for i, stamp in enumerate(stamps):
+            self.assertEqual(estimate.update(stamp, i, None, self.K), 1.0)
+        self.assertLessEqual(len(estimate.views), 16)
+        self.assertEqual(estimate.views[-1][1], 99)
+
 
 if __name__ == "__main__":
     unittest.main()

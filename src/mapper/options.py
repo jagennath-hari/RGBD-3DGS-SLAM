@@ -42,7 +42,7 @@ def parse_args(argv=None):
     parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
     parser.add_argument("--wheel-fusion", choices=("graph", "filter", "scale"))
-    parser.add_argument("--wheel-depth", action="store_true", help="Scale each depth image")
+    parser.add_argument("--wheel-depth", action="store_true", help="Scale predicted depth")
     parser.add_argument("--wheel-offset", type=planar, default=(0.0, 0.0))
     parser.add_argument("--seed-spacing", type=int, default=8)
     parser.add_argument("--rotation-keyframes", action="store_true")
@@ -109,10 +109,13 @@ def parse_args(argv=None):
         parser.error("Loop experiments and Gaussian deformation require --revisit")
     if "deform" in experiments and not experiments & refinement:
         parser.error("Gaussian deformation requires multiview or spatial depth refinement")
+    sensor_depth = (
+        bool(os.getenv("SPLATSLAM_DEPTH_TOPIC")) or os.getenv("DEPTH_BACKEND") == "sensor"
+    )
     if experiments & (refinement | {"jointdepth"}):
         if args.motion_prior not in ("orb-pnp", "orb-xfeat"):
             parser.error("Depth refinement requires an ORB motion prior")
-        if os.getenv("SPLATSLAM_DEPTH_TOPIC") or os.getenv("DEPTH_BACKEND") == "sensor":
+        if sensor_depth:
             parser.error("Depth refinement requires predicted depth")
     if args.semantics and not args.rgbd_preset:
         parser.error("Semantic regions require splatslam-rgbd")
@@ -135,6 +138,8 @@ def parse_args(argv=None):
         parser.error("Revisits require splatslam-rgbd with the orb-xfeat motion prior")
     if args.wheel_depth and not (args.wheels and args.motion_prior == "orb-xfeat"):
         parser.error("--wheel-depth requires --wheels and --motion-prior orb-xfeat")
+    if args.wheel_depth and sensor_depth:
+        parser.error("--wheel-depth requires predicted depth")
     if args.wheels and args.motion_prior not in ("orb-pnp", "orb-xfeat"):
         parser.error("Wheel odometry requires orb-pnp or orb-xfeat")
     if args.profile == "splatslam" and (
