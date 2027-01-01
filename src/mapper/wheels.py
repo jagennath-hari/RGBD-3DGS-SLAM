@@ -167,6 +167,7 @@ class WheelDepth:
 
     BASELINE = 0.15  # metres. Shorter steps measure PnP noise rather than scale.
     SPREAD, MEMORY = 0.2, 2.5  # size (log) and duration (s) of the deviations
+    DRIFT = 0.0005  # variance (log) the scene level gains per second
 
     def __init__(self, wheels, matcher, near_plane):
         self.wheels, self.matcher, self.near_plane = wheels, matcher, near_plane
@@ -183,6 +184,8 @@ class WheelDepth:
             self.state[1] *= keep
             self.covariance *= np.outer([1, keep], [1, keep])
             self.covariance[1, 1] += self.SPREAD**2 * (1 - keep**2)
+            # Keep the scene level open to a lasting change after a long stable stretch.
+            self.covariance[0, 0] += self.DRIFT * (stamp - self.stamp)
             if self.wheels.gap(self.stamp, stamp):
                 self.views.clear()
         self.stamp = stamp

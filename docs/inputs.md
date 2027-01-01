@@ -273,7 +273,9 @@ depth. Dividing wheel displacement by the PnP translation length gives a scale
 measurement. A two-state Kalman filter separates the scene scale from temporary
 changes that decay with a 2.5 s time constant. Short PnP translations get less
 weight. Measurements inconsistent with either the current estimate or the
-longer-term scene scale are rejected.
+longer-term scene scale are rejected. The variance of the scene scale grows
+slowly, so a lasting change of up to about 2x is still accepted after a long
+stable stretch.
 
 The correction starts at 1.0. If motion or matches are insufficient, the estimate
 relaxes toward the scene scale. The mapper applies the factor before tracking

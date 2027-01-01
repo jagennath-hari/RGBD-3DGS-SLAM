@@ -245,6 +245,16 @@ class WheelDepthTests(unittest.TestCase):
         self.assertLess(max(result), 2.0)
         self.assertAlmostEqual(result[-1], 1.2, delta=0.05)
 
+    def test_recovers_from_a_lasting_jump_after_a_stable_stretch(self):
+        scales = np.r_[np.full(1000, 1.2), np.full(200, 2.3)]
+        stamps = np.arange(len(scales)) * 0.05
+        rows = np.column_stack((stamps, stamps * 0.8, 0 * stamps, 0 * stamps))
+        estimate = WheelDepth(odometry(rows), None, 0.2)
+        with patch.object(estimate, "_length", side_effect=0.16 / scales[4:]):
+            result = [estimate.update(t, i, None, self.K) for i, t in enumerate(stamps)]
+        self.assertAlmostEqual(result[999], 1.2, delta=0.05)
+        self.assertAlmostEqual(result[-1], 2.3, delta=0.1)
+
     def test_oscillation_below_baseline_bounds_retained_images(self):
         stamps = np.arange(100) * 0.05
         x = np.arange(100) % 2 * 0.04
