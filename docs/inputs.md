@@ -260,22 +260,32 @@ not rescaled here. Wheels that slip pass their error on.
 
 The scale of predicted depth changes along a drive. On the four Pioneer sequences the
 factor to the sensor goes from about 1.0 to 1.7. The wheels then correct the poses but not the depth, and the same
-wall lands in several places. `--wheel-depth` measures the scale of every image:
+wall lands in several places. Add `--wheel-depth` to estimate a correction online.
 
 ```bash
 ./run.sh --sequence fr2-pioneer-slam3 --wheels wheels.txt --wheel-offset 0.1,-0.04 \
   --wheel-depth
 ```
 
-It matches the new image to the latest view at least 15 cm away and solves PnP from
-the **new** depth. That gives the distance in the units of this image, the wheels give
-it in metres, and the ratio is the scale of this image, with no lag. A two-state
-Kalman filter separates the level of the scene from deviations that fade in 2.5 s. The
-depth is corrected before tracking and mapping. `wheel_depth_scale` in
-`trajectory.jsonl` records the factor.
+The mapper keeps up to 16 RGB views and matches the current image to the most
+recent retained view at least 15 cm away. Reverse PnP uses the current predicted
+depth. Dividing wheel displacement by the PnP translation length gives a scale
+measurement. A two-state Kalman filter separates the scene scale from temporary
+changes that decay with a 2.5 s time constant. Short PnP translations get less
+weight. Measurements inconsistent with either the current estimate or the
+longer-term scene scale are rejected.
 
-One frame in 8 on a T4 with FoundationGeo PyTorch, supplied intrinsics, no revisits or
-semantics, and up to 60 tracking steps. Mean and range across three seeds.
+The correction starts at 1.0. If motion or matches are insufficient, the estimate
+relaxes toward the scene scale. The mapper applies the factor before tracking
+and mapping. `trajectory.jsonl` records `wheel_depth_scale` for each frame and
+`report.json` records whether `wheel_depth` was enabled. Sensor depth is excluded.
+
+#### Original wheel-depth experiment
+
+These results predate the extra scale rejection and baseline weighting described
+above. Alessandro Potenza processed one frame in 8 on a T4 with FoundationGeo
+PyTorch, supplied intrinsics, no revisits or semantics, and up to 60 tracking
+steps. The tables show the mean and range across three seeds.
 
 Without `--depth-scale`:
 

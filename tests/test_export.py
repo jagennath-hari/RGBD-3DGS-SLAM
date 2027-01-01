@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -50,6 +51,22 @@ class ExportTest(unittest.TestCase):
         np.testing.assert_allclose(
             np.loadtxt(path), [123.4, 2, 3, 4, 0, 0, np.sqrt(0.5), np.sqrt(0.5)]
         )
+
+    def test_report_preserves_wheel_depth_setting(self):
+        with (
+            patch.dict("sys.modules", torch=MagicMock()),
+            patch.object(export, "plot"),
+            patch.object(export.images, "evaluate", return_value={}),
+        ):
+            for setting in ({"wheel_depth": True}, {"wheel_depth": False}, {}):
+                with self.subTest(setting=setting):
+                    metrics = dict(frames=1, mapping_seconds=1.0, wheel_odometry=True, **setting)
+                    export.evaluate(self.root, self.root, self.root, metrics, {}, 1)
+                    report = json.loads((self.root / "report.json").read_text())
+                    if setting:
+                        self.assertIs(report["wheel_depth"], setting["wheel_depth"])
+                    else:
+                        self.assertNotIn("wheel_depth", report)
 
     def test_publish_refuses_collisions_before_writing(self):
         stage = self.root / "stage"

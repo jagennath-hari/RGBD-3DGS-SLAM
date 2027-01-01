@@ -8,8 +8,9 @@ from src.mapper.options import parse_args
 
 
 class ReconstructionOptions(unittest.TestCase):
-    def parse(self, modes, *extra, backend="foundationgeo-trt"):
+    def parse(self, modes, *extra, backend="foundationgeo-trt", depth_topic=""):
         env = dict(SPLAT_EXPERIMENTS=modes, DEPTH_BACKEND=backend, FIXED_CAMERA="1")
+        env["SPLATSLAM_DEPTH_TOPIC"] = depth_topic
         with patch.dict(os.environ, env, clear=True), redirect_stderr(io.StringIO()):
             return parse_args(
                 [
@@ -35,6 +36,15 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertEqual(args.tracking_steps, 60)
         self.assertEqual(args.motion_prior, "orb-xfeat")
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
+
+    def test_wheel_depth_only_scales_predictions(self):
+        wheels = ("--wheels", "wheels.txt")
+        self.assertTrue(self.parse("", *wheels, "--wheel-depth").wheel_depth)
+        for source in ({"backend": "sensor"}, {"depth_topic": "/camera/depth"}):
+            with self.subTest(source=source):
+                self.assertFalse(self.parse("", *wheels, **source).wheel_depth)
+                with self.assertRaises(SystemExit):
+                    self.parse("", *wheels, "--wheel-depth", **source)
 
     def test_surface_policy_dependencies(self):
         self.parse("landmarks,transmit,pnp-guard,region-tracks", "--semantics")
