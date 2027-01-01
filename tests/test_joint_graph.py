@@ -14,12 +14,58 @@ HAS_GTSAM = find_spec("gtsam") is not None
 if HAS_GTSAM:
     import gtsam
 
-    from joint_graph import JointGraph, depth_change, solve_window, visual_error
+    from joint_graph import (
+        DOWN,
+        JointGraph,
+        depth_change,
+        gravity_error,
+        solve_window,
+        visual_error,
+    )
     from wheels import WheelOdometry
 
 
 @unittest.skipUnless(HAS_GTSAM, "GTSAM required for joint graph tests")
 class JointGraphTests(unittest.TestCase):
+    def test_gravity_jacobians_and_yaw_gauge(self):
+        pose = gtsam.Pose3.Expmap(np.array([0.12, -0.23, 0.15, 0.4, -0.3, 0.8]))
+        bias = np.array([0.2, -0.4, 0.9])
+        measured = np.array([-0.8, 9.3, 0.1])
+        residual, jp, jb = gravity_error(pose, bias, measured)
+
+        def evaluate(step):
+            return gravity_error(pose.retract(step[:6]), bias + step[6:], measured)[0]
+
+        eps = 1e-6
+        numerical = np.column_stack(
+            [(evaluate(d) - evaluate(-d)) / (2 * eps) for d in eps * np.eye(9)]
+        )
+        np.testing.assert_allclose(np.hstack((jp, jb)), numerical, atol=1e-7)
+        yaw = gtsam.Pose3.Expmap(np.array([0.0, 1.5, 0.0, 2.0, 3.0, -0.2]))
+        moved = gravity_error(yaw.compose(pose), bias, measured)[0]
+        np.testing.assert_allclose(moved, residual, atol=1e-10)
+
+    def test_gravity_reduces_tilt_drift_while_solving_bias_and_scale(self):
+        wheels = [forward(i * 0.2) for i in range(10)]
+        raw = forward(0.2 / 1.4)
+        raw[:3, :3] = gtsam.Rot3.Expmap(np.array([0.02, 0.0, -0.02])).matrix()
+        links = [(i - 1, i, raw, 1.0, None) for i in range(1, 10)]
+        bias = np.array([0.2, -0.4, 0.9])
+
+        def solve(sigma):
+            gravity = [(i, DOWN + bias, sigma) for i in range(10)] if sigma else []
+            poses, scales, offset = solve_window(wheels, [0.0] * 10, wheels, links, gravity=gravity)
+            self.assertAlmostEqual(np.exp(scales[-1]), 1.4, delta=0.01)
+            return np.linalg.norm(poses[-1][:3, :3].T @ DOWN - DOWN), offset
+
+        plain, absent = solve(None)
+        weak, _ = solve(0.5)
+        strong, estimated = solve(0.1)
+        self.assertIsNone(absent)
+        self.assertLess(strong, 0.5 * plain)
+        self.assertLess(strong, weak)
+        np.testing.assert_allclose(estimated, bias, atol=0.05)
+
     def test_depth_agreement_reprojects_inliers_into_anchor_camera(self):
         x = np.arange(60)
         pixels = np.column_stack((x, x * 0))
@@ -114,6 +160,51 @@ class RollingWindowTests(unittest.TestCase):
             side_effect=lambda anchor, x, *_: (forward((x - anchor.rgb) / 1.4), 150, None)
         )
         return graph
+
+    def test_wheel_acceleration_weakens_or_rejects_apparent_gravity(self):
+        for acceleration in (0.0, 0.6, 1.5):
+            graph = self.graph([(i / 10, acceleration * (i / 10) ** 2 / 2) for i in range(6)])
+            graph.accelerometer = Mock()
+            graph.accelerometer.sample.return_value = (DOWN, 0.1)
+            sample = graph._gravity(0.5, graph.wheels.camera(0.5))
+            if acceleration > 1:
+                self.assertIsNone(sample)
+            else:
+                self.assertAlmostEqual(sample[1], np.hypot(acceleration, 0.1))
+
+    def test_constant_bias_does_not_become_tilt_after_anchor_eviction(self):
+        samples = [(i / 10, i / 10) for i in range(80)]
+        graph = self.graph(samples)
+        graph._measure = Mock(return_value=(None, 0, None))
+        graph.accelerometer = Mock()
+        bias = np.array([0.25, -0.45, 0.9])
+        graph.accelerometer.sample.return_value = (DOWN + bias, 0.1)
+        pose = None
+        for t, x in samples:
+            pose, _, _ = graph.update(t, x, None, None, pose, None, 0)
+        np.testing.assert_allclose(graph.bias, bias, atol=1e-7)
+        np.testing.assert_allclose(pose, forward(samples[-1][1]), atol=1e-7)
+
+    def test_gravity_without_matches_keeps_scale_and_resets_on_wheel_gap(self):
+        graph = self.graph([(0, 0), (0.1, 0.1), (0.2, 0.2), (0.7, 0.7)])
+        graph.accelerometer = Mock()
+        graph.accelerometer.sample.return_value = (DOWN + [0.2, -0.3, 0.9], 0.1)
+        graph._measure.return_value = (None, 0, None)
+        graph._measure.side_effect = None
+        graph.scale = 1.3
+        graph.update(0, 0, None, None, None, None, 0)
+        self.assertFalse(graph.gravity_stats()["gravity_used"])
+        pose, source, count = graph.update(0.1, 0.1, None, None, np.eye(4), None, 0)
+        self.assertEqual((source, count, graph.scale), ("wheels", 0, 1.3))
+        self.assertEqual(graph.gravity_stats()["gravity_factors"], 2)
+        self.assertTrue(graph.gravity_stats()["gravity_used"])
+        self.assertGreater(np.linalg.norm(graph.bias), 0.5)
+        graph.accelerometer.sample.return_value = None
+        graph.update(0.2, 0.2, None, None, pose, None, 0)
+        self.assertFalse(graph.gravity_stats()["gravity_used"])
+        graph.update(0.7, 0.7, None, None, pose, None, 0)
+        self.assertEqual(graph.gravity_stats()["gravity_factors"], 0)
+        np.testing.assert_array_equal(graph.bias, np.zeros(3))
 
     def test_scale_change_recovers_after_window_has_been_stable(self):
         samples = [(i / 20, i * 0.04) for i in range(110)]

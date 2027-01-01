@@ -122,11 +122,11 @@ def solve_window(poses, scales, wheels, links, *, gravity=()):
             )
             graph.add(g.BetweenFactorDouble(S(i), S(j), offset, noise))
     if gravity:
-        # Fit one sensor-frame offset across the window. Do not recycle the
-        # previous posterior as a prior on the same overlapping observations.
+        # The fixed first pose and wheel chain already anchor the shared
+        # offset. A repeated zero-bias prior trades sensor offset for tilt
+        # each time the window advances, even on a perfectly flat drive.
         offsets = [a - poses[k][:3, :3].T @ DOWN for k, a, _ in gravity]
         initial.insert(B(0), np.median(offsets, axis=0))
-        graph.add(g.PriorFactorPoint3(B(0), np.zeros(3), iso(3, 0.6)))
         for k, measured, sigma in gravity:
             graph.add(_gravity_factor(k, measured, sigma))
     params = g.LevenbergMarquardtParams()
