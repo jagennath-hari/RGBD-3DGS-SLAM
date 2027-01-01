@@ -213,6 +213,51 @@ accelerometer data. Check `wheel_fusion` in `report.json` and `wheel_depth_scale
 and `joint_inliers` in `trajectory.jsonl`. To compare against the existing filters,
 replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
 
+#### Full-frame Pioneer comparison
+
+The joint solver reduced final SE(3)-aligned ATE on all four drives. Surface F1
+at 10 cm improved on three drives. PSNR fell on all four, so joint mode remains
+experimental. Each drive contributes equally to the mean.
+
+| Pioneer | Frames | ATE cm, main → joint | F1 %, main → joint | PSNR dB, main → joint |
+| --- | ---: | ---: | ---: | ---: |
+| 360 | 1,225 | 21.06 → 18.37 | 43.69 → 43.96 | 18.90 → 17.63 |
+| SLAM | 2,921 | 61.89 → 35.97 | 49.47 → 57.40 | 16.97 → 16.36 |
+| SLAM2 | 2,113 | 72.33 → 50.72 | 35.30 → 34.13 | 18.27 → 17.22 |
+| SLAM3 | 2,544 | 67.01 → 33.11 | 45.47 → 47.95 | 16.06 → 14.77 |
+| Mean | | 55.57 → 34.54 | 43.48 → 45.86 | 17.55 → 16.50 |
+
+Mean rotation error fell from 11.86° to 8.39°. Mean translation RPE fell from
+1.40 to 1.17 cm over one frame and from 5.15 to 4.63 cm over 30 frames.
+Across 5,667 depth views, drive-averaged input depth MAE fell from 54.05 to
+47.04 cm. Scale changes exceeding a factor of 1.25 in either direction rose
+from 19 to 227 across all frames. Mean Chamfer distance rose from 20.41 to
+20.50 cm, semantic ID changes from 3.40% to 3.66% and LPIPS from 0.647 to
+0.672. SSIM fell from 0.660 to 0.638.
+
+The first joint solver (`b905374`) reached 116.22 cm ATE on SLAM2. Two RGB
+gaps of 3.29 and 3.37 seconds had continuous wheel data. The revision tested
+above (`5da1c8e`) retained wheel travel through those gaps and added the
+matched-surface scale constraint. The test does not isolate their effects.
+
+The baseline reuses earlier runs of `de93d59` with the same source tree as
+`main` at `e5097dd`. Each configuration processed all 8,803 frames once
+on two shared RTX A6000 GPUs, with the same GPU per drive. Both used identical
+cached FoundationGeo TensorRT predictions, inferred fixed intrinsics, seed 42,
+ORB with XFeat fallback, up to 60 tracking steps, local BA, exposure and
+semantics. Neither used manual scale calibration, loop closure or acceleration.
+Reference poses and sensor depths were reserved for scoring. One run per
+configuration cannot establish whether small differences exceed GPU variability.
+
+To try the same mapper settings with fresh inference and the 360 wheel file,
+run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
+  ./run.sh --headless --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint
+```
+
 ### Pioneer SLAM reconstruction baseline
 
 Download the [Pioneer SLAM bag](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_slam.bag)
