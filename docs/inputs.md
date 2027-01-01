@@ -174,7 +174,8 @@ They can use wheel motion alone when matches fail. Sustained slip, clock
 offsets and a tilted camera can still bias the result.
 
 The report records the mode, offset and per-step motion source counts.
-`points` means both sensors contributed, `wheels` means wheel-only initialization,
+`points` means visual matches and wheels contributed, `wheels` means wheel
+initialization without an accepted visual edge,
 `visual` means only visual motion was used, and `unavailable` means there was no
 usable wheel interval. The initial frame has no motion estimate.
 
@@ -208,10 +209,41 @@ previously mapped Gaussians when an older pose changes inside the window.
 
 Joint mode implies `--wheel-depth` and bypasses both scale filters. It requires
 the RGB-D profile with predicted depth and ORB + XFeat. It cannot be combined
-with `--revisit` or the separate depth refinement experiments. It does not use
-accelerometer data. Check `wheel_fusion` in `report.json` and `wheel_depth_scale`
+with `--revisit` or the separate depth refinement experiments. Check
+`wheel_fusion` in `report.json` and `wheel_depth_scale`
 and `joint_inliers` in `trajectory.jsonl`. To compare against the existing filters,
 replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
+
+#### Optional gravity alignment
+
+After downloading Pioneer 360 and extracting its wheel file as above, run
+
+```bash
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint \
+  --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+Use the same drive for RGB, wheels and acceleration. The TUM file contains
+`timestamp_s ax ay az` in seconds and m/s². The loader converts the apparent
+down direction to camera axes as `[ax, ay, -az]`. It samples only the preceding
+150 ms, rejects gaps and shocks, and reduces the weight of noisy measurements.
+When 400 ms of continuous wheel history is available, changes in camera velocity
+further reduce the weight. Above 1 m/s² the graph omits the current reading.
+
+With at least two eligible views, GTSAM fits roll, pitch and a shared three-axis
+bias alongside the wheel, visual and scale factors. It compares measured
+acceleration with the predicted down vector plus bias using a Huber loss.
+Gravity provides no direct yaw, translation or depth-scale measurement.
+The level-start assumption makes mounting tilt hard to distinguish from
+sensor bias. Treat the fitted offset as local to the window. This mode
+does not integrate acceleration to recover velocity or position.
+
+Check `accelerometer` in `report.json` for activation. In `trajectory.jsonl`,
+`gravity_used` and `gravity_sigma` describe the current observation,
+`gravity_factors` counts observations in the solve including older views, and
+`accelerometer_bias` holds the latest fitted offset in m/s². With the flag
+omitted, the graph uses only vision and wheels.
 
 #### Full-frame Pioneer comparison
 
