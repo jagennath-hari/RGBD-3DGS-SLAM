@@ -57,6 +57,18 @@ class ReconstructionOptions(unittest.TestCase):
             self.assertTrue(args.wheel_depth)
             self.assertEqual(args.motion_prior, "orb-xfeat")
 
+    def test_accelerometer_requires_joint_wheels(self):
+        wheels = ("--wheels", "wheels.txt")
+        joint = (*wheels, "--wheel-fusion", "joint")
+        accel = ("--accelerometer", "accelerometer.txt")
+        self.assertIsNone(self.parse("", *joint).accelerometer)
+        args = self.parse("", *joint, *accel)
+        self.assertEqual(args.accelerometer, "accelerometer.txt")
+        self.assertTrue(args.wheel_depth)
+        for flags in ((), wheels, (*wheels, "--wheel-fusion", "filter")):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                self.parse("", *flags, *accel)
+
     def test_joint_wheel_fusion_requires_compatible_replay(self):
         joint = ("--wheel-fusion", "joint")
         with self.assertRaises(SystemExit):

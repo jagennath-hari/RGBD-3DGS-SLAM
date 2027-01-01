@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import gtsam as g
 import numpy as np
-from gtsam.symbol_shorthand import S, X
+from gtsam.symbol_shorthand import B, S, X
 from scipy.spatial.transform import Rotation
 
 from pose_graph import inverse, skew
@@ -66,7 +66,32 @@ def depth_change(measured, points, pixels, anchor_depth, near_plane):
     return float(center), max(0.05, float(spread))
 
 
-def solve_window(poses, scales, wheels, links):
+# The map starts in the first camera's frame. Use the same level, +Y down
+# convention as the wheel model. A constant mounting error enters the bias.
+DOWN = np.array([0.0, 9.81, 0.0])
+
+
+def gravity_error(pose, bias, measured):
+    predicted = pose.rotation().unrotate(DOWN)
+    # Right perturbation of world_from_camera, with no constraint on translation.
+    jacobian = np.column_stack((skew(predicted), np.zeros((3, 3))))
+    return predicted + bias - measured, jacobian, np.eye(3)
+
+
+def _gravity_factor(k, measured, sigma):
+    def error(_, values, jacobians):
+        residual, jp, jb = gravity_error(values.atPose3(X(k)), values.atPoint3(B(0)), measured)
+        if jacobians is not None:
+            jacobians[0], jacobians[1] = jp, jb
+        return residual
+
+    noise = g.noiseModel.Robust.Create(
+        g.noiseModel.mEstimator.Huber.Create(1.5), g.noiseModel.Isotropic.Sigma(3, sigma)
+    )
+    return g.CustomFactor(noise, [X(k), B(0)], error)
+
+
+def solve_window(poses, scales, wheels, links, *, gravity=()):
     """Jointly refine a short pose chain and log scales. Fix its oldest camera."""
     graph, initial = g.NonlinearFactorGraph(), g.Values()
     iso = g.noiseModel.Isotropic.Sigma
@@ -96,12 +121,21 @@ def solve_window(poses, scales, wheels, links):
                 g.noiseModel.mEstimator.Huber.Create(1.5), iso(1, sigma)
             )
             graph.add(g.BetweenFactorDouble(S(i), S(j), offset, noise))
+    if gravity:
+        # Fit one sensor-frame offset across the window. Do not recycle the
+        # previous posterior as a prior on the same overlapping observations.
+        offsets = [a - poses[k][:3, :3].T @ DOWN for k, a, _ in gravity]
+        initial.insert(B(0), np.median(offsets, axis=0))
+        graph.add(g.PriorFactorPoint3(B(0), np.zeros(3), iso(3, 0.6)))
+        for k, measured, sigma in gravity:
+            graph.add(_gravity_factor(k, measured, sigma))
     params = g.LevenbergMarquardtParams()
     params.setMaxIterations(6)
     answer = g.LevenbergMarquardtOptimizer(graph, initial, params).optimize()
     return (
         [answer.atPose3(X(i)).matrix() for i in range(len(poses))],
         [answer.atDouble(S(i)) for i in range(len(poses))],
+        answer.atPoint3(B(0)) if gravity else None,
     )
 
 
@@ -113,17 +147,48 @@ class View:
     intrinsics: tuple
     pose: np.ndarray
     log_scale: float
+    gravity: tuple | None = None
 
 
 class JointGraph:
     """Keep motion-spaced anchors and solve against the incoming frame before raster tracking."""
 
-    def __init__(self, wheels, matcher, near_plane):
+    def __init__(self, wheels, matcher, near_plane, *, accelerometer=None):
         self.wheels, self.matcher, self.near_plane = wheels, matcher, near_plane
+        self.accelerometer = accelerometer
+        self.bias = np.zeros(3)
+        self.gravity_count = 0
+        self.gravity_sigma = None
         self.views = []
         self.links = []
         self.stamp = self.last_wheel = None
         self.scale = 1.0
+
+    def gravity_stats(self):
+        return dict(
+            gravity_used=self.gravity_sigma is not None,
+            gravity_sigma=self.gravity_sigma,
+            gravity_factors=self.gravity_count,
+            accelerometer_bias=self.bias.tolist(),
+        )
+
+    def _gravity(self, stamp, wheel):
+        if self.accelerometer is None or wheel is None:
+            return None
+        sample = self.accelerometer.sample(stamp)
+        if sample is None:
+            return None
+        # A horizontal acceleration can look like tilt even at a plausible
+        # total magnitude. Estimate it from wheel positions in the same frame.
+        dt = 0.2
+        mid, start = self.wheels.camera(stamp - dt), self.wheels.camera(stamp - 2 * dt)
+        if mid is None or start is None or self.wheels.gap(stamp - 2 * dt, stamp):
+            return sample
+        acceleration = np.linalg.norm(wheel[:3, 3] - 2 * mid[:3, 3] + start[:3, 3]) / dt**2
+        if acceleration > 1.0:
+            return None
+        measured, sigma = sample
+        return measured, float(np.hypot(sigma, acceleration))
 
     def _measure(self, anchor, rgb, depth, intrinsics):
         from orb_pnp import solve_motion
@@ -156,6 +221,9 @@ class JointGraph:
     def update(self, stamp, rgb, depth, intrinsics, previous, delta, inliers):
         """Return world_from_camera prior, motion source and reverse PnP support."""
         wheel = self.wheels.camera(stamp)
+        reading = self._gravity(stamp, wheel)
+        self.gravity_count = 0
+        self.gravity_sigma = None
         gap = self.stamp is not None and self.wheels.gap(self.stamp, stamp)
         last = self.last_wheel
         short_interval = self.stamp is not None and stamp - self.stamp <= MAX_GAP
@@ -176,12 +244,15 @@ class JointGraph:
         if gap or wheel is None:
             self.views.clear()
             self.links.clear()
+            self.bias = np.zeros(3)
         if not self.views:
             if previous is None:
                 previous = np.eye(4)
             seed = previous @ delta if delta is not None else previous
             if wheel is not None:
-                self.views.append(View(wheel, rgb, depth, intrinsics, seed, np.log(self.scale)))
+                self.views.append(
+                    View(wheel, rgb, depth, intrinsics, seed, np.log(self.scale), reading)
+                )
             return None, "visual" if delta is not None else None, 0
 
         # Prefer a 25 cm baseline over adjacent frames with ill-conditioned translation.
@@ -189,7 +260,7 @@ class JointGraph:
         prev = self.views[-1]
         step = inverse(prev.wheel) @ wheel
         pose = prev.pose @ step
-        current = View(wheel, rgb, depth, intrinsics, pose, np.log(self.scale))
+        current = View(wheel, rgb, depth, intrinsics, pose, np.log(self.scale), reading)
         nodes = self.views + [current]
         links = self.links.copy()
         support = 0
@@ -209,20 +280,32 @@ class JointGraph:
                         support = count
 
         retain = shifts[-1] >= 0.08 or Rotation.from_matrix(step[:3, :3]).magnitude() >= 0.12
-        if support:
-            poses, logs = solve_window(
+        gravity = [(i, *v.gravity) for i, v in enumerate(nodes) if v.gravity is not None]
+        if len(gravity) < 2:
+            gravity = []
+        if support or (gravity and reading is not None):
+            poses, logs, bias = solve_window(
                 [v.pose for v in nodes],
                 [v.log_scale for v in nodes],
                 [v.wheel for v in nodes],
                 links,
+                gravity=gravity,
             )
+            if bias is not None:
+                self.bias = bias
+                self.gravity_count = len(gravity)
+                self.gravity_sigma = reading[1] if reading is not None else None
             # Keep the oldest prior fixed. A transient solve must never become a
             # second observation of the same image in the next frame.
             if retain:
                 for node, corrected, scale in zip(nodes[1:], poses[1:], logs[1:]):
-                    node.pose, node.log_scale = corrected, scale
-            current.pose, current.log_scale = poses[-1], logs[-1]
-            self.scale = float(np.exp(current.log_scale))
+                    node.pose = corrected
+                    if support:
+                        node.log_scale = scale
+            current.pose = poses[-1]
+            if support:
+                current.log_scale = logs[-1]
+                self.scale = float(np.exp(current.log_scale))
         # Only keep independent baselines. A stationary camera cannot measure scale.
         if retain:
             self.views, self.links = nodes, links

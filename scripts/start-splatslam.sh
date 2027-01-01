@@ -35,6 +35,7 @@ Usage: scripts/start-splatslam.sh [options]
                        joint optimizes pose and predicted depth scale with GTSAM
                        (splatslam-rgbd with orb-xfeat, without --revisit)
   --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
+  --accelerometer FILE  Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -85,6 +86,7 @@ prior=()
 semantics=auto
 revisit=()
 wheels=
+accelerometer=
 wheel_offset=0,0
 wheel_fusion=
 wheel_depth=()
@@ -141,10 +143,11 @@ while (($#)); do
         --build-only|--check|--calibrate-depth)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --wheels|--wheel-fusion|--wheel-offset|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --wheels|--wheel-fusion|--wheel-offset|--accelerometer|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --wheels) wheels="$2" ;;
+                --accelerometer) accelerometer="$2" ;;
                 --wheel-fusion)
                     [[ $2 =~ ^(graph|joint|filter|scale)$ ]] || fail 'Choose graph, joint, filter or scale for --wheel-fusion'
                     wheel_fusion="$2" ;;
@@ -248,6 +251,11 @@ fi
 if [[ -n $wheels || -n $wheel_fusion || $wheel_offset != 0,0 ]]; then
     check_wheels "$wheels" "$wheel_offset"
     [[ $sequence != live && ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]] || fail 'Use --wheels with a replay and orb-xfeat or orb-pnp'
+fi
+if [[ -n $accelerometer ]]; then
+    [[ $wheel_fusion == joint ]] || fail 'Use --accelerometer with --wheel-fusion joint'
+    [[ -f $accelerometer && -s $accelerometer && -r $accelerometer ]] \
+        || fail 'Use --accelerometer with a readable file of timestamp_s ax ay az rows'
 fi
 if [[ $wheel_fusion == joint ]]; then
     [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat && -z $depth_topic ]] \
@@ -402,6 +410,10 @@ map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
 if [[ -n $wheels ]]; then
     map_rgbd+=(-v "$(realpath -- "$wheels"):/wheels.txt:ro")
     profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}" "${wheel_depth[@]}")
+fi
+if [[ -n $accelerometer ]]; then
+    map_rgbd+=(-v "$(realpath -- "$accelerometer"):/accelerometer.txt:ro")
+    profile_args+=(--accelerometer /accelerometer.txt)
 fi
 if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_LIVE_MAP=1 -v "$SPLATSLAM_LIVE_DIR:/live")

@@ -123,6 +123,7 @@ class MapTracker:
         rgbd_preset=False,
         hold_pnp=False,
         wheels=None,
+        accelerometer=None,
     ):
         if (exposure or rgbd_preset) and not keyframe_mode:
             raise ValueError("Camera adjustments require a keyframe profile")
@@ -170,7 +171,9 @@ class MapTracker:
         if joint:
             from joint_graph import JointGraph
 
-            self.joint = JointGraph(wheels, self.orb.matcher, near_plane)
+            self.joint = JointGraph(
+                wheels, self.orb.matcher, near_plane, accelerometer=accelerometer
+            )
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
         self.iterations = iterations
@@ -308,6 +311,8 @@ class MapTracker:
                     stats["xfeat_used"] = self.orb.used_xfeat
         if self.joint is not None:
             stats.update(wheel_depth_scale=self.joint.scale, joint_inliers=support)
+            if self.joint.accelerometer is not None:
+                stats.update(self.joint.gravity_stats())
         if self.refine or self.landmarks is not None:
             matches = None
             relative = None

@@ -41,6 +41,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--revisit", action="store_true")
     parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
+    parser.add_argument("--accelerometer", help="TUM timestamp_s ax ay az for joint wheel fusion")
     parser.add_argument(
         "--wheel-fusion",
         choices=("graph", "joint", "filter", "scale"),
@@ -62,6 +63,8 @@ def parse_args(argv=None):
         parser.error("Wheel fusion and camera offset require --wheels")
     if args.wheels and not args.wheel_fusion:
         args.wheel_fusion = "graph"
+    if args.accelerometer is not None and (not args.accelerometer or args.wheel_fusion != "joint"):
+        parser.error("--accelerometer requires a file and --wheel-fusion joint")
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}

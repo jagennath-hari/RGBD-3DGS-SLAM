@@ -178,6 +178,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         "wheel_depth",
         "wheel_offset",
         "wheel_motion_sources",
+        "accelerometer",
         "foundationgeo-trt_peak_allocated_mib",
         "depthmaster_peak_allocated_mib",
         "foundationgeo_peak_allocated_mib",

@@ -144,6 +144,12 @@ def train(args, run, report, output):
         local_ba=args.local_ba,
         rgbd_preset=args.rgbd_preset,
     )
+    accelerometer = None
+    if args.accelerometer:
+        from accelerometer import Accelerometer
+
+        accelerometer = Accelerometer(args.accelerometer)
+        report["accelerometer"] = True
     tracker = MapTracker(
         args.tracking_steps,
         keyframe_mode=keyframe_mode,
@@ -153,6 +159,7 @@ def train(args, run, report, output):
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
         hold_pnp=args.revisit,
+        accelerometer=accelerometer,
         wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
         if args.wheels
         else None,

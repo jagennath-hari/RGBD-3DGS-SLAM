@@ -83,7 +83,7 @@ class JointGraphTests(unittest.TestCase):
             raw = np.linalg.solve(truth[i], truth[j])
             raw[:3, 3] /= 1.4
             links.append((i, j, raw, 1.0, None))
-        solved, scales = solve_window(poses, [0.0] * len(poses), wheels, links)
+        solved, scales, _ = solve_window(poses, [0.0] * len(poses), wheels, links)
         np.testing.assert_allclose(solved[0], origin, atol=1e-6)
         np.testing.assert_allclose(solved[-1], truth[-1], atol=0.02)
         np.testing.assert_allclose(np.exp(scales[-3:]), 1.4, atol=0.05)
@@ -93,7 +93,7 @@ class JointGraphTests(unittest.TestCase):
         for i, pose in enumerate(wheels):
             pose[2, 3] = i * 0.1
         prior = np.log(1.3)
-        solved, scales = solve_window(wheels, [prior] * len(wheels), wheels, [])
+        solved, scales, _ = solve_window(wheels, [prior] * len(wheels), wheels, [])
         np.testing.assert_allclose(solved, wheels, atol=1e-7)
         np.testing.assert_allclose(scales, prior, atol=1e-7)
 

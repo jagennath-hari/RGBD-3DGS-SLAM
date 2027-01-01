@@ -199,8 +199,18 @@ for flag in '' --wheel-depth; do
     check_launcher_option --wheel-fusion joint
     check_launcher_option --motion-prior orb-xfeat
     [[ $(grep -Fxc -- --wheel-depth "$DOCKER_LOG") == 1 ]]
+    if grep -Fq -- accelerometer "$DOCKER_LOG"; then exit 1; fi
 done
 : > "$DOCKER_LOG"
+accel="$work/my accelerometer.txt"
+printf '0 0 9.8 0\n' > "$accel"
+"$launcher" "${paths[@]}" "${joint[@]}" --accelerometer "$accel"
+check_launcher_option -v "$accel:/accelerometer.txt:ro"
+check_launcher_option --accelerometer /accelerometer.txt
+[[ $(grep -Fc accelerometer.txt:ro "$DOCKER_LOG") == 1 ]]
+: > "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" "${joint[@]}" --accelerometer /missing 2>/dev/null; then exit 1; fi
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --accelerometer "$accel" 2>/dev/null; then exit 1; fi
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-fusion joint 2>/dev/null; then exit 1; fi
 for args in '--motion-prior orb-pnp' '--revisit' '--profile splatslam-window --motion-prior orb-xfeat'; do
     read -ra options <<< "$args"
