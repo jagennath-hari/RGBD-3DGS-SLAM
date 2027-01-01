@@ -4,7 +4,6 @@ from collections import deque
 
 import numpy as np
 
-from orb_pnp import solve_motion
 from pose_graph import optimize, wheel_edges
 
 # OpenCV camera axes (right, down, forward) in a base with x forward and y left.
@@ -203,6 +202,9 @@ class WheelDepth:
         return np.exp(self.state.sum())
 
     def _length(self, old_rgb, rgb, depth, intrinsics):
+        # OpenCV is a runtime dependency. Wheel fusion alone does not need it.
+        from orb_pnp import solve_motion
+
         old, new = self.matcher(old_rgb, rgb)
         x, y = np.rint(new).astype(int).T
         z = depth[y, x]

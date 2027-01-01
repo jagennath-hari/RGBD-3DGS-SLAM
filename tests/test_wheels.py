@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -167,6 +169,22 @@ class WheelOdometryTests(unittest.TestCase):
                 self.assertRaises(ValueError, WheelOdometry, file.name)
 
 
+def solve_translation(points, pixels, intrinsics, **_):
+    """Least-squares PnP for a camera that does not turn, so the test needs no OpenCV."""
+    if len(points) < 40:
+        return None, 0
+    fx, fy, cx, cy = intrinsics
+    rays = (pixels - [cx, cy]) / [fx, fy]
+    rows = np.zeros((len(points), 2, 3))
+    rows[:, 0, 0] = rows[:, 1, 1] = 1
+    rows[:, :, 2] = -rays
+    target = rays * points[:, 2:] - points[:, :2]
+    motion = np.eye(4)
+    motion[:3, 3] = -np.linalg.lstsq(rows.reshape(-1, 3), target.ravel(), rcond=None)[0]
+    return motion, len(points)
+
+
+@patch.dict(sys.modules, orb_pnp=SimpleNamespace(solve_motion=solve_translation))
 class WheelDepthTests(unittest.TestCase):
     """A camera driving at a wall, with predicted depth off by a factor that changes."""
 
