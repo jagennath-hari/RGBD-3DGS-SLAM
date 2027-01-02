@@ -83,11 +83,13 @@ def parse_args(argv=None):
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}
     refinement = {"spatial", "multiview"}
+    triangulation = {"triangulated-depth", "landmark-graph"}
     loop = {"register", "confidence", "overlap", "deform"}
     regions = {"region-tracks", "footprint-ids", "region-confidence"}
     unknown = (
         experiments
         - refinement
+        - triangulation
         - loop
         - regions
         - GRAPH_VALIDATORS
@@ -116,6 +118,10 @@ def parse_args(argv=None):
             "contrast-children",
             "adaptive-sh",
             "spatial-texture",
+            "tangent-split",
+            "surface-retention",
+            "geometry-lock",
+            "ray-distortion",
             "absgrad",
             "ssim-loss",
             "residual-seeds",
@@ -138,6 +144,8 @@ def parse_args(argv=None):
         parser.error("Reconstruction experiments require splatslam-rgbd")
     if {"brush-split", "structure-split"} <= experiments:
         parser.error("Select one Gaussian split policy")
+    if {"normal", "ray-distortion"} <= experiments:
+        parser.error("Select one ray depth regularizer")
     harmonics = {"selective-sh", "quadratic-sh", "adaptive-sh"}
     fitting = harmonics | {"color-ls"}
     detail = {"frequency-split", "contrast-children", "spatial-texture"}
@@ -173,6 +181,11 @@ def parse_args(argv=None):
         bool(os.getenv("SPLATSLAM_DEPTH_TOPIC")) or os.getenv("DEPTH_BACKEND") == "sensor"
     )
     depth_refinement = experiments & (refinement | {"jointdepth"})
+    if experiments & triangulation:
+        if not args.splat_graph or sensor_depth:
+            parser.error("Triangulation requires --splat-graph and predicted depth")
+        if depth_refinement or "deform" in experiments:
+            parser.error("Triangulation cannot use a second depth correction")
     if args.wheel_fusion == "joint":
         if not args.rgbd_preset or args.motion_prior != "orb-xfeat" or sensor_depth:
             parser.error(

@@ -195,6 +195,28 @@ class AdjustmentTest(unittest.TestCase):
             graph_refinement_views=2,
         )
 
+    def test_landmark_batch_requires_two_earlier_keyframes_and_three_factors(self):
+        self._setup_graph()
+        self.report["experiments"] = ["landmark-graph"]
+        self.report["graph_counts"].update(keyframes=3, factors=7)
+        third = self.rows[0] | dict(
+            index=2,
+            timestamp=2,
+            active_keyframes=[2],
+            isam_factors=4,
+            isam_landmarks=8,
+            keyframe_updates=[dict(index=2, world_from_cv=pose(2), exposure=[0, 0])],
+        )
+        rows = self.rows[:2] + [third]
+        final_rows(rows, self.report)
+        for change in (dict(isam_factors=1), dict(isam_landmarks=13), dict(isam_landmarks=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(rows[:2] + [third | change], self.report)
+        with self.assertRaises(ValueError):
+            final_rows(rows, self.report | dict(experiments=[]))
+        with self.assertRaises(ValueError):
+            final_rows([rows[0] | dict(isam_landmarks=0), *rows[1:]], self.report)
+
     def test_graph_corrections_without_revisits_require_consistent_keyframe_stats(self):
         self._setup_graph()
         counts = self.report["graph_counts"]

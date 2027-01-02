@@ -4,11 +4,56 @@ import unittest
 from types import SimpleNamespace
 
 import torch
+from gaussian_splatting_slam.ray_distortion import distortion_loss
 from gaussian_splatting_slam.ray_surface import ray_slopes, surface_loss
 from gaussian_splatting_slam.tracking_raster import render_channels
 
 
 class RayChecks(unittest.TestCase):
+    def test_distortion_matches_pairwise_depth_and_gradients(self):
+        # Three composited contributions. The reference explicitly enumerates pairs,
+        # without using the rasterizer's moment identity or its CUDA adjoint.
+        n, m = 13, 21
+        target = torch.full((n, m, 1), 2.0, device="cuda")
+        weight = target.new_tensor([0.51, 0.34, 0.12]).repeat(n, m, 1).requires_grad_()
+        z = target.new_tensor([1.8, 2.05, 2.4]).repeat(n, m, 1).requires_grad_()
+        alpha = weight.sum(-1)
+        rgb = torch.rand_like(z, requires_grad=True)
+        image = torch.cat((rgb, (weight * z).sum(-1, keepdim=True)), dim=-1)
+        actual = distortion_loss(image, alpha, (weight * z.square()).sum(-1), target)
+        pairs = sum(
+            weight[..., i] * weight[..., j] * (z[..., i] - z[..., j]).square()
+            for i, j in ((0, 1), (0, 2), (1, 2))
+        )
+        scale = 0.05
+        spread = pairs / alpha.square()
+        ref = torch.log1p(spread[1:-1, 1:-1] / scale**2).sum() * (0.015 * scale / (n * m))
+        torch.testing.assert_close(actual, ref, atol=1e-8, rtol=1e-5)
+        gw, gz, gc = torch.autograd.grad(3 * actual, (weight, z, rgb), retain_graph=True)
+        expected = torch.autograd.grad(3 * ref, (weight, z))
+        torch.testing.assert_close((gw, gz), expected, atol=1e-9, rtol=1e-4)
+        self.assertEqual(gc.abs().max().item(), 0)
+
+    def test_distortion_skips_edges_holes_and_single_layers(self):
+        # Only the center ray of this 3x3 image has four in-bounds neighbors.
+        for neighbor, opacity, variance in (
+            (float("nan"), 0.95, 0.1),
+            (0.0, 0.95, 0.1),
+            (1.7, 0.95, 0.1),
+            (2.0, 0.8, 0.1),
+            (2.0, 0.95, 0.0),
+        ):
+            depth = torch.full((3, 3, 1), 2.0, device="cuda")
+            depth[0, 1, 0] = neighbor
+            alpha = depth.new_full((3, 3), opacity)
+            image = depth.new_full((3, 3, 4), 2 * opacity)
+            second = (4 + variance) * alpha
+            inputs = [value.requires_grad_() for value in (image, alpha, second)]
+            loss = distortion_loss(*inputs, depth)
+            self.assertEqual(loss.item(), 0)
+            for g in torch.autograd.grad(loss, inputs):
+                self.assertEqual(g.abs().max().item(), 0)
+
     def test_plane_tangent_matches_ellipsoid_peak(self):
         # A tilted, thin ellipsoid, with an off-center mean.
         k = (80.0, 90.0, 10.5, 8.5)

@@ -106,6 +106,7 @@ def audit_graph_keyframe(row, counts, wheels):
     loops = row.get("isam_loops")
     rejected_loops = row.get("isam_rejected_loops", 0)
     factors = row.get("isam_factors")
+    landmarks = row.get("isam_landmarks", 0)
     wheel, visual = row.get("isam_wheel"), row.get("isam_visual")
     rejected = row.get("isam_rejected_step", False)
     sigma = row.get("isam_pose_sigma")
@@ -117,7 +118,10 @@ def audit_graph_keyframe(row, counts, wheels):
         and 0 <= rank <= 6
         and min(loops, rejected_loops) >= 0
         and loops + rejected_loops <= len(row["revisits"])
-        and factors == max(1, wheel + visual) + int(rank > 0) + loops
+        and type(landmarks) is int
+        and (landmarks == 0 or (6 <= landmarks <= 12 and not rejected))
+        # Each accepted batch adds one vector prior and two reprojections.
+        and factors == max(1, wheel + visual) + int(rank > 0) + loops + 3 * (landmarks > 0)
         and (i or not (wheel or visual or rank or loops or rejected or corrected))
         and (not rejected or not (wheel or visual or rank or loops or corrected))
         and isinstance(sigma, list)
@@ -383,6 +387,11 @@ def final_rows(rows, report):
             ("revisits" in row) == (revisit and new) and isinstance(row.get("revisits", []), list),
             f"Unexpected revisit at {i}",
         )
+        if "isam_landmarks" in row:
+            require(
+                graph and new and "landmark-graph" in experiments and counts["keyframes"] >= 2,
+                f"Unexpected landmark batch at {i}",
+            )
         if graph and new:
             audit_graph_keyframe(row, counts, wheels)
             if validate:

@@ -64,6 +64,7 @@ jobs:
           python -c 'import cv2, gtsam'
           python -m unittest discover -s tests -p test_joint_graph.py
           python -m unittest discover -s tests -p test_keyframe_graph.py
+          python -m unittest discover -s tests -p test_triangulated_depth.py
           python -m unittest discover -s tests -p test_wheel_tilt.py
       - name: Package validated Kaggle notebooks
         if: github.event_name == 'push'

@@ -389,3 +389,61 @@ PSNR rose from 18.83 to 19.26 dB, final ATE rose from 7.41 to 7.67 cm
 and F1 moved from 76.27% to 79.72%. The earlier [Pioneer repeats](map-quality.md#replay-results)
 show substantial variation. Keep these options experimental until repeated
 runs establish that the gains hold.
+
+## Surface geometry and three-view tracks
+
+These six options are independent. The standard launcher enables none of
+them. They use [SplatSLAM c01611e](https://github.com/jagennath-hari/SplatSLAM/commit/c01611e447f7447f2a9864dc777cd630da6963ed).
+
+| Option | What changes | Evidence in `experiment_counts` |
+| --- | --- | --- |
+| `triangulated-depth` | Estimate a smooth 4 × 3 log-depth correction from three adjacent keyframes. Move the newest keyframe's supported Gaussians along their rays and rescale their footprints. | `triangulated_tracks`, `triangulated_keyframes`, `deformed_rows` |
+| `landmark-graph` | Add 6–12 log-depth variables anchored at the latest keyframe to iSAM2. Two robust reprojection factors and one depth prior constrain each batch. | `isam_landmarks`, plus three factors per accepted batch in the trajectory |
+| `tangent-split` | Project child offsets onto a plane when depth and normals agree in at least two of the last four active views. | `tangent_pairs` |
+| `geometry-lock` | Dampen Adam updates to position, rotation and scale by up to 90% on repeatedly visible surfaces. Conflicts release the constraint. Color and opacity remain adjustable. | `geometry_damped` sums affected rows on the last step of each keyframe |
+| `surface-retention` | Give one reliable contributor per 2 cm voxel priority during capacity eviction and protection during scheduled pruning. | `surfaces_preserved` counts weak rows exempted from scheduled pruning |
+| `ray-distortion` | Use CUDA to penalize depth variance along opaque rays from the first two composited depth moments. Skip missing depth, silhouettes and depth edges. | Check `experiments` in the report. Incompatible with `normal`. |
+
+The two track options require predicted depth and `--splat-graph`.
+They share adjacent XFeat matches after a forward/backward motion check.
+Joining by middle keypoint keeps the three observations on the same
+track. We reject low parallax, inconsistent depths and reprojection errors
+over 2.5 pixels. Pure rotation can therefore yield no update.
+
+The depth field needs at least 24 spatially distributed tracks. It has
+zero mean in log space and a maximum absolute log correction of 0.035.
+It cannot recover a missing global metric scale. The graph optimizes
+the landmark depths jointly with camera poses. The dense field uses the
+corrected poses and retriangulates the tracks. A rejected graph step
+discards its landmark variables and skips deformation. Keep `spatial`,
+`multiview`, `jointdepth` and `deform` off with either track option.
+
+### Paired replay
+
+Use the shell variables from [Running the comparison](#running-the-comparison).
+For Desk, compare the baseline, the previous detail settings and the same
+detail settings with all six options. Run each pair with identical input.
+
+```bash
+surface=tangent-split,geometry-lock,surface-retention,ray-distortion
+tracks=triangulated-depth,landmark-graph
+for seed in 41 42; do
+  for mode in "$base" "$multiview" "$multiview,$surface,$tracks"; do
+    SPLAT_SEED=$seed SPLAT_EXPERIMENTS=$mode ./run.sh --gpu 1 --headless --no-ros \
+      --sequence fr1-desk --stride 8 --splat-graph
+  done
+done
+```
+
+Use the [wheel settings](map-quality.md#run-a-comparison) for Pioneer 360.
+For the Plant and Office clips, append `,prune` to both detail variants.
+Keep the 120k limit for both. The baseline has a 60k limit. To isolate
+the graph and depth changes, also run `$multiview,prune,$surface`.
+
+Compare surface precision and completeness at 10 cm separately. A ray
+can have high opacity while hitting a surface at the wrong depth. Use the
+same frame timestamps for each seed. Reject any configuration that adds
+more than 2 cm of final ATE on an individual sequence. Check whether it
+preserves 90% of the previous PSNR gain, improves depth MAE and maintains
+baseline surface F1 and semantic ID stability. See [PR #30](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/pull/30)
+for the paired measurements.

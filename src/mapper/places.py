@@ -94,11 +94,14 @@ class PlaceMemory:
         self.held_matches = {}
         self.depth_views = []
         self.wheel_steps = []
+        self.adjacent = None
         self.uncertain = False
         self.experiments = {
             "register",
             "confidence",
             "overlap",
+            "triangulated-depth",
+            "landmark-graph",
             *GRAPH_VALIDATORS,
         } & set(os.getenv("SPLAT_EXPERIMENTS", "").split(","))
 
@@ -158,12 +161,14 @@ class PlaceMemory:
                     self.depth_views,
                     self.wheel_steps,
                 )
+            tracks = self._tracks() if self.adjacent is not None else None
             deltas, stats = self.graph.update(
                 self.graph_poses,
                 (wheel, self.visual_step),
                 self.revisits[before:],
                 mapper.render_factor,
                 uncertain,
+                tracks=tracks if "landmark-graph" in self.experiments else None,
                 validate=validate,
                 loop_validator=loop_validator,
             )
@@ -172,6 +177,23 @@ class PlaceMemory:
                 stats.update(
                     apply_correction(self, mapper, tracker, deltas, self.graph.accepted_loops)
                 )
+            if (
+                tracks is not None
+                and "triangulated-depth" in self.experiments
+                and not stats.get("isam_rejected_step")
+            ):
+                from deformation import deform_keyframe
+                from depth_refine import track_scale
+
+                poses = self.graph_poses[-3:]
+                if deltas is not None:
+                    poses = deltas[-3:] @ poses
+                scale, count = track_scale(*tracks, poses, depth.shape)
+                stats.update(
+                    triangulated_tracks=count, triangulated_keyframes=int(scale is not None)
+                )
+                if scale is not None:
+                    stats["deformed_gaussians"] = deform_keyframe(mapper, self, scale)
             return stats
         if deltas is None:
             return dict(revisits=revisits)
@@ -182,6 +204,20 @@ class PlaceMemory:
             mapper.replay_targets = [pair for pair in mapper.history if id(pair[0]) in matched]
             mapper.replay_until = mapper.step + 10
         return dict(revisits=revisits, corrections=deltas.tolist())
+
+    def _tracks(self):
+        """Join adjacent XFeat matches by exact middle keypoint, never by proximity."""
+        if self.previous_pair is None:
+            return None
+        a, b = self.previous_pair
+        c, d = self.adjacent
+        middle, left, right = np.intersect1d(b, c, return_indices=True)
+        if len(middle) < 12:
+            return None
+        views = self.features[-3:]
+        rows = a[left], middle, d[right]
+        xyz = np.stack([view["points"][ids] for view, ids in zip(views, rows)])
+        return xyz, np.asarray([view["intrinsics"] for view in views])
 
     def observe(self, view, rgb, depth, intrinsics, window, measurements=None, *, mapper=None):
         """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""
@@ -202,6 +238,7 @@ class PlaceMemory:
             # Match keyframes directly instead of recomposing partially fused
             # per-frame priors and counting the wheel observation twice.
             self.visual_step = None
+            self.previous_pair, self.adjacent = self.adjacent, None
             if k:
                 step = self.match(k - 1, features, pixels, intrinsics, rgb.shape)
                 if step is not None and np.min(self.weight) >= 0.55:
@@ -334,6 +371,14 @@ class PlaceMemory:
                     trials=300,
                 )
             self.weight = cycle_weight(delta, reverse)
+        if (
+            index == len(self.views) - 2
+            and delta is not None
+            and self.experiments & {"triangulated-depth", "landmark-graph"}
+            and np.min(self.weight) >= 0.55
+        ):
+            valid = old["valid"][first] & features["valid"][second]
+            self.adjacent = first[valid], second[valid]
         return delta
 
     @torch.no_grad()

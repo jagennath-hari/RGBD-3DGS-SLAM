@@ -20,6 +20,61 @@ def scene(count):
 
 
 class GrowthChecks(unittest.TestCase):
+    def test_retention_spares_one_supported_row_per_cell_during_maintenance(self):
+        model = scene(106)
+        model.means[-2:, 0] = torch.tensor([0.03, 0.06])
+        model.opacities[-4:] = 0
+        support = torch.zeros(106, dtype=torch.int32)
+        support[-4:] = 4
+        conflicts = torch.zeros_like(support)
+        conflicts[-1] = 1
+        contribution = torch.zeros(106)
+        contribution[-4:] = torch.tensor([0.5, 0.3, 0.2, 0.9])
+        for retain in (False, True):
+            control = DensityControl(model.means, False, True, native=True, retain_surfaces=retain)
+            stats = {}
+            keep, *_ = control.plan(
+                model,
+                200,
+                False,
+                106,
+                support,
+                conflicts,
+                contribution=contribution,
+                stats=stats,
+            )
+            self.assertEqual(keep[-4:].tolist(), [retain, False, retain, False])
+            self.assertEqual(stats.get("surfaces_preserved", 0), 2 if retain else 0)
+
+    def test_tangent_split_preserves_brush_opacity_and_parent_lineage(self):
+        model = scene(2)
+        model.means[:, 2] = -2
+        camera = SimpleNamespace(
+            camera_to_worlds=torch.eye(4)[None, :3],
+            fx=torch.tensor(100.0),
+            fy=torch.tensor(100.0),
+            cx=torch.tensor(5.0),
+            cy=torch.tensor(5.0),
+        )
+        depth = torch.full((11, 11, 1), 2.0)
+        window = [(camera, dict(depth_image=depth, frame_index=i)) for i in range(2)]
+        results = []
+        for tangent in (False, True):
+            control = DensityControl(
+                model.means, True, False, native=True, brush=True, tangent=tangent
+            )
+            control.stats[1, :2] = 1
+            stats = {}
+            _, extra, _, _, _, parents = control.plan(
+                model, 200, False, 3, None, None, window=window, stats=stats, return_parents=True
+            )
+            self.assertEqual(parents.tolist(), [1, 1])
+            self.assertEqual(stats.get("tangent_pairs", 0), int(tangent))
+            results.append(extra)
+        torch.testing.assert_close(results[0]["opacities"], results[1]["opacities"])
+        self.assertFalse((results[0]["means"][:, 2] == -2).any())
+        self.assertTrue((results[1]["means"][:, 2] == -2).all())
+
     def test_persistent_evidence_survives_insertion_until_maintenance(self):
         model = scene(3)
         for persistent in (False, True):

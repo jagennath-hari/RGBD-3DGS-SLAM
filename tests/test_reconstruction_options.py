@@ -74,6 +74,23 @@ class ReconstructionOptions(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.parse("validate-xfeat,validate-fusion", "--splat-graph")
 
+    def test_geometry_refinement(self):
+        geometry = "tangent-split,geometry-lock,surface-retention,ray-distortion"
+        self.parse(geometry, backend="sensor")
+        with self.assertRaises(SystemExit):
+            self.parse(geometry + ",normal")
+        modes = geometry + ",triangulated-depth,landmark-graph,validate-xfeat"
+        self.assertEqual(self.parse(modes, "--splat-graph").tracking_steps, 60)
+        self.parse(modes, "--splat-graph", "--wheels", "w.txt", "--wheel-fusion", "joint")
+        for flag in ("triangulated-depth", "landmark-graph"):
+            with self.assertRaises(SystemExit):
+                self.parse(flag, "--revisit")
+            with self.assertRaises(SystemExit):
+                self.parse(flag, "--splat-graph", backend="sensor")
+            for other in ("jointdepth", "spatial", "multiview"):
+                with self.assertRaises(SystemExit):
+                    self.parse(f"{flag},{other}", "--splat-graph")
+
     def test_rgbd_appearance_and_density_modes(self):
         modes = "absgrad,ssim-loss,residual-seeds,structure-split,mip-floor,adaptive-views"
         for incompatible in ("ray", "dual"):

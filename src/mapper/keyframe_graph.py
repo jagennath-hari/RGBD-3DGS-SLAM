@@ -5,7 +5,7 @@ import numpy as np
 from gtsam.symbol_shorthand import X
 from scipy.spatial.transform import Rotation
 
-from pose_graph import inverse
+from pose_graph import inverse, skew
 
 # Pose3 right increments are [rotation in radians, translation in metres].
 _RENDER_SIGMA = np.repeat([0.01, 0.02], 3)
@@ -84,6 +84,68 @@ def _between(i, j, step, sigma, *, loop=False):
     return g.BetweenFactorPose3(X(i), X(j), g.Pose3(step), noise)
 
 
+def _track_factor(i, k, offset, xyz, target, focal):
+    """Anchor landmarks to the newest camera with one log-depth per ray."""
+    n = len(xyz)
+    key = g.symbol("d", k)
+
+    def error(_, values, jacobians):
+        step = values.atPose3(X(i)).between(values.atPose3(X(k))).matrix()
+        q = xyz * np.exp(values.atVector(key)[:, None])
+        p = q @ step[:3, :3].T + step[:3, 3]
+        # Convert the iSAM anchor to the camera after local bundle adjustment.
+        camera = p @ offset[:3, :3].T + offset[:3, 3]
+        valid = camera[:, 2] > 0.1
+        z = camera[:, 2:].clip(min=0.1)
+        uv = camera[:, :2] / z
+        if jacobians is not None:
+            proj = np.broadcast_to(np.eye(2, 3), (n, 2, 3)).copy()
+            proj[:, :, 2] = -uv
+            proj *= focal[None, :, None] / z[:, :, None]
+            proj[~valid] = 0
+            left = proj @ offset[:3, :3]
+            right = left @ step[:3, :3]
+            jacobians[0] = np.concatenate((left @ skew(p), -left), axis=2).reshape(-1, 6)
+            jacobians[1] = np.concatenate((-right @ skew(q), right), axis=2).reshape(-1, 6)
+            jacobians[2] = (
+                np.einsum("nij,nj->ni", right, q)[:, :, None] * np.eye(n)[:, None]
+            ).reshape(-1, n)
+        return np.where(valid[:, None], (uv - target) * focal, 0).ravel()
+
+    # The same XFeat tracks inform odometry. Downweight these correlated
+    # constraints, with a robust loss on the whole track group.
+    noise = g.noiseModel.Robust.Create(
+        g.noiseModel.mEstimator.Huber.Create(2.5), g.noiseModel.Isotropic.Sigma(2 * n, 6.0)
+    )
+    return g.CustomFactor(noise, [X(i), X(k), key], error)
+
+
+def _add_tracks(graph, initial, k, poses, previous, tracks):
+    from depth_refine import triangulate_tracks
+
+    points, cameras = tracks
+    ids, _, confidence = triangulate_tracks(points, cameras, poses[-3:])
+    if len(ids) < 12:
+        return 0
+    # Take the most reliable ray per normalized-image cell.
+    normalized = points[2, ids, :2] / points[2, ids, 2:]
+    order = np.argsort(-confidence)
+    _, first = np.unique(np.floor(normalized[order] * 6), axis=0, return_index=True)
+    if len(first) < 6:
+        return 0
+    rows = ids[order[np.sort(first)[:12]]]
+    n = len(rows)
+    key = g.symbol("d", k)
+    anchor = np.zeros(n)
+    initial.insert(key, anchor)
+    graph.add(g.PriorFactorVector(key, anchor, g.noiseModel.Isotropic.Sigma(n, 0.08)))
+    for j, i in enumerate((k - 2, k - 1)):
+        offset = inverse(poses[i]) @ previous[i]
+        target = points[j, rows, :2] / points[j, rows, 2:]
+        graph.add(_track_factor(i, k, offset, points[2, rows], target, cameras[j, :2]))
+    return n
+
+
 class KeyframeGraph:
     """Add each keyframe and its factors once. Only return *new* world corrections."""
 
@@ -96,7 +158,16 @@ class KeyframeGraph:
         self.accepted_loops = []
 
     def update(
-        self, poses, measurements, loops, render, uncertain, *, validate=None, loop_validator=None
+        self,
+        poses,
+        measurements,
+        loops,
+        render,
+        uncertain,
+        *,
+        validate=None,
+        loop_validator=None,
+        tracks=None,
     ):
         self.accepted_loops = []
         poses = np.asarray(poses, dtype=float)
@@ -143,6 +214,9 @@ class KeyframeGraph:
                     graph.add(_render_factor(k - 1, k, reference, *system))
                     stats.update(isam_render_rank=len(system[1]), isam_render_count=int(count))
 
+        if tracks is not None and k >= 2:
+            stats["isam_landmarks"] = _add_tracks(graph, initial, k, poses, self.previous, tracks)
+
         # Trial the new factors on a copy of the Bayes tree. A rejected
         # correction must not return on the next iSAM2 relinearization.
         trial = g.ISAM2(self.isam)
@@ -174,6 +248,8 @@ class KeyframeGraph:
             self.accepted_loops = []
             fallback = g.NonlinearFactorGraph()
             fallback.add(_between(k - 1, k, offset @ tracked, _RENDER_SIGMA * 5))
+            if stats.pop("isam_landmarks", 0):
+                initial.erase(g.symbol("d", k))
             self.isam.update(fallback, initial)
             estimate = self.isam.calculateEstimate()
             solved = np.array([estimate.atPose3(X(i)).matrix() for i in range(k + 1)])
