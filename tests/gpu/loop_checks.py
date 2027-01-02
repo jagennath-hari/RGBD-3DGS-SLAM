@@ -125,6 +125,35 @@ class LoopChecks(unittest.TestCase):
         self.assertEqual(solve.call_args.args[2], old_intrinsics)
         np.testing.assert_allclose(memory.weight, np.repeat([0.25, 0.1], 3))
 
+    def test_held_matches_are_removed_from_both_loop_solves_only(self):
+        memory = PlaceMemory(MagicMock(), 0.2)
+        memory.experiments = {"confidence", "validate-xfeat"}
+        pixels = np.mgrid[5:320:16, 5:240:16].reshape(2, -1).T
+        n = len(pixels)
+        points = np.column_stack((pixels, np.ones(n)))
+        intrinsics = (200, 200, 160, 120)
+        old = dict(
+            points=points,
+            valid=np.ones(n, bool),
+            keypoints=torch.tensor(pixels),
+            intrinsics=intrinsics,
+        )
+        memory.views = [None] * 4
+        memory.features = [old] * 4
+        memory.matcher.match.return_value = np.arange(n), np.arange(n)
+        with patch("places.solve_motion", return_value=(np.eye(4), n)) as solve:
+            memory.match(0, old, pixels, intrinsics, (240, 320))
+            reserved = set(map(tuple, memory.held_matches[0][0]))
+            self.assertGreaterEqual(len(reserved), 12)
+            self.assertEqual(solve.call_count, 2)
+            for call in solve.call_args_list:
+                fitted = set(map(tuple, call.args[0]))
+                self.assertTrue(reserved.isdisjoint(fitted))
+                self.assertEqual(len(fitted | reserved), n)
+            memory.match(2, old, pixels, intrinsics, (240, 320))
+            self.assertNotIn(2, memory.held_matches)
+            self.assertEqual(len(solve.call_args.args[0]), n)
+
     def test_joint_replay_preserves_view_budget(self):
         mapper = object.__new__(OwnedMapper)
         sample = dict(image=torch.ones(1), depth_image=torch.ones(1))

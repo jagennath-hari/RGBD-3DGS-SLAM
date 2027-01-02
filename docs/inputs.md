@@ -319,6 +319,36 @@ Each local neighborhood stays rigid during scoring. The live map still
 moves with individual keyframes after acceptance. The report counts one
 check per proposed batch, which can contain several loop edges.
 
+#### Validate loops with held-out XFeat matches
+
+For a check that adds no renders or network passes, select `validate-xfeat`
+as the only validation method. For example, with RGB alone on GPU 1, run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-xfeat \
+  ./run.sh --gpu 1 --headless --sequence fr1-desk --splat-graph
+```
+
+For each revisit, reserve up to one fifth of XFeat and LighterGlue matches
+with valid depth in both images. The sample must have 12–128 matches across
+at least three cells of a 4 × 3 grid in the current image. Leave at least
+100 depth-valid candidates for each PnP solve. Both directions exclude the
+reserved matches. Adjacent keyframe odometry keeps its full match set.
+
+Project each reserved 3D point into the other image using the destination
+intrinsics. Compare the median pixel error in each direction for the sensor
+solution and the solution with new loops. Errors are capped at 32 pixels,
+including projections behind the camera. Reject the batch on missing support,
+a saturated directional median, a mean increase over 0.25 pixels, or a rise
+over 1 pixel in any direction. The tracker keeps the sensor-only solution
+subject to the usual motion bounds. A single poor edge can reject a batch.
+
+The `before` and `after` scores in `isam_validation` are in pixels.
+`matches` counts reserved pairs once, even though each pair is projected
+both ways. These matches share the feature detector and predicted depths
+with tracking. They test geometry on points withheld from PnP and cannot
+independently verify absolute scale.
+
 #### Optional gravity alignment
 
 After downloading Pioneer 360 and extracting its wheel file as above, run
