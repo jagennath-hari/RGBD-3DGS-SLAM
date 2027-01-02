@@ -278,7 +278,7 @@ class AdjustmentTest(unittest.TestCase):
         check = dict(
             accepted=True, reason="pass", loops=1, views=2, before=2.0, after=2.25, matches=12
         )
-        for valid in (check, check | dict(before=32.0, after=0.0, matches=128)):
+        for valid in (check, check | dict(before=70.0, after=50.0, matches=128)):
             row["isam_validation"] = [valid]
             final_rows(self.rows, self.report)
         for other in ("validate-loops", "validate-graph"):
@@ -291,7 +291,6 @@ class AdjustmentTest(unittest.TestCase):
             dict(matches=12.0),
             dict(views=1),
             dict(before=float("inf")),
-            dict(before=32.01),
             dict(after=-1),
             dict(after=2.251),
             dict(after=float("nan")),

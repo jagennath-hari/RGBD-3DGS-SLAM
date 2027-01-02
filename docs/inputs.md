@@ -337,9 +337,9 @@ reserved matches. Adjacent keyframe odometry keeps its full match set.
 
 Project each reserved 3D point into the other image using the destination
 intrinsics. Compare the median pixel error in each direction for the sensor
-solution and the solution with new loops. Errors are capped at 32 pixels,
-including projections behind the camera. Reject the batch on missing support,
-a saturated directional median, a mean increase over 0.25 pixels, or a rise
+solution and the solution with new loops. Projections behind the camera count
+as infinite errors. Reject the batch on missing support, a nonfinite
+directional median, a mean increase over 0.25 pixels, or a rise
 over 1 pixel in any direction. The tracker keeps the sensor-only solution
 subject to the usual motion bounds. A single poor edge can reject a batch.
 

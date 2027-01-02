@@ -123,6 +123,15 @@ class CrossViewTests(unittest.TestCase):
         self.assertFalse(result["accepted"])
         self.assertEqual(result["reason"], "support")
 
+    def test_large_drift_does_not_hide_a_partial_improvement(self):
+        motion, candidate = self.motion.copy(), self.motion.copy()
+        motion[1, 0, 3] = 0.5
+        candidate[1, 0, 3] = 0.3
+        result = self.check(motion, candidate)
+        self.assertGreater(result["after"], 32)
+        self.assertTrue(result["accepted"])
+        self.assertFalse(self.check(candidate, motion)["accepted"])
+
     def test_insufficient_matches_fail_closed(self):
         self.held[0] = tuple(v[:11] if isinstance(v, np.ndarray) else v for v in self.held[0])
         self.assertEqual(self.check(self.motion, self.corrected)["reason"], "support")
@@ -131,4 +140,4 @@ class CrossViewTests(unittest.TestCase):
         self.held[0][0][:, 2] *= -1
         result = self.check(self.corrected, self.corrected)
         self.assertFalse(result["accepted"])
-        self.assertEqual(result["reason"], "residual")
+        self.assertEqual(result["reason"], "support")

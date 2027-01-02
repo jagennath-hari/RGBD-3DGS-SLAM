@@ -33,7 +33,7 @@ def _error(transform, xyz, pixels, intrinsics):
     k = np.asarray(intrinsics)
     projected = points[:, :2] / np.maximum(z, 1e-6) * k[:2] + k[2:]
     error = np.linalg.norm(projected - pixels, axis=1)
-    return np.median(np.where((z[:, 0] > 0) & np.isfinite(error), np.minimum(error, 32), 32))
+    return np.median(np.where((z[:, 0] > 0) & np.isfinite(error), error, np.inf))
 
 
 def validate_xfeat(poses, held, motion, candidate, loops):
@@ -52,12 +52,11 @@ def validate_xfeat(poses, held, motion, candidate, loops):
         errors.append([_error(t, new_xyz, old_xy, old_k) for t in transforms])
         errors.append([_error(inverse(t), old_xyz, new_xy, new_k) for t in transforms])
     before, after = np.asarray(errors).T
-    # Saturated scores in either direction cannot confirm a revisit.
-    accepted = (
-        after.mean() <= before.mean() + 0.25
-        and np.all(after <= before + 1.0)
-        and np.all(after < 32)
-    )
+    # The median rejects isolated bad matches. Clipping it would erase the
+    # difference between two poses when a revisit has accumulated large drift.
+    if not np.isfinite(errors).all():
+        return dict(accepted=False, reason="support")
+    accepted = after.mean() <= before.mean() + 0.25 and np.all(after <= before + 1.0)
     return dict(
         accepted=bool(accepted),
         reason="pass" if accepted else "residual",

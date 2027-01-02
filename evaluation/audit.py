@@ -173,7 +173,7 @@ def _audit_validation(row, mode):
             if mode == "validate-xfeat":
                 matches = check.get("matches")
                 require(type(matches) is int and 12 * loops <= matches <= 128 * loops, problem)
-                maximum = 32.0
+                maximum = math.inf
             else:
                 maximum = (0.5 if loop_only else 6.0) + 1e-6
             before, after = check.get("before"), check.get("after")
@@ -181,7 +181,10 @@ def _audit_validation(row, mode):
                 check.get("reason") == ("pass" if accepted else "residual")
                 and type(check.get("views")) is int
                 and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
-                and all(type(x) in (float, int) and 0 <= x <= maximum for x in (before, after)),
+                and all(
+                    type(x) in (float, int) and math.isfinite(x) and 0 <= x <= maximum
+                    for x in (before, after)
+                ),
                 problem,
             )
             # A view-specific regression can veto an otherwise acceptable mean.
