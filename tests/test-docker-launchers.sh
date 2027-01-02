@@ -221,7 +221,7 @@ if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --accelerometer 
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-fusion joint 2>/dev/null; then exit 1; fi
 for flag in --revisit --splat-graph; do
     "$launcher" "${paths[@]}" "${joint[@]}" "$flag"
-    check_launcher_option "$flag"
+    grep -Fxq -- "$flag" "$DOCKER_LOG"
     : > "$DOCKER_LOG"
 done
 if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --splat-graph 2>/dev/null; then exit 1; fi

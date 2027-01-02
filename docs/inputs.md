@@ -208,11 +208,56 @@ still carry valid wheel displacement. The graph is local and causal. It does not
 previously mapped Gaussians when an older pose changes inside the window.
 
 Joint mode implies `--wheel-depth` and bypasses both scale filters. It requires
-the RGB-D profile with predicted depth and ORB + XFeat. It cannot be combined
-with `--revisit` or the separate depth refinement experiments. Check
+the RGB-D profile with predicted depth and ORB + XFeat. Adding `--revisit`
+enables the [incremental graph](#incremental-gaussian-keyframe-graph).
+The separate depth refinement experiments remain incompatible. Check
 `wheel_fusion` in `report.json` and `wheel_depth_scale`
 and `joint_inliers` in `trajectory.jsonl`. To compare against the existing filters,
 replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
+
+#### Incremental Gaussian keyframe graph
+
+Use `--splat-graph` to add a persistent GTSAM iSAM2 graph to RGB-D tracking.
+It includes revisit detection. With wheels it requires joint fusion.
+For RGB alone, `--revisit` by itself retains the existing batch solver.
+
+```bash
+./run.sh --sequence fr1-desk --splat-graph
+
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint --splat-graph \
+  --wheel-tilt auto --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+The [GTSAM rendering factor example](https://gtsam.org/2026/08/04/gaussian-splatting-slam.html)
+inspired this experiment. Our graph uses SplatSLAM and keeps only camera poses
+in iSAM2. The local window continues to solve for depth scale, poses and
+optional gravity, bias and camera tilt.
+
+1. Before a keyframe adds Gaussians, render the existing map at the tracked
+   pose. Sample every eighth pixel along both axes, avoiding weak coverage
+   and depth edges. PyTorch CUDA computes robust RGB-D warp Jacobians and
+   reduces them to a 7 × 7 block. This local approximation freezes visibility
+   and appearance. The graph keeps observable directions and limits confidence
+   because the tracker sees the same pixels.
+2. Anchor that observation to the previous keyframe. Add separate wheel
+   and bidirectionally checked PnP measurements when available. If neither
+   is reliable, a weak tracking edge keeps the trajectory connected.
+   Relative pose noise depends on motion and match quality. The loop gate
+   uses endpoint marginal covariances and ignores cross-correlation.
+   These uncertainties are heuristic.
+3. Trial new factors before accepting a correction. Move each Gaussian
+   with its parent keyframe and transport optimizer moments, camera history
+   and the local gravity reference. With corrected cameras fixed, try one
+   map refinement step, or two for a loop. Keep only steps that reduce the
+   sampled RGB-D loss. This local test cannot guarantee better global accuracy.
+
+`report.json` includes `graph_counts` for keyframes, accepted rendering
+measurements, factors, loops, corrections and accepted refinement steps.
+The keyframe entries in `trajectory.jsonl` record the marginal pose
+standard deviations in rotation then translation order, factor support,
+rejections and corrections. Evaluation replays the recorded updates to
+produce the final trajectory. The online poses remain as originally tracked.
 
 #### Optional gravity alignment
 
