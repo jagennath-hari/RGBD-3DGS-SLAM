@@ -148,6 +148,91 @@ def audit_graph_keyframe(row, counts, wheels):
     counts["refinement_steps"] += steps
 
 
+def _audit_score(check, mode, loops, problem):
+    loop_only = mode != "validate-graph"
+    accepted = check["accepted"]
+    if check.get("reason") == "support":
+        require(not accepted, problem)
+    else:
+        if mode == "validate-xfeat":
+            matches = check.get("matches")
+            require(type(matches) is int and 12 * loops <= matches <= 128 * loops, problem)
+            maximum = math.inf
+        else:
+            maximum = (0.5 if loop_only else 6.0) + 1e-6
+        before, after = check.get("before"), check.get("after")
+        require(
+            check.get("reason") == ("pass" if accepted else "residual")
+            and type(check.get("views")) is int
+            and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
+            and all(
+                type(x) in (float, int) and math.isfinite(x) and 0 <= x <= maximum
+                for x in (before, after)
+            ),
+            problem,
+        )
+        # A view-specific regression can veto an otherwise acceptable mean.
+        if mode == "validate-xfeat":
+            bound = before + 0.25
+        else:
+            bound = (before + 0.001 if loop_only else 1.01 * before + 0.005) + 1e-6
+        require(not accepted or after <= bound, problem)
+
+
+def _audit_fusion(check, loops, problem):
+    """Validate each source independently, including abstentions and the first veto."""
+    sources = ("xfeat", "depth", "wheel")
+    for name in sources:
+        result = check.get(name)
+        require(isinstance(result, dict) and type(result.get("accepted")) is bool, problem)
+    veto = next((name for name in sources if not check[name]["accepted"]), None)
+    require(
+        check["accepted"] == (veto is None) and check.get("reason") == (veto or "pass"), problem
+    )
+
+    xfeat, depth, wheel = (check[name] for name in sources)
+    _audit_score(xfeat, "validate-xfeat", loops, problem)
+    strong = xfeat["accepted"] and xfeat["after"] < 0.5 * xfeat["before"]
+    corroborated = False
+    if depth.get("reason") == "support":
+        require(not depth["accepted"], problem)
+    else:
+        samples = depth.get("samples")
+        before, after = depth.get("before"), depth.get("after")
+        require(
+            type(samples) is int
+            and samples >= 128 * loops
+            and type(depth.get("views")) is int
+            and depth["views"] == 2 * loops
+            and all(type(x) in (float, int) and 0 <= x <= 0.150001 for x in (before, after)),
+            problem,
+        )
+        if before > 0.075:
+            require(depth.get("reason") == "uncertain" and depth["accepted"], problem)
+        else:
+            require(depth.get("reason") == ("pass" if depth["accepted"] else "residual"), problem)
+            require(not depth["accepted"] or after <= before + (0.02 if strong else 0.002), problem)
+        corroborated = strong and depth["accepted"] and after < before
+
+    segments = wheel.get("segments")
+    require(type(segments) is int and segments >= 0, problem)
+    if not segments:
+        require(wheel.get("reason") == "unavailable" and wheel["accepted"], problem)
+    elif wheel.get("reason") == "invalid":
+        require(not wheel["accepted"], problem)
+    else:
+        before, after = wheel.get("before"), wheel.get("after")
+        require(
+            wheel.get("component") in ("translation", "yaw")
+            and all(
+                type(x) in (float, int) and math.isfinite(x) and x >= 0 for x in (before, after)
+            )
+            and wheel["accepted"] == (after <= before + (2.0 if corroborated else 1.0))
+            and wheel.get("reason") == ("pass" if wheel["accepted"] else "residual"),
+            problem,
+        )
+
+
 def _audit_validation(row, mode):
     """Only an accepted trial can produce a map correction, including motion-only retries."""
     loop_only = mode != "validate-graph"
@@ -167,32 +252,10 @@ def _audit_validation(row, mode):
             and (accepted or loops <= row.get("isam_rejected_loops", 0)),
             problem,
         )
-        if check.get("reason") == "support":
-            require(not accepted, problem)
+        if mode == "validate-fusion":
+            _audit_fusion(check, loops, problem)
         else:
-            if mode == "validate-xfeat":
-                matches = check.get("matches")
-                require(type(matches) is int and 12 * loops <= matches <= 128 * loops, problem)
-                maximum = math.inf
-            else:
-                maximum = (0.5 if loop_only else 6.0) + 1e-6
-            before, after = check.get("before"), check.get("after")
-            require(
-                check.get("reason") == ("pass" if accepted else "residual")
-                and type(check.get("views")) is int
-                and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
-                and all(
-                    type(x) in (float, int) and math.isfinite(x) and 0 <= x <= maximum
-                    for x in (before, after)
-                ),
-                problem,
-            )
-            # A view-specific regression can veto an otherwise acceptable mean.
-            if mode == "validate-xfeat":
-                bound = before + 0.25
-            else:
-                bound = (before + 0.001 if loop_only else 1.01 * before + 0.005) + 1e-6
-            require(not accepted or after <= bound, problem)
+            _audit_score(check, mode, loops, problem)
     committed = int(row["isam_loops"] > 0 if loop_only else "corrections" in row)
     require(sum(c["accepted"] for c in checks) == committed, problem)
     return len(checks), len(checks) - committed
@@ -219,7 +282,7 @@ def final_rows(rows, report):
     )
     graph = report.get("splat_graph", False)
     experiments = report.get("experiments") or []
-    modes = ("validate-graph", "validate-loops", "validate-xfeat")
+    modes = ("validate-graph", "validate-loops", "validate-xfeat", "validate-fusion")
     selected = [mode for mode in modes if mode in experiments]
     require(len(selected) <= 1, "Conflicting graph checks")
     validate = selected[0] if selected else None

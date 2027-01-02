@@ -38,12 +38,14 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
     def test_correction_validation_requires_the_incremental_graph(self):
-        for name in ("validate-graph", "validate-loops", "validate-xfeat"):
+        for name in ("validate-graph", "validate-loops", "validate-xfeat", "validate-fusion"):
             with self.assertRaises(SystemExit):
                 self.parse(name, "--revisit")
             self.assertTrue(self.parse(name, "--splat-graph").splat_graph)
         with self.assertRaises(SystemExit):
             self.parse("validate-graph,validate-loops", "--splat-graph")
+        with self.assertRaises(SystemExit):
+            self.parse("validate-xfeat,validate-fusion", "--splat-graph")
 
     def test_wheel_depth_only_scales_predictions(self):
         wheels = ("--wheels", "wheels.txt")

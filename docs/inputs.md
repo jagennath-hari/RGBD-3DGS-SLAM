@@ -349,6 +349,43 @@ both ways. These matches share the feature detector and predicted depths
 with tracking. They test geometry on points withheld from PnP and cannot
 independently verify absolute scale.
 
+#### Check depth and wheel motion alongside XFeat
+
+Use `validate-fusion` as the only validation mode. After preparing the
+[Pioneer wheel file](#wheel-odometry), run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-fusion \
+  ./run.sh --gpu 1 --headless --sequence fr2-pioneer-360 --splat-graph \
+  --wheels wheels.txt --wheel-offset 0.1,-0.04 --wheel-fusion joint \
+  --wheel-tilt auto --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+The graph compares each loop proposal with the same update using only the
+existing motion and rendering factors. A veto discards the new loop factors
+and keeps the motion update subject to the normal safety bounds.
+`isam_validation` logs the first veto and all three individual checks.
+
+- **XFeat** uses the held-out test above. A drop of more than half in
+  reprojection error counts as strong visual evidence.
+- **Depth** stores an 80 × 60 grid per 640 × 480 keyframe, about 19 KiB.
+  It projects both ways independently of feature matches and compares depth
+  on common pixels. It requires at least 64 samples across three grid cells
+  per direction and retains at least 60% of the previous projection count.
+  Relative errors are clipped at 15%. A baseline mean over 7.5% is marked
+  uncertain and cannot veto. Otherwise, increases over 0.2 percentage points
+  on average or 1 point in any direction veto the loop. Strong visual evidence
+  relaxes both limits to 2 points.
+- **Wheels** compare horizontal displacement and yaw over contiguous
+  approaches of up to 1 m or 60° of accumulated motion. A gap stops
+  accumulation. Missing odometry abstains. Scores are normalized by
+  travel-dependent tolerances. An increase over one tolerance vetoes the
+  loop, or two if strong visual evidence coincides with lower depth error.
+
+The checks reuse the estimated depths and raw wheel steps available to
+the graph. They can share its biases. See the [stress tests](splat-graph.md#combined-loop-validation)
+before enabling this experimental mode.
+
 #### Optional gravity alignment
 
 After downloading Pioneer 360 and extracting its wheel file as above, run

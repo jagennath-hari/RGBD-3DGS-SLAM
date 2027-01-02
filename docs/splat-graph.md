@@ -150,6 +150,41 @@ The [GTSAM regression test](../tests/test_keyframe_graph.py) also checks
 that a rejected loop leaves no factor behind on the next update and that an
 equally large helpful correction can still reduce drift.
 
+## Combined loop validation
+
+The experimental [combined check](inputs.md#check-depth-and-wheel-motion-alongside-xfeat)
+rejected more harmful updates, with a small loss of useful ones on this
+Pioneer 360 replay. The thresholds were adjusted using these same trials.
+
+| Check | Harmful rejected | Useful retained |
+| --- | ---: | ---: |
+| Held-out XFeat | 62/77 | 151/155 |
+| XFeat and strict depth and wheel checks | 72/77 | 138/155 |
+| XFeat and adaptive depth and wheel checks | 72/77 | 149/155 |
+
+We recorded 72 iSAM2 updates on a second full Pioneer 360 run at `137da07`
+using RTX A6000 GPU 1, 1,225 frames at stride 1, cached FoundationGeo TensorRT,
+640 × 480, ORB/XFeat, up to 60 pose updates, semantics, joint wheels, gravity
+and automatic tilt. All seven original loop batches passed both validators.
+CPU replay reproduced the original loop counts, scores and corrections
+within 1e-6.
+
+For each batch, copy the pre-update graph and apply the 48 single-axis
+offsets above by right multiplication to all new loop edges together.
+Test offsets around the measured PnP poses and separately around the
+tracked relative poses, holding matches and weights fixed. Score each
+solution offline against TUM relative poses at the loop endpoints. Compare
+translation and rotation RMSE with the same graph update without new loops.
+Count a change as harmful if neither error improves and at least one rises
+by 2 cm or 1°. Reverse the rule for useful changes. The other 440 of 672
+trials are small or mixed. These trials share seven graph states.
+
+Four of the five remaining misses involved forward shifts at frame 1197.
+The separate four-drive pair test above also exposed a trade-off without
+wheel context. Adding the adaptive depth check raised harmful translation
+rejections from 590 to 602 of 713, but reduced useful reversals kept from
+622 to 562. This is a reason to keep the method optional.
+
 ## Repeat the experiment
 
 Use the [full-frame reconstruction settings](full-frame.md#run-the-same-settings)

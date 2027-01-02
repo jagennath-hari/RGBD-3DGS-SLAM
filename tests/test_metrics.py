@@ -310,6 +310,47 @@ class AdjustmentTest(unittest.TestCase):
             row["isam_validation"] = [veto]
             final_rows(self.rows, self.report)
 
+    def test_fusion_audit_requires_all_sources_and_consistent_decisions(self):
+        self._setup_graph()
+        self.report.update(
+            experiments=["validate-fusion"], experiment_counts=dict(graph_checks=1, graph_vetoes=0)
+        )
+        self.report["graph_counts"].update(loops=1, factors=4)
+        row = self.rows[1]
+        row.update(revisits=[dict(keyframe=0)], isam_loops=1, isam_factors=3)
+        xfeat = dict(accepted=True, reason="pass", views=2, before=8, after=3, matches=32)
+        depth = dict(accepted=True, reason="pass", views=2, before=0.05, after=0.03, samples=240)
+        missing = dict(accepted=True, reason="unavailable", segments=0)
+        check = dict(accepted=True, reason="pass", loops=1, xfeat=xfeat, depth=depth, wheel=missing)
+        row["isam_validation"] = [check]
+        final_rows(self.rows, self.report)
+        for invalid in (
+            dict(wheel=None),
+            dict(wheel=missing | dict(accepted=False)),
+            dict(depth=depth | dict(samples=127)),
+            dict(depth=depth | dict(after=float("nan"))),
+            dict(depth=depth | dict(accepted=False, reason="residual")),
+            dict(xfeat=xfeat | dict(after=9)),
+            dict(reason="wheel"),
+        ):
+            row["isam_validation"] = [check | invalid]
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                final_rows(self.rows, self.report)
+
+        self.report["graph_counts"].update(loops=0, factors=3)
+        self.report["experiment_counts"]["graph_vetoes"] = 1
+        self.report.update(wheel_odometry=True, wheel_fusion="joint")
+        row.update(isam_loops=0, isam_rejected_loops=1, isam_factors=2)
+        wheel = dict(
+            accepted=False, reason="residual", component="yaw", segments=1, before=0, after=2.1
+        )
+        veto = check | dict(accepted=False, reason="wheel", wheel=wheel)
+        row["isam_validation"] = [veto]
+        final_rows(self.rows, self.report)
+        row["isam_validation"] = [veto | dict(wheel=wheel | dict(after=1.2))]
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

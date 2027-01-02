@@ -9,6 +9,7 @@ from gaussian_splatting_slam.online import OnlineMapper
 from scipy.spatial.transform import Rotation
 
 from orb_pnp import solve_motion
+from options import GRAPH_VALIDATORS
 from pose_graph import inverse, optimize, wheel_edges
 
 # A revisit needs far more support than two consecutive frames do.
@@ -91,14 +92,14 @@ class PlaceMemory:
         self.odometry = []
         self.revisits = []
         self.held_matches = {}
+        self.depth_views = []
+        self.wheel_steps = []
         self.uncertain = False
         self.experiments = {
             "register",
             "confidence",
             "overlap",
-            "validate-graph",
-            "validate-loops",
-            "validate-xfeat",
+            *GRAPH_VALIDATORS,
         } & set(os.getenv("SPLAT_EXPERIMENTS", "").split(","))
 
         self.graph = None
@@ -142,6 +143,21 @@ class PlaceMemory:
                 from xfeat_validation import validate_xfeat
 
                 loop_validator = partial(validate_xfeat, self.graph_poses, self.held_matches)
+            elif "validate-fusion" in self.experiments:
+                from loop_depth import depth_view
+                from xfeat_validation import validate_fusion
+
+                # Freeze observations before graph corrections. Preserve gaps in
+                # wheel coverage and consume the keyframe measurement only once.
+                self.depth_views.append(depth_view(depth, entry["intrinsics"], self.near_plane))
+                self.wheel_steps.append(wheel)
+                loop_validator = partial(
+                    validate_fusion,
+                    self.graph_poses,
+                    self.held_matches,
+                    self.depth_views,
+                    self.wheel_steps,
+                )
             deltas, stats = self.graph.update(
                 self.graph_poses,
                 (wheel, self.visual_step),
@@ -277,7 +293,7 @@ class PlaceMemory:
         old = self.features[old]
         first, second = self.matcher.match(old, features, shape)
         # Never reduce the matches used for adjacent-keyframe odometry.
-        if "validate-xfeat" in self.experiments and index < len(self.views) - 2:
+        if self.experiments & {"validate-xfeat", "validate-fusion"} and index < len(self.views) - 2:
             from xfeat_validation import split_matches
 
             train, held = split_matches(

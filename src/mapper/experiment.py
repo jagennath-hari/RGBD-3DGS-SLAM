@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from options import parse_args
+from options import GRAPH_VALIDATORS, parse_args
 from scene import MapTracker
 from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
 from wheels import WheelDepth, WheelOdometry
@@ -102,11 +102,7 @@ def train(args, run, report, output):
     if experiments:
         report["experiments"] = sorted(set(experiments.split(",")) - {""})
         report["experiment_counts"] = Counter()
-        validate = bool(
-            {"validate-graph", "validate-loops", "validate-xfeat"}.intersection(
-                report["experiments"]
-            )
-        )
+        validate = bool(GRAPH_VALIDATORS.intersection(report["experiments"]))
         if validate:
             report["experiment_counts"].update(graph_checks=0, graph_vetoes=0)
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")

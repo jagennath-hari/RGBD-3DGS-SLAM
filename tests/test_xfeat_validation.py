@@ -141,3 +141,41 @@ class CrossViewTests(unittest.TestCase):
         result = self.check(self.corrected, self.corrected)
         self.assertFalse(result["accepted"])
         self.assertEqual(result["reason"], "support")
+
+
+class FusionTests(unittest.TestCase):
+    def compare(self, actual, measured, *, odometry=True):
+        from loop_depth import depth_view
+        from xfeat_validation import validate_fusion
+
+        k = (250, 250, 160, 120)
+        observed = pose([0, 0, 0], actual)
+        loop = pose([0, 0, 0], measured)
+        poses = np.stack((np.eye(4), observed))
+        motion = np.stack((np.eye(4), np.eye(4)))
+        trial = np.stack((np.eye(4), loop @ np.linalg.inv(observed)))
+        # Simulate a repeated pattern. Every held match supports the same
+        # incorrect loop, even when the independent surface or wheels disagree.
+        xy = np.mgrid[-0.6:0.6:8j, -0.5:0.5:8j].reshape(2, -1).T
+        a = np.column_stack((xy, np.full(len(xy), 2.0)))
+        b = a - measured
+        held = {0: (a, project(a, k), k, b, project(b, k), k)}
+        views = [depth_view(np.full((240, 320), z), k, 0.2) for z in (2.0, 2.0 - actual[2])]
+        wheels = [None, observed if odometry else None]
+        return validate_fusion(poses, held, views, wheels, motion, trial, [(0, 1, loop, 1.0)])
+
+    def test_depth_disproves_an_optically_consistent_loop_without_wheels(self):
+        check = self.compare([0, 0, 0.2], [0, 0, 0.38], odometry=False)
+        self.assertTrue(check["xfeat"]["accepted"])
+        self.assertEqual(check["wheel"]["reason"], "unavailable")
+        self.assertEqual(check["reason"], "depth")
+        self.assertFalse(check["accepted"])
+
+    def test_wheels_detect_lateral_motion_along_a_featureless_plane(self):
+        check = self.compare([0.1, 0, 0], [0.2, 0, 0])
+        self.assertTrue(check["xfeat"]["accepted"])
+        self.assertTrue(check["depth"]["accepted"])
+        self.assertEqual(check["reason"], "wheel")
+        self.assertFalse(check["accepted"])
+        missing = self.compare([0.1, 0, 0], [0.2, 0, 0], odometry=False)
+        self.assertTrue(missing["accepted"])

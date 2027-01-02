@@ -4,6 +4,8 @@ import argparse
 import math
 import os
 
+GRAPH_VALIDATORS = {"validate-graph", "validate-loops", "validate-xfeat", "validate-fusion"}
+
 
 def planar(text):
     """Parse X,Y in metres."""
@@ -82,6 +84,7 @@ def parse_args(argv=None):
         experiments
         - refinement
         - loop
+        - GRAPH_VALIDATORS
         - {
             "coverage",
             "prune",
@@ -98,9 +101,6 @@ def parse_args(argv=None):
             "landmarks",
             "pnp-guard",
             "region-tracks",
-            "validate-graph",
-            "validate-loops",
-            "validate-xfeat",
             "jointdepth",
             "transmit",
             "dual",
@@ -110,7 +110,7 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
-    validation = experiments & {"validate-graph", "validate-loops", "validate-xfeat"}
+    validation = experiments & GRAPH_VALIDATORS
     if len(validation) > 1:
         parser.error("Select only one graph validation method")
     if validation and not args.splat_graph:

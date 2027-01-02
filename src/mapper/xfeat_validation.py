@@ -65,3 +65,19 @@ def validate_xfeat(poses, held, motion, candidate, loops):
         before=float(before.mean()),
         after=float(after.mean()),
     )
+
+
+def validate_fusion(poses, held, views, wheels, motion, candidate, loops):
+    """Check the same proposed correction with all three sources before committing it."""
+    from loop_depth import check_depth
+    from loop_wheel import check_wheels
+
+    xfeat = validate_xfeat(poses, held, motion, candidate, loops)
+    strong = xfeat["accepted"] and xfeat["after"] < 0.5 * xfeat["before"]
+    trial = poses, motion, candidate, loops
+    depth = check_depth(views, *trial, strong=strong)
+    corroborated = strong and depth["accepted"] and depth["after"] < depth["before"]
+    wheel = check_wheels(wheels, *trial, corroborated=corroborated)
+    checks = dict(xfeat=xfeat, depth=depth, wheel=wheel)
+    veto = next((name for name, result in checks.items() if not result["accepted"]), None)
+    return dict(accepted=veto is None, reason=veto or "pass", **checks)
