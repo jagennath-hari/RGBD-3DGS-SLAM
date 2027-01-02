@@ -246,6 +246,15 @@ class AdjustmentTest(unittest.TestCase):
         self.report["experiment_counts"]["graph_vetoes"] = 0
         with self.assertRaises(ValueError):
             final_rows(self.rows, self.report)
+        self.report.update(
+            experiments=["validate-loops"], experiment_counts=dict(graph_checks=1, graph_vetoes=1)
+        )
+        self.rows[1]["isam_validation"] = [veto]
+        # A loop veto can still result in a correction from odometry alone.
+        final_rows(self.rows, self.report)
+        self.rows[1]["isam_validation"] = [retry]
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
 
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):

@@ -177,6 +177,37 @@ class KeyframeTests(unittest.TestCase):
         self.assertEqual(len(stats["isam_validation"]), 1)
         np.testing.assert_allclose(self.backend.previous[-1], pose(0.1), atol=1e-7)
 
+    def test_loop_check_compares_with_sensor_solution_and_preserves_it_on_veto(self):
+        poses = [pose()]
+        calls = []
+
+        def reject(motion, candidate, loops):
+            calls.append((motion, candidate, len(loops)))
+            return dict(accepted=False, reason="support")
+
+        for i in range(1, 5):
+            poses.append(pose(i * 0.1))
+            self.backend.update(poses, None, [], None, False, loop_validator=reject)
+        self.assertFalse(calls)
+        poses.append(pose(0.5))
+        delta, stats = self.backend.update(
+            poses,
+            (pose(0.11), None),
+            [[0, 5, pose(0.39), 1.0]],
+            None,
+            False,
+            loop_validator=reject,
+        )
+        ((motion, candidate, count),) = calls
+        self.assertEqual(count, 1)
+        self.assertAlmostEqual(motion[-1, 0, 3], 0.01, places=5)
+        self.assertLess(candidate[-1, 0, 3], 0)
+        np.testing.assert_allclose(delta, motion, atol=1e-7)
+        self.assertTrue(stats["isam_wheel"])
+        self.assertEqual(stats["isam_rejected_loops"], 1)
+        self.assertEqual(stats["isam_loops"], 0)
+        self.assertEqual(self.backend.isam.getFactorsUnsafe().size(), 6)
+
     def test_large_update_rolls_back_to_a_connected_chain(self):
         delta, stats = self.backend.update([pose(), pose(0.1)], (pose(0.3), None), [], None, False)
         self.assertIsNone(delta)

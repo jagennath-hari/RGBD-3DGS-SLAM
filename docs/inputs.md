@@ -297,6 +297,28 @@ loop counts and scores. `report.json` includes `graph_checks` and
 The score uses mapping inputs only. It measures local consistency and can
 reject a useful correction if the current map has already adapted to drift.
 
+#### Validate only loop closures
+
+Use `validate-loops` in place of `validate-graph` to compare the graph with
+and without the new loop constraints. The two methods are mutually exclusive.
+Ordinary motion updates keep the original graph's acceptance rules.
+
+For each proposed loop, take the Gaussians owned by each endpoint and up to
+five neighboring keyframes on either side. Split at the temporal midpoint
+so no Gaussian appears on both sides. Render each neighborhood from the
+opposite endpoint under both solutions. Require at least 100 Gaussians per
+side and at least 10% coverage in each proposed view. Missing pixels receive
+the maximum cost. Reject the new loops together if mean cost rises by more
+than 0.001 or any view worsens by more than 0.01 on a 0 to 0.5 scale.
+These thresholds are experimental. A veto restores the sensor-only trial
+and checks its existing displacement limits.
+
+This test draws on [LoopSplat's bidirectional registration](https://github.com/GradientSpaces/LoopSplat/blob/main/src/gsr/solver.py).
+It reuses SplatSLAM's renderer and compares relative poses from iSAM2.
+Each local neighborhood stays rigid during scoring. The live map still
+moves with individual keyframes after acceptance. The report counts one
+check per proposed batch, which can contain several loop edges.
+
 #### Optional gravity alignment
 
 After downloading Pioneer 360 and extracting its wheel file as above, run
