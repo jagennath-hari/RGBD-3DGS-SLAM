@@ -346,6 +346,37 @@ Mean Chamfer distance fell from 20.50 to 19.37 cm and PSNR rose from 16.50 to
 16.52 dB. Large scale changes fell from 227 to 226. With one run per drive
 and mixed results, leave gravity off unless evaluating it for your camera.
 
+#### Camera mount comparison
+
+On the same four drives, adding `--wheel-tilt auto` to the gravity run reduced
+tilt error on every drive. **Horizontal position and heading error increased
+on all four.** Keep the level model as the default.
+
+| Pioneer | ATE cm, off → auto | Tilt RMSE °, off → auto | Surface F1 %, off → auto |
+| --- | ---: | ---: | ---: |
+| 360 | 18.68 → 20.29 | 5.25 → 1.23 | 47.19 → 45.85 |
+| SLAM | 36.14 → 41.09 | 4.83 → 1.50 | 54.57 → 68.66 |
+| SLAM2 | 49.49 → 52.34 | 5.93 → 1.76 | 34.64 → 47.72 |
+| SLAM3 | 32.20 → 37.62 | 4.91 → 1.84 | 44.89 → 63.86 |
+| Mean | 34.13 → 37.83 | 5.23 → 1.58 | 45.32 → 56.52 |
+
+Mean rotation error fell from 8.48° to 7.51° and 30-frame translation
+RPE fell from 4.68 to 3.94 cm. After trajectory alignment, horizontal ATE
+rose from 33.97 to 37.77 cm and heading RMSE from 6.67° to 7.32°. Vertical
+ATE fell from 2.83 to 2.10 cm. Heading uses the azimuth of the optical axis
+projected onto the horizontal plane. Mean Chamfer distance fell from 19.37 to
+15.98 cm, PSNR rose from 16.52 to 16.71 dB and large scale changes increased
+from 226 to 256.
+
+The new runs used `f1199d9` and the same full-frame settings as the earlier
+gravity runs at `b06cbc8`. Both mapped all 8,803 frames, with one raster
+fallback on SLAM3 each. Calibration activated at frames 89, 88, 148 and 76
+(zero-based, in table order). The final estimated inclinations ranged from
+6.33° to 7.17°. A subsequent CPU replay of all calibration inputs with the
+stricter agreement check in `754ff5a` reproduced every activation and prior
+angle. The GPU measurements are from the earlier revision. These single
+runs do not measure run-to-run variability.
+
 ### Pioneer SLAM reconstruction baseline
 
 Download the [Pioneer SLAM bag](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_slam.bag)
