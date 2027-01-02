@@ -64,3 +64,16 @@ class DeformationTests(unittest.TestCase):
         self.mapper.keyframes = 1
         self.assertEqual(deform_keyframe(self.mapper, self.places, np.array([[0.98]])), 2)
         np.testing.assert_allclose(self.features["points"][:, 2], 1.96)
+
+    def test_deform_rescales_pixel_pitch_and_invalidates_split_evidence(self):
+        self.mapper.owner = None
+        self.mapper.keyframes = 1
+        minimum = torch.tensor([[-5.0], [torch.inf], [-6.0], [-7.0]])
+        self.mapper.sampling_floor = SimpleNamespace(minimum=minimum)
+        self.mapper.density.detail = torch.ones(4, 3)
+        expected = minimum.clone()
+        expected[0] += np.log(0.98)
+        self.assertEqual(deform_keyframe(self.mapper, self.places, np.array([[0.98]])), 2)
+        torch.testing.assert_close(minimum, expected)
+        self.assertFalse(self.mapper.density.detail[:2].any())
+        self.assertTrue(self.mapper.density.detail[2:].all())

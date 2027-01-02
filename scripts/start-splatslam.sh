@@ -27,12 +27,17 @@ Usage: scripts/start-splatslam.sh [options]
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
   --motion-prior NAME  orb-xfeat (RGB-D default), orb-pnp, raster or none. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
+  --splat-graph  Use the incremental RGB-D iSAM2 graph with revisits
   --revisit      Correct drift at places seen before (splatslam-rgbd with orb-xfeat)
   --wheels FILE  Fuse wheel odometry with camera tracking during replay
                  (timestamp_s x_m y_m yaw_rad, needs orb-xfeat or orb-pnp)
   --wheel-offset X,Y  Camera position in the wheel base, in metres (default 0,0)
-  --wheel-fusion MODE  graph (default), filter or scale
+  --wheel-fusion MODE  graph (default), joint, filter or scale
+                       joint optimizes pose and predicted depth scale with GTSAM
+                       (splatslam-rgbd with orb-xfeat)
   --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
+  --accelerometer FILE  Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
+  --wheel-tilt auto  Estimate camera tilt from turns (requires --wheel-fusion joint)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -83,8 +88,10 @@ prior=()
 semantics=auto
 revisit=()
 wheels=
+accelerometer=
 wheel_offset=0,0
 wheel_fusion=
+wheel_tilt=
 wheel_depth=()
 rotation=()
 seed_spacing=8
@@ -132,19 +139,23 @@ while (($#)); do
             shift 2 ;;
         --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
-        --revisit) revisit=(--revisit); shift ;;
+        --revisit|--splat-graph) revisit+=("$1"); shift ;;
         --wheel-depth) wheel_depth=(--wheel-depth); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
         --build-only|--check|--calibrate-depth)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --wheels|--wheel-fusion|--wheel-offset|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --wheels|--wheel-fusion|--wheel-tilt|--wheel-offset|--accelerometer|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --wheels) wheels="$2" ;;
+                --accelerometer) accelerometer="$2" ;;
+                --wheel-tilt)
+                    [[ $2 == auto ]] || fail 'Choose auto for --wheel-tilt'
+                    wheel_tilt="$2" ;;
                 --wheel-fusion)
-                    [[ $2 =~ ^(graph|filter|scale)$ ]] || fail 'Choose graph, filter or scale for --wheel-fusion'
+                    [[ $2 =~ ^(graph|joint|filter|scale)$ ]] || fail 'Choose graph, joint, filter or scale for --wheel-fusion'
                     wheel_fusion="$2" ;;
                 --wheel-offset) wheel_offset="$2" ;;
                 --intrinsics) intrinsics="$2" ;;
@@ -247,6 +258,22 @@ if [[ -n $wheels || -n $wheel_fusion || $wheel_offset != 0,0 ]]; then
     check_wheels "$wheels" "$wheel_offset"
     [[ $sequence != live && ${prior[1]:-} =~ ^orb-(pnp|xfeat)$ ]] || fail 'Use --wheels with a replay and orb-xfeat or orb-pnp'
 fi
+if [[ -n $accelerometer ]]; then
+    [[ $wheel_fusion == joint ]] || fail 'Use --accelerometer with --wheel-fusion joint'
+    [[ -f $accelerometer && -s $accelerometer && -r $accelerometer ]] \
+        || fail 'Use --accelerometer with a readable file of timestamp_s ax ay az rows'
+fi
+[[ -z $wheel_tilt || $wheel_fusion == joint ]] || fail 'Use --wheel-tilt with --wheel-fusion joint'
+if [[ -n $wheels && " ${revisit[*]} " == *" --splat-graph "* && $wheel_fusion != joint ]]; then
+    fail 'Use --wheel-fusion joint with --splat-graph and wheels'
+fi
+if [[ $wheel_fusion == joint ]]; then
+    [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat && -z $depth_topic ]] \
+        || fail 'Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth'
+    [[ ! ,${SPLAT_EXPERIMENTS:-}, =~ ,(multiview|spatial|jointdepth), ]] \
+        || fail 'Joint wheel fusion cannot combine with depth refinement'
+    wheel_depth=(--wheel-depth)
+fi
 ((${#wheel_depth[@]} == 0)) || [[ -n $wheels && -z $depth_topic && ${prior[1]:-} == orb-xfeat ]] \
     || fail 'Use --wheel-depth with --wheels, predicted depth and orb-xfeat'
 profile_args=(--profile "$profile" --seed-spacing "$seed_spacing" "${prior[@]}" "${revisit[@]}" "${rotation[@]}" "${refinements[@]}" "${adjustments[@]}")
@@ -333,6 +360,9 @@ map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(rea
 if [[ -n ${SPLAT_EXPERIMENTS:-} ]]; then
     map_rgbd+=(-e "SPLAT_EXPERIMENTS=$SPLAT_EXPERIMENTS")
 fi
+if [[ -v SPLAT_SEED ]]; then
+    map_rgbd+=(-e "SPLAT_SEED=$SPLAT_SEED")
+fi
 if [[ $sequence == live ]]; then
     inputs=(-e "SPLATSLAM_INFO_TOPIC=$info_topic" -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_SCALE=$depth_scale")
     predict+=("${inputs[@]}")
@@ -393,6 +423,11 @@ map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
 if [[ -n $wheels ]]; then
     map_rgbd+=(-v "$(realpath -- "$wheels"):/wheels.txt:ro")
     profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}" "${wheel_depth[@]}")
+    if [[ -n $wheel_tilt ]]; then profile_args+=(--wheel-tilt "$wheel_tilt"); fi
+fi
+if [[ -n $accelerometer ]]; then
+    map_rgbd+=(-v "$(realpath -- "$accelerometer"):/accelerometer.txt:ro")
+    profile_args+=(--accelerometer /accelerometer.txt)
 fi
 if [[ -n ${SPLATSLAM_LIVE_DIR:-} ]]; then
     map_rgbd+=(-e SPLATSLAM_LIVE_MAP=1 -v "$SPLATSLAM_LIVE_DIR:/live")

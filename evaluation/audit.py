@@ -99,6 +99,172 @@ def replay_profile(report):
     return profile
 
 
+def audit_graph_keyframe(row, counts, wheels):
+    """Account for the factors actually admitted to iSAM2, including fallback edges."""
+    i = row["index"]
+    rank = row.get("isam_render_rank")
+    loops = row.get("isam_loops")
+    rejected_loops = row.get("isam_rejected_loops", 0)
+    factors = row.get("isam_factors")
+    landmarks = row.get("isam_landmarks", 0)
+    wheel, visual = row.get("isam_wheel"), row.get("isam_visual")
+    rejected = row.get("isam_rejected_step", False)
+    sigma = row.get("isam_pose_sigma")
+    corrected = "corrections" in row
+    require(
+        all(type(v) is bool for v in (wheel, visual, rejected))
+        and (not wheel or wheels)
+        and all(type(n) is int for n in (rank, loops, rejected_loops, factors))
+        and 0 <= rank <= 6
+        and min(loops, rejected_loops) >= 0
+        and loops + rejected_loops <= len(row["revisits"])
+        and type(landmarks) is int
+        and (landmarks == 0 or (6 <= landmarks <= 12 and not rejected))
+        # Each accepted batch adds one vector prior and two reprojections.
+        and factors == max(1, wheel + visual) + int(rank > 0) + loops + 3 * (landmarks > 0)
+        and (i or not (wheel or visual or rank or loops or rejected or corrected))
+        and (not rejected or not (wheel or visual or rank or loops or corrected))
+        and isinstance(sigma, list)
+        and len(sigma) == 6
+        and all(type(x) in (float, int) and math.isfinite(x) and x >= 0 for x in sigma),
+        f"Invalid iSAM2 update at {i}",
+    )
+    require(
+        ("isam_render_count" in row) == bool(rank)
+        and (not rank or (type(row["isam_render_count"]) is int and row["isam_render_count"] > 0)),
+        f"Invalid render support at {i}",
+    )
+    steps, views = row.get("graph_refinement_steps", 0), row.get("graph_refinement_views", 0)
+    require(
+        ("graph_refinement_steps" in row) == ("graph_refinement_views" in row) == corrected
+        and type(steps) is int
+        and 0 <= steps <= (2 if loops else 1)
+        and type(views) is int
+        and 0 <= views <= 2
+        and (not steps or views),
+        f"Invalid graph refinement at {i}",
+    )
+    counts["keyframes"] += 1
+    counts["rendered"] += int(rank > 0)
+    counts["factors"] += factors
+    counts["loops"] += loops
+    counts["corrections"] += int(corrected)
+    counts["refinement_steps"] += steps
+
+
+def _audit_score(check, mode, loops, problem):
+    loop_only = mode != "validate-graph"
+    accepted = check["accepted"]
+    if check.get("reason") == "support":
+        require(not accepted, problem)
+    else:
+        if mode == "validate-xfeat":
+            matches = check.get("matches")
+            require(type(matches) is int and 12 * loops <= matches <= 128 * loops, problem)
+            maximum = math.inf
+        else:
+            maximum = (0.5 if loop_only else 6.0) + 1e-6
+        before, after = check.get("before"), check.get("after")
+        require(
+            check.get("reason") == ("pass" if accepted else "residual")
+            and type(check.get("views")) is int
+            and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
+            and all(
+                type(x) in (float, int) and math.isfinite(x) and 0 <= x <= maximum
+                for x in (before, after)
+            ),
+            problem,
+        )
+        # A view-specific regression can veto an otherwise acceptable mean.
+        if mode == "validate-xfeat":
+            bound = before + 0.25
+        else:
+            bound = (before + 0.001 if loop_only else 1.01 * before + 0.005) + 1e-6
+        require(not accepted or after <= bound, problem)
+
+
+def _audit_fusion(check, loops, problem):
+    """Validate each source independently, including abstentions and the first veto."""
+    sources = ("xfeat", "depth", "wheel")
+    for name in sources:
+        result = check.get(name)
+        require(isinstance(result, dict) and type(result.get("accepted")) is bool, problem)
+    veto = next((name for name in sources if not check[name]["accepted"]), None)
+    require(
+        check["accepted"] == (veto is None) and check.get("reason") == (veto or "pass"), problem
+    )
+
+    xfeat, depth, wheel = (check[name] for name in sources)
+    _audit_score(xfeat, "validate-xfeat", loops, problem)
+    strong = xfeat["accepted"] and xfeat["after"] < 0.5 * xfeat["before"]
+    corroborated = False
+    if depth.get("reason") == "support":
+        require(not depth["accepted"], problem)
+    else:
+        samples = depth.get("samples")
+        before, after = depth.get("before"), depth.get("after")
+        require(
+            type(samples) is int
+            and samples >= 128 * loops
+            and type(depth.get("views")) is int
+            and depth["views"] == 2 * loops
+            and all(type(x) in (float, int) and 0 <= x <= 0.150001 for x in (before, after)),
+            problem,
+        )
+        if before > 0.075:
+            require(depth.get("reason") == "uncertain" and depth["accepted"], problem)
+        else:
+            require(depth.get("reason") == ("pass" if depth["accepted"] else "residual"), problem)
+            require(not depth["accepted"] or after <= before + (0.02 if strong else 0.002), problem)
+        corroborated = strong and depth["accepted"] and after < before
+
+    segments = wheel.get("segments")
+    require(type(segments) is int and segments >= 0, problem)
+    if not segments:
+        require(wheel.get("reason") == "unavailable" and wheel["accepted"], problem)
+    elif wheel.get("reason") == "invalid":
+        require(not wheel["accepted"], problem)
+    else:
+        before, after = wheel.get("before"), wheel.get("after")
+        require(
+            wheel.get("component") in ("translation", "yaw")
+            and all(
+                type(x) in (float, int) and math.isfinite(x) and x >= 0 for x in (before, after)
+            )
+            and wheel["accepted"] == (after <= before + (2.0 if corroborated else 1.0))
+            and wheel.get("reason") == ("pass" if wheel["accepted"] else "residual"),
+            problem,
+        )
+
+
+def _audit_validation(row, mode):
+    """Only an accepted trial can produce a map correction, including motion-only retries."""
+    loop_only = mode != "validate-graph"
+    checks = row.get("isam_validation", [])
+    problem = f"Invalid graph validation at {row['index']}"
+    require(isinstance(checks, list) and len(checks) <= (1 if loop_only else 2), problem)
+    for n, check in enumerate(checks):
+        require(isinstance(check, dict), problem)
+        accepted, loops = check.get("accepted"), check.get("loops")
+        require(
+            type(accepted) is bool
+            and type(loops) is int
+            and 0 <= loops <= len(row["revisits"])
+            and (not loop_only or loops > 0)
+            and (not n or (checks[0]["loops"] > 0 and loops == 0))
+            and (not accepted or (loops == row["isam_loops"] and n == len(checks) - 1))
+            and (accepted or loops <= row.get("isam_rejected_loops", 0)),
+            problem,
+        )
+        if mode == "validate-fusion":
+            _audit_fusion(check, loops, problem)
+        else:
+            _audit_score(check, mode, loops, problem)
+    committed = int(row["isam_loops"] > 0 if loop_only else "corrections" in row)
+    require(sum(c["accepted"] for c in checks) == committed, problem)
+    return len(checks), len(checks) - committed
+
+
 def final_rows(rows, report):
     """Replay only logged, causal camera updates. Leave the online rows untouched."""
     profile = replay_profile(report)
@@ -118,6 +284,30 @@ def final_rows(rows, report):
         and (not revisit or (rgbd and report.get("motion_mode") == "orb-xfeat")),
         "Revisits require the RGB-D preset with orb-xfeat",
     )
+    graph = report.get("splat_graph", False)
+    experiments = report.get("experiments") or []
+    modes = ("validate-graph", "validate-loops", "validate-xfeat", "validate-fusion")
+    selected = [mode for mode in modes if mode in experiments]
+    require(len(selected) <= 1, "Conflicting graph checks")
+    validate = selected[0] if selected else None
+    require(not validate or graph, "Graph validation requires a graph")
+    checks = vetoes = 0
+    wheels = report.get("wheel_odometry", False)
+    require(
+        type(graph) is bool
+        and ("graph_counts" in report) == graph
+        and (
+            not graph
+            or (
+                revisit
+                and isinstance(report["graph_counts"], dict)
+                and type(wheels) is bool
+                and (not wheels or report.get("wheel_fusion") == "joint")
+            )
+        ),
+        "Invalid splat graph configuration",
+    )
+    counts = dict(keyframes=0, rendered=0, factors=0, loops=0, corrections=0, refinement_steps=0)
     result = []
     active = []
     owners = []
@@ -129,6 +319,15 @@ def final_rows(rows, report):
             f"Invalid frame index at {i}",
         )
         result.append(row.copy())
+        require(
+            (graph and row.get("keyframe") is True)
+            or not any(key.startswith(("isam_", "graph_refinement_")) for key in row),
+            f"Unexpected graph metadata at {i}",
+        )
+        if not revisit:
+            require(
+                "corrections" not in row and "revisits" not in row, f"Unexpected revisit at {i}"
+            )
         updates = row.get("keyframe_updates", [])
         require(isinstance(updates, list), f"Invalid keyframe updates at {i}")
         require(("exposure" in row) == exposure, f"Unexpected exposure state at {i}")
@@ -185,20 +384,53 @@ def final_rows(rows, report):
         require(seen == poses | exposures, f"Incomplete camera updates at {i}")
         owners.append((owners[-1] if owners else -1) + int(new))
         require(
-            ("revisits" in row) == (revisit and new)
-            and ("corrections" not in row or bool(row.get("revisits"))),
+            ("revisits" in row) == (revisit and new) and isinstance(row.get("revisits", []), list),
             f"Unexpected revisit at {i}",
         )
+        if "isam_landmarks" in row:
+            require(
+                graph and new and "landmark-graph" in experiments and counts["keyframes"] >= 2,
+                f"Unexpected landmark batch at {i}",
+            )
+        if graph and new:
+            audit_graph_keyframe(row, counts, wheels)
+            if validate:
+                checked, vetoed = _audit_validation(row, validate)
+                checks += checked
+                vetoes += vetoed
+            else:
+                require("isam_validation" not in row, f"Unexpected graph validation at {i}")
         if "corrections" in row:
             deltas = row["corrections"]
+            # Unlike loop-only optimization, iSAM2 can move cameras from
+            # odometry and frozen RGB-D factors alone.
             require(
-                len(deltas) == owners[-1] + 1 and all(rigid(delta) for delta in deltas),
+                new
+                and (graph or row.get("revisits"))
+                and isinstance(deltas, list)
+                and len(deltas) == owners[-1] + 1
+                and all(rigid(delta) for delta in deltas),
                 f"Invalid corrections at {i}",
             )
             # Each frame moves with the last keyframe up to it.
             for past, owner in zip(result, owners):
                 past["world_from_cv"] = compose(deltas[owner], past["world_from_cv"])
             corrections += 1
+    if graph:
+        recorded = report["graph_counts"]
+        require(
+            counts == recorded and all(type(x) is int for x in recorded.values()),
+            "Graph counts differ from trajectory",
+        )
+    if validate:
+        recorded = report.get("experiment_counts", {})
+        for name, expected in (("graph_checks", checks), ("graph_vetoes", vetoes)):
+            require(
+                isinstance(recorded, dict)
+                and type(recorded.get(name)) is int
+                and recorded[name] == expected,
+                f"Invalid {name} count",
+            )
     return result, dict(
         profile=profile,
         bundle_adjustment=ba,

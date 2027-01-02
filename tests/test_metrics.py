@@ -169,6 +169,210 @@ class AdjustmentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             final_rows(self.rows, self.report | dict(revisit=False))
 
+    def _setup_graph(self):
+        counts = dict(
+            keyframes=2, rendered=1, factors=3, loops=0, corrections=1, refinement_steps=1
+        )
+        self.report.update(
+            revisit=True, motion_mode="orb-xfeat", splat_graph=True, graph_counts=counts
+        )
+        for row in self.rows[:2]:
+            row.update(
+                revisits=[],
+                isam_wheel=False,
+                isam_visual=False,
+                isam_loops=0,
+                isam_render_rank=0,
+                isam_factors=1,
+                isam_pose_sigma=[0.01] * 6,
+            )
+        self.rows[1].update(
+            isam_render_rank=5,
+            isam_render_count=100,
+            isam_factors=2,
+            corrections=[pose(0), pose(0.02)],
+            graph_refinement_steps=1,
+            graph_refinement_views=2,
+        )
+
+    def test_landmark_batch_requires_two_earlier_keyframes_and_three_factors(self):
+        self._setup_graph()
+        self.report["experiments"] = ["landmark-graph"]
+        self.report["graph_counts"].update(keyframes=3, factors=7)
+        third = self.rows[0] | dict(
+            index=2,
+            timestamp=2,
+            active_keyframes=[2],
+            isam_factors=4,
+            isam_landmarks=8,
+            keyframe_updates=[dict(index=2, world_from_cv=pose(2), exposure=[0, 0])],
+        )
+        rows = self.rows[:2] + [third]
+        final_rows(rows, self.report)
+        for change in (dict(isam_factors=1), dict(isam_landmarks=13), dict(isam_landmarks=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(rows[:2] + [third | change], self.report)
+        with self.assertRaises(ValueError):
+            final_rows(rows, self.report | dict(experiments=[]))
+        with self.assertRaises(ValueError):
+            final_rows([rows[0] | dict(isam_landmarks=0), *rows[1:]], self.report)
+
+    def test_graph_corrections_without_revisits_require_consistent_keyframe_stats(self):
+        self._setup_graph()
+        counts = self.report["graph_counts"]
+        final, revisions = final_rows(self.rows[:2], self.report | dict(frames=2))
+        self.assertEqual(final[1]["world_from_cv"], pose(0.27))
+        self.assertEqual(revisions["map_corrections"], 1)
+        self.assertEqual(self.rows[1]["world_from_cv"], pose(1))
+        final, _ = final_rows(self.rows, self.report)
+        self.assertEqual(final[1]["world_from_cv"], pose(0.5))  # subsequent BA supersedes delta
+        for change in (
+            dict(splat_graph=1),
+            dict(splat_graph=False),
+            dict(revisit=False),
+            dict(graph_counts=None),
+            dict(graph_counts=counts | dict(rendered=True)),
+            dict(graph_counts=counts | dict(corrections=0)),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(self.rows, self.report | change)
+        for change in (
+            dict(isam_rejected_step=True),
+            dict(isam_wheel=True),
+            dict(isam_rejected_loops=1),
+            dict(isam_factors=1),
+            dict(isam_loops=1),
+            dict(isam_render_count=0),
+            dict(isam_pose_sigma=[float("nan")] * 6),
+            dict(graph_refinement_views=0),
+            dict(graph_refinement_steps=True),
+            dict(corrections=[pose(0)]),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows([self.rows[0], self.rows[1] | change, self.rows[2]], self.report)
+        with self.assertRaises(ValueError):
+            final_rows(
+                self.rows[:2] + [self.rows[2] | dict(corrections=[pose(0), pose(0)])], self.report
+            )
+
+        # A vetoed closure may be followed by an accepted, sensor-only solve.
+        retry = dict(accepted=True, reason="pass", views=2, before=1.0, after=0.9, loops=0)
+        veto = dict(accepted=False, reason="support", loops=1)
+        self.rows[1].update(
+            revisits=[dict(keyframe=0)], isam_rejected_loops=1, isam_validation=[veto, retry]
+        )
+        self.report.update(
+            experiments=["validate-graph"], experiment_counts=dict(graph_checks=2, graph_vetoes=1)
+        )
+        final_rows(self.rows, self.report)
+        for invalid in (
+            [],
+            [veto],
+            [retry, veto],
+            [veto, retry | dict(after=float("nan"))],
+            [veto, retry | dict(before=0.10, after=0.45)],
+            [veto, retry | dict(before=7.0)],
+        ):
+            rows = [self.rows[0], self.rows[1] | dict(isam_validation=invalid), self.rows[2]]
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                final_rows(rows, self.report)
+        self.report["experiment_counts"]["graph_vetoes"] = 0
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
+        self.report.update(
+            experiments=["validate-loops"], experiment_counts=dict(graph_checks=1, graph_vetoes=1)
+        )
+        self.rows[1]["isam_validation"] = [veto]
+        # A loop veto can still result in a correction from odometry alone.
+        final_rows(self.rows, self.report)
+        self.rows[1]["isam_validation"] = [retry]
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
+
+    def test_xfeat_loop_validation_scores_and_support(self):
+        self._setup_graph()
+        self.report.update(
+            experiments=["validate-xfeat"], experiment_counts=dict(graph_checks=1, graph_vetoes=0)
+        )
+        self.report["graph_counts"].update(loops=1, factors=4)
+        row = self.rows[1]
+        row.update(revisits=[dict(keyframe=0)], isam_loops=1, isam_factors=3)
+        check = dict(
+            accepted=True, reason="pass", loops=1, views=2, before=2.0, after=2.25, matches=12
+        )
+        for valid in (check, check | dict(before=70.0, after=50.0, matches=128)):
+            row["isam_validation"] = [valid]
+            final_rows(self.rows, self.report)
+        for other in ("validate-loops", "validate-graph"):
+            with self.assertRaisesRegex(ValueError, "Conflicting graph checks"):
+                final_rows(self.rows, self.report | dict(experiments=["validate-xfeat", other]))
+        for change in (
+            dict(matches=None),
+            dict(matches=11),
+            dict(matches=129),
+            dict(matches=12.0),
+            dict(views=1),
+            dict(before=float("inf")),
+            dict(after=-1),
+            dict(after=2.251),
+            dict(after=float("nan")),
+        ):
+            row["isam_validation"] = [check | change]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(self.rows, self.report)
+
+        self.report["graph_counts"].update(loops=0, factors=3)
+        self.report["experiment_counts"]["graph_vetoes"] = 1
+        row.update(isam_loops=0, isam_rejected_loops=1, isam_factors=2)
+        # A directional failure can veto a loop even if the mean improves.
+        for veto in (
+            dict(accepted=False, reason="support", loops=1),
+            check | dict(accepted=False, reason="residual", after=1.9),
+        ):
+            row["isam_validation"] = [veto]
+            final_rows(self.rows, self.report)
+
+    def test_fusion_audit_requires_all_sources_and_consistent_decisions(self):
+        self._setup_graph()
+        self.report.update(
+            experiments=["validate-fusion"], experiment_counts=dict(graph_checks=1, graph_vetoes=0)
+        )
+        self.report["graph_counts"].update(loops=1, factors=4)
+        row = self.rows[1]
+        row.update(revisits=[dict(keyframe=0)], isam_loops=1, isam_factors=3)
+        xfeat = dict(accepted=True, reason="pass", views=2, before=8, after=3, matches=32)
+        depth = dict(accepted=True, reason="pass", views=2, before=0.05, after=0.03, samples=240)
+        missing = dict(accepted=True, reason="unavailable", segments=0)
+        check = dict(accepted=True, reason="pass", loops=1, xfeat=xfeat, depth=depth, wheel=missing)
+        row["isam_validation"] = [check]
+        final_rows(self.rows, self.report)
+        for invalid in (
+            dict(wheel=None),
+            dict(wheel=missing | dict(accepted=False)),
+            dict(depth=depth | dict(samples=127)),
+            dict(depth=depth | dict(after=float("nan"))),
+            dict(depth=depth | dict(accepted=False, reason="residual")),
+            dict(xfeat=xfeat | dict(after=9)),
+            dict(reason="wheel"),
+        ):
+            row["isam_validation"] = [check | invalid]
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                final_rows(self.rows, self.report)
+
+        self.report["graph_counts"].update(loops=0, factors=3)
+        self.report["experiment_counts"]["graph_vetoes"] = 1
+        self.report.update(wheel_odometry=True, wheel_fusion="joint")
+        row.update(isam_loops=0, isam_rejected_loops=1, isam_factors=2)
+        wheel = dict(
+            accepted=False, reason="residual", component="yaw", segments=1, before=0, after=2.1
+        )
+        veto = check | dict(accepted=False, reason="wheel", wheel=wheel)
+        row["isam_validation"] = [veto]
+        final_rows(self.rows, self.report)
+        row["isam_validation"] = [veto | dict(wheel=wheel | dict(after=1.2))]
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

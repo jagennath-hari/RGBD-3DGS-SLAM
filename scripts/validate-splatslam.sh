@@ -56,11 +56,11 @@ while (($#)); do
         --motion-prior)
             [[ ${2:-} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose orb-xfeat, orb-pnp, raster or none'
             prior=(--motion-prior "$2"); shift 2 ;;
-        --wheels|--wheel-offset|--wheel-fusion)
+        --wheels|--wheel-offset|--wheel-fusion|--wheel-tilt|--accelerometer)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             wheels+=("$1" "$2"); shift 2 ;;
         --wheel-depth) wheels+=("$1"); shift ;;
-        --revisit) revisit=(--revisit); shift ;;
+        --revisit|--splat-graph) revisit+=("$1"); shift ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
@@ -83,10 +83,15 @@ Optional settings
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  orb-xfeat (default) or orb-pnp (60 updates), raster or none (100)
+  --splat-graph        Use the incremental RGB-D iSAM2 graph with revisits
   --revisit            Correct drift at places seen before (requires orb-xfeat)
   --wheels FILE        Fuse wheel odometry during replay (docs/inputs.md)
-  --wheel-fusion MODE  graph (default), filter or scale
+  --wheel-fusion MODE  graph (default), joint, filter or scale
+                       joint optimizes pose and predicted depth scale with GTSAM
+                       (requires orb-xfeat)
   --wheel-depth        Scale each predicted depth image by the wheels
+  --accelerometer FILE Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
+  --wheel-tilt auto    Estimate camera tilt from turns (requires --wheel-fusion joint)
   --wheel-offset X,Y   Camera position in the wheel base, in metres
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY
@@ -248,6 +253,8 @@ if [[ $sequence == live ]]; then
 fi
 # Let BuildKit see the terminal on stderr. The launcher merges runtime logs after building.
 export SPLATSLAM_VALIDATION_DIR="$root/$bundle"
+# Validate the replay settings before building images or downloading the dataset.
+launcher+=("${prior[@]}" "${revisit[@]}" "${wheels[@]}")
 echo "Preparing Docker images and $depth_name ..."
 "${launcher[@]}" --check --sequence "$sequence" "${build[@]}" | tee "$bundle/check.log" | progress || stage_error "$bundle/check.log"
 audit=(--stride "$stride")
@@ -271,7 +278,7 @@ fi
 # Catch (don't ignore) INT so the predictor can handle it and close the stream.
 trap ':' INT
 echo "Starting $sequence. Initializing the map from the first RGB frames ..."
-"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" "${prior[@]}" "${revisit[@]}" "${wheels[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
+"${launcher[@]}" --sequence "$sequence" --stride "$stride" --output "$bundle" "${ros[@]}" | tee -i "$bundle/replay.log" | progress || stage_error "$bundle/replay.log"
 trap - INT
 if [[ -n $observer ]]; then
     wait "$observer"

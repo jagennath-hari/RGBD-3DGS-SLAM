@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from options import parse_args
+from options import GRAPH_VALIDATORS, parse_args
 from scene import MapTracker
 from stream import FOUNDATIONGEO, ReplayInterrupted, read_frame, valid_count
 from wheels import WheelDepth, WheelOdometry
@@ -102,6 +102,9 @@ def train(args, run, report, output):
     if experiments:
         report["experiments"] = sorted(set(experiments.split(",")) - {""})
         report["experiment_counts"] = Counter()
+        validate = bool(GRAPH_VALIDATORS.intersection(report["experiments"]))
+        if validate:
+            report["experiment_counts"].update(graph_checks=0, graph_vetoes=0)
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
     depth_name = FOUNDATIONGEO.name
     peak_key = f"{backend}_peak_allocated_mib"
@@ -113,9 +116,9 @@ def train(args, run, report, output):
 
         mapper_class = RegionMapper
     region_times = []
-    random.seed(42)
-    np.random.seed(42)
-    torch.manual_seed(42)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
     keyframe_mode = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
     if args.revisit:
@@ -131,6 +134,7 @@ def train(args, run, report, output):
             mapper_class = OwnedMapper
     mapper = mapper_class(
         keyframe_mode=keyframe_mode,
+        max_points=120000 if "detail-budget" in report.get("experiments", ()) else 60000,
         keyframe_steps=extra,
         joint_window=args.joint_window,
         seed_spacing=args.seed_spacing,
@@ -144,6 +148,14 @@ def train(args, run, report, output):
         local_ba=args.local_ba,
         rgbd_preset=args.rgbd_preset,
     )
+    accelerometer = None
+    if args.wheel_tilt:
+        report["wheel_tilt"] = args.wheel_tilt
+    if args.accelerometer:
+        from accelerometer import Accelerometer
+
+        accelerometer = Accelerometer(args.accelerometer)
+        report["accelerometer"] = True
     tracker = MapTracker(
         args.tracking_steps,
         keyframe_mode=keyframe_mode,
@@ -153,21 +165,27 @@ def train(args, run, report, output):
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
         hold_pnp=args.revisit,
+        accelerometer=accelerometer,
+        wheel_tilt=args.wheel_tilt,
         wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
         if args.wheels
         else None,
     )
     wheel_depth = None
-    if args.wheel_depth:
+    if args.wheel_depth and args.wheel_fusion != "joint":
         wheel_depth = WheelDepth(tracker.wheels, tracker.orb.matcher, tracker.near_plane)
-    places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
+    places = (
+        PlaceMemory(tracker.orb.matcher, tracker.near_plane, splat_graph=args.splat_graph)
+        if args.revisit
+        else None
+    )
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
     if mapper.scheduled_pruning:
         report["pruning_policy"] = "rgbd" if args.rgbd_preset else "selective"
     report.update(
-        seed=42,
+        seed=args.seed,
         profile=args.profile,
         tracking_near_m=tracker.near_plane,
         stable_projection=tracker.stable_projection,
@@ -175,6 +193,7 @@ def train(args, run, report, output):
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
         revisit=args.revisit,
+        splat_graph=args.splat_graph,
         wheel_odometry=bool(args.wheels),
         wheel_fusion=args.wheel_fusion if args.wheels else None,
         wheel_offset=args.wheel_offset if args.wheels else None,
@@ -232,6 +251,10 @@ def train(args, run, report, output):
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
     display = None
+    if args.splat_graph:
+        report["graph_counts"] = Counter(
+            keyframes=0, rendered=0, factors=0, loops=0, corrections=0, refinement_steps=0
+        )
     if "viewcolor" in report.get("experiments", ()):
         from live_map import DisplayExposure
 
@@ -287,6 +310,10 @@ def train(args, run, report, output):
                 batch["exposure"] = stats["exposure"]
             if args.rgbd_preset and i:
                 batch["rendered_median_m"] = stats["rendered_median_m"]
+            if args.splat_graph:
+                mapper.render_input = (
+                    None if stats.get("tracking_skipped") else (tracker.pose, intrinsics)
+                )
             entry.update(mapper.update(camera, batch, iterations))
             tracker.previous_is_keyframe = entry.get("keyframe", False)
             if args.local_ba and entry["keyframe"]:
@@ -309,10 +336,46 @@ def train(args, run, report, output):
                 display.update(entry)
             if places:
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
+            if args.splat_graph and entry["keyframe"]:
+                report["graph_counts"].update(
+                    keyframes=1,
+                    rendered=int(entry["isam_render_rank"] > 0),
+                    factors=entry["isam_factors"],
+                    loops=entry["isam_loops"],
+                    corrections=int("corrections" in entry),
+                    refinement_steps=entry.get("graph_refinement_steps", 0),
+                )
             if experiments:
                 counts = report["experiment_counts"]
+                if validate:
+                    for check in entry.get("isam_validation", ()):
+                        counts["graph_checks"] += 1
+                        counts["graph_vetoes"] += int(not check["accepted"])
                 if "pnp-guard" in report["experiments"]:
                     counts["guarded_frames"] += int(entry.get("pnp_weight", 0) > 0)
+                if "color-refine" in report["experiments"]:
+                    for key in ("color_refine_attempted", "color_refine_accepted"):
+                        counts[key] += entry.get(key, 0)
+                for key in (
+                    "color_ls_attempted",
+                    "color_ls_accepted",
+                    "sh_updated",
+                    "sh2_updated",
+                    "sh3_updated",
+                    "frequency_candidates",
+                    "triangulated_tracks",
+                    "triangulated_keyframes",
+                    "isam_landmarks",
+                    "tangent_pairs",
+                    "geometry_damped",
+                    "surfaces_preserved",
+                    "contrast_pairs",
+                    "texture_pairs",
+                    "mip_adjusted",
+                    "adaptive_pairs",
+                ):
+                    if key in entry:
+                        counts[key] += entry[key]
                 counts["refined_frames"] += int(entry.get("depth_refined", False))
                 counts["deformed_rows"] += entry.get("deformed_gaussians", 0)
                 counts["graph_updates"] += int("corrections" in entry)

@@ -103,3 +103,57 @@ def refine_depth(matches, previous_from_current, depth, intrinsics, *, spatial=F
         previous = np.exp(0.5 * previous.clip(-limit, limit)).astype(np.float32)
     scale = np.exp((0.5 if split else 1.0) * current.clip(-limit, limit)).astype(np.float32)
     return depth * scale, previous
+
+
+def triangulate_tracks(points, cameras, poses):
+    """Fit axial depths on current rays from tracks shared by three keyframes.
+
+    Cameras are ordered oldest first. The baseline inherits the pose scale.
+    Each predecessor must independently support a positive depth and parallax.
+    """
+    rays = points / points[:, :, 2:].clip(min=1e-8)
+    good = np.isfinite(points).all((0, 2)) & (points[:, :, 2] > 0.2).all(0)
+    # Transform each older ray into the current frame and project the new
+    # ray onto its normal plane. Distance along that ray is the only unknown.
+    old = poses[:2]
+    rotation = poses[2, :3, :3].T @ old[:, :3, :3]
+    center = (old[:, :3, 3] - poses[2, :3, 3]) @ poses[2, :3, :3]
+    axes = rays[:2] @ rotation.transpose(0, 2, 1)
+    unit = axes / np.linalg.norm(axes, axis=2, keepdims=True).clip(min=1e-8)
+    normal = rays[2] - (rays[2] * unit).sum(2, keepdims=True) * unit
+    info = np.square(normal).sum(2)
+    rhs = np.einsum("ijk,ik->ij", normal, center)
+    z = rhs.sum(0) / info.sum(0).clip(min=1e-10)
+    disparity = np.sqrt(info) * cameras[:2, :2].min(1, keepdims=True)
+    good &= (disparity >= 5).all(0) & (disparity.max(0) >= 12)
+    good &= (z > 0.2) & (abs(z - points[2, :, 2]) <= 0.2 * points[2, :, 2])
+    good &= (abs(rhs / info.clip(min=1e-10) - z) <= 0.18 * z).all(0)
+    projected = (rays[2] * z[:, None] - center[:, None]) @ rotation
+    depths = projected[:, :, 2]
+    good &= (depths > 0.2).all(0) & (abs(depths - points[:2, :, 2]) <= 0.2 * depths).all(0)
+    error = projected[:, :, :2] / depths[:, :, None].clip(min=1e-8) - rays[:2, :, :2]
+    worst = np.linalg.norm(error * cameras[:2, None, :2], axis=2).max(0)
+    good &= worst <= 2.5
+    weight = np.minimum(disparity.min(0) / 20, 1) / (1 + worst**2)
+    return np.flatnonzero(good), z[good], weight[good]
+
+
+def track_scale(points, cameras, poses, shape):
+    """Damp spatial errors while retaining the independent global scale estimate."""
+    indices, z, weight = triangulate_tracks(points, cameras, poses)
+    measured = points[2, indices]
+    uv = measured[:, :2] / measured[:, 2:] * cameras[2, :2] + cameras[2, 2:]
+    inside = ((uv >= 0) & (uv <= np.array(shape[::-1]) - 1)).all(1)
+    if inside.sum() < 24:
+        return None, len(indices)
+    residual = np.log(z[inside] / measured[inside, 2])
+    field = _field(uv[inside], shape, residual - np.median(residual), weight[inside], True)
+    if field is None:
+        return None, len(indices)
+    # Uneven support can bias the regularized fit. Remove the global mode
+    # and rescale the whole field to preserve its zero mean even at the cap.
+    field -= field.mean()
+    peak = np.max(abs(field))
+    if peak < 1e-4:
+        return None, len(indices)
+    return np.exp(field * min(1.0, 0.035 / peak)), len(indices)

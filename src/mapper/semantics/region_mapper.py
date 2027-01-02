@@ -8,7 +8,7 @@ from stream import FEATURE_SHAPE
 from torch.nn.functional import normalize
 
 from .feature_views import refine, sample_view, select_views
-from .patch_groups import associate_centers, group_patches
+from .patch_groups import associate_centers, footprint_winners, group_patches, pool_associations
 from .regions import RegionMap
 from .surface_regions import REFRESH_INTERVAL, SurfaceTracks, consolidate
 
@@ -108,18 +108,31 @@ class RegionMapper(OnlineMapper):
             for view, _ in self.window
             if id(view) in self.patch_views
         }
-        sums, mass = raster_features(self.model, camera, self.near_plane, device_depth, patches)
-        accepted = self.memory.fuse(sums, mass)
-        rows, groups, descriptors = associate_centers(
-            self.model.means,
-            accepted,
-            pose,
-            intrinsics,
+        footprint = "footprint-ids" in self.experiments
+        sums, mass, *histogram = raster_features(
+            self.model,
+            camera,
+            self.near_plane,
             device_depth,
-            labels,
-            self.memory,
-            proposals,
+            patches,
+            labels=labels if footprint else None,
+            confidence="region-confidence" in self.experiments,
         )
+        accepted = self.memory.fuse(sums, mass)
+        if footprint:
+            rows, groups = footprint_winners(accepted, mass, *histogram)
+            rows, groups, descriptors = pool_associations(rows, groups, self.memory, proposals)
+        else:
+            rows, groups, descriptors = associate_centers(
+                self.model.means,
+                accepted,
+                pose,
+                intrinsics,
+                device_depth,
+                labels,
+                self.memory,
+                proposals,
+            )
         self.regions.associate(rows, groups, descriptors)
 
     @torch.no_grad()

@@ -174,9 +174,380 @@ They can use wheel motion alone when matches fail. Sustained slip, clock
 offsets and a tilted camera can still bias the result.
 
 The report records the mode, offset and per-step motion source counts.
-`points` means both sensors contributed, `wheels` means wheel-only initialization,
-`visual` means a wheel jump was rejected, and `unavailable` means there was no
+`points` means visual matches and wheels contributed, `wheels` means wheel
+initialization without an accepted visual edge,
+`visual` means only visual motion was used, and `unavailable` means there was no
 usable wheel interval. The initial frame has no motion estimate.
+
+### Joint pose and depth scale (experimental)
+
+To try the GTSAM solver, use the wheel file extracted from the **same** drive.
+For example, with the Pioneer 360 file above, run
+
+```bash
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint
+```
+
+The mapper keeps up to ten camera views spaced by motion. Wheel measurements
+constrain relative pose. XFeat and LighterGlue match the incoming frame to an
+earlier view, preferring 25 cm of displacement and requiring at least 15 cm.
+Reverse PnP uses the incoming raw depth. Its translation is multiplied by the
+incoming frame's estimated scale inside a robust pose factor. GTSAM jointly
+refines camera poses and log depth scales with Levenberg–Marquardt. The solver
+also compares the raw depths of matched surfaces after transforming them into
+the earlier camera frame. The median log depth ratio constrains relative scale
+when at least 30 valid inliers agree. Adjacent scales have a smoothness prior.
+The oldest pose anchors the window.
+
+The solved pose initializes Gaussian raster tracking. The corrected depth feeds
+tracking, mapping and the next frame's PnP. Without an accepted visual edge,
+the solver keeps the last scale and uses wheel motion when available. Wheel
+gaps reset the pose window. With continuous odometry, a long RGB gap can
+still carry valid wheel displacement. The graph is local and causal. It does not move
+previously mapped Gaussians when an older pose changes inside the window.
+
+Joint mode implies `--wheel-depth` and bypasses both scale filters. It requires
+the RGB-D profile with predicted depth and ORB + XFeat. Adding `--revisit`
+enables the [incremental graph](#incremental-gaussian-keyframe-graph).
+The separate depth refinement experiments remain incompatible. Check
+`wheel_fusion` in `report.json` and `wheel_depth_scale`
+and `joint_inliers` in `trajectory.jsonl`. To compare against the existing filters,
+replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
+
+#### Incremental Gaussian keyframe graph
+
+See the [full-frame comparison](splat-graph.md) for localization and reconstruction results.
+
+Use `--splat-graph` to add a persistent GTSAM iSAM2 graph to RGB-D tracking.
+It includes revisit detection. With wheels it requires joint fusion.
+For RGB alone, `--revisit` by itself retains the existing batch solver.
+
+```bash
+./run.sh --sequence fr1-desk --splat-graph
+
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint --splat-graph \
+  --wheel-tilt auto --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+The [GTSAM rendering factor example](https://gtsam.org/2026/08/04/gaussian-splatting-slam.html)
+inspired this experiment. Our graph uses SplatSLAM and keeps only camera poses
+in iSAM2. The local window continues to solve for depth scale, poses and
+optional gravity, bias and camera tilt.
+
+1. Before a keyframe adds Gaussians, render the existing map at the tracked
+   pose. Sample every eighth pixel along both axes, avoiding weak coverage
+   and depth edges. PyTorch CUDA computes robust RGB-D warp Jacobians and
+   reduces them to a 7 × 7 block. This local approximation freezes visibility
+   and appearance. The graph keeps observable directions and limits confidence
+   because the tracker sees the same pixels.
+2. Anchor that observation to the previous keyframe. Add separate wheel
+   and bidirectionally checked PnP measurements when available. If neither
+   is reliable, a weak tracking edge keeps the trajectory connected.
+   Relative pose noise depends on motion and match quality. The loop gate
+   uses endpoint marginal covariances and ignores cross-correlation.
+   These uncertainties are heuristic.
+3. Trial new factors before accepting a correction. Move each Gaussian
+   with its parent keyframe and transport optimizer moments, camera history
+   and the local gravity reference. With corrected cameras fixed, try one
+   map refinement step, or two for a loop. Keep only steps that reduce the
+   sampled RGB-D loss. This local test cannot guarantee better global accuracy.
+
+`report.json` includes `graph_counts` for keyframes, accepted rendering
+measurements, factors, loops, corrections and accepted refinement steps.
+The keyframe entries in `trajectory.jsonl` record the marginal pose
+standard deviations in rotation then translation order, factor support,
+rejections and corrections. Evaluation replays the recorded updates to
+produce the final trajectory. The online poses remain as originally tracked.
+
+#### Validate graph corrections against the map
+
+The optional `validate-graph` experiment checks proposed corrections before
+committing them to iSAM2, the cameras or the live Gaussian map. To reproduce
+the experiment with the usual tracking and semantic settings, run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-graph \
+  ./run.sh --sequence fr1-desk --splat-graph
+```
+
+Use the same environment with the Pioneer command above for wheel fusion.
+The graph first applies its usual bounds on camera displacement and rotation.
+For each remaining nontrivial correction, it renders the two latest keyframes
+and each distinct loop anchor twice. The second render uses a copy of the
+Gaussian centers and orientations and the proposed camera poses.
+
+Both renders use the same pixels with original opacity of at least 0.8 and
+valid input depth beyond the near plane. Each view needs at least 5% support.
+The check adds exposure-corrected mean absolute RGB error divided by 0.08
+and absolute opacity-normalized depth error divided by `0.02 + 0.04 × depth`
+in metres. Each term is capped at 3. A previously supported pixel dropping
+below 0.5 opacity receives the maximum combined error of 6.
+
+The trial can increase mean error by at most 1% plus 0.005 and any individual
+view's error by at most 5% plus 0.005. These are experimental tolerances.
+If a loop proposal fails, the solver retries the same update without the
+new loops. If the sensor update also fails, it keeps a weak edge from local
+tracking. No rejected trial updates optimizer moments or live cameras.
+
+Inspect `isam_validation` on keyframes in `trajectory.jsonl` for decisions,
+loop counts and scores. `report.json` includes `graph_checks` and
+`graph_vetoes` under `experiment_counts`. A retry counts as another check.
+The score uses mapping inputs only. It measures local consistency and can
+reject a useful correction if the current map has already adapted to drift.
+
+#### Validate only loop closures
+
+Use `validate-loops` in place of `validate-graph` to compare the graph with
+and without the new loop constraints. The two methods are mutually exclusive.
+Ordinary motion updates keep the original graph's acceptance rules.
+
+For each proposed loop, take the Gaussians owned by each endpoint and up to
+five neighboring keyframes on either side. Split at the temporal midpoint
+so no Gaussian appears on both sides. Render each neighborhood from the
+opposite endpoint under both solutions. Require at least 100 Gaussians per
+side and at least 10% coverage in each proposed view. Missing pixels receive
+the maximum cost. Reject the new loops together if mean cost rises by more
+than 0.001 or any view worsens by more than 0.01 on a 0 to 0.5 scale.
+These thresholds are experimental. A veto restores the sensor-only trial
+and checks its existing displacement limits.
+
+This test draws on [LoopSplat's bidirectional registration](https://github.com/GradientSpaces/LoopSplat/blob/main/src/gsr/solver.py).
+It reuses SplatSLAM's renderer and compares relative poses from iSAM2.
+Each local neighborhood stays rigid during scoring. The live map still
+moves with individual keyframes after acceptance. The report counts one
+check per proposed batch, which can contain several loop edges.
+
+#### Validate loops with held-out XFeat matches
+
+For a check that adds no renders or network passes, select `validate-xfeat`
+as the only validation method. For example, with RGB alone on GPU 1, run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-xfeat \
+  ./run.sh --gpu 1 --headless --sequence fr1-desk --splat-graph
+```
+
+For each revisit, reserve up to one fifth of XFeat and LighterGlue matches
+with valid depth in both images. The sample must have 12–128 matches across
+at least three cells of a 4 × 3 grid in the current image. Leave at least
+100 depth-valid candidates for each PnP solve. Both directions exclude the
+reserved matches. Adjacent keyframe odometry keeps its full match set.
+
+Project each reserved 3D point into the other image using the destination
+intrinsics. Compare the median pixel error in each direction for the sensor
+solution and the solution with new loops. Projections behind the camera count
+as infinite errors. Reject the batch on missing support, a nonfinite
+directional median, a mean increase over 0.25 pixels, or a rise
+over 1 pixel in any direction. The tracker keeps the sensor-only solution
+subject to the usual motion bounds. A single poor edge can reject a batch.
+
+The `before` and `after` scores in `isam_validation` are in pixels.
+`matches` counts reserved pairs once, even though each pair is projected
+both ways. These matches share the feature detector and predicted depths
+with tracking. They test geometry on points withheld from PnP and cannot
+independently verify absolute scale.
+
+#### Check depth and wheel motion alongside XFeat
+
+Use `validate-fusion` as the only validation mode. After preparing the
+[Pioneer wheel file](#wheel-odometry), run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-fusion \
+  ./run.sh --gpu 1 --headless --sequence fr2-pioneer-360 --splat-graph \
+  --wheels wheels.txt --wheel-offset 0.1,-0.04 --wheel-fusion joint \
+  --wheel-tilt auto --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+The graph compares each loop proposal with the same update using only the
+existing motion and rendering factors. A veto discards the new loop factors
+and keeps the motion update subject to the normal safety bounds.
+`isam_validation` logs the first veto and all three individual checks.
+
+- **XFeat** uses the held-out test above. A drop of more than half in
+  reprojection error counts as strong visual evidence.
+- **Depth** stores an 80 × 60 grid per 640 × 480 keyframe, about 19 KiB.
+  It projects both ways independently of feature matches and compares depth
+  on common pixels. It requires at least 64 samples across three grid cells
+  per direction and retains at least 60% of the previous projection count.
+  Relative errors are clipped at 15%. A baseline mean over 7.5% is marked
+  uncertain and cannot veto. Otherwise, increases over 0.2 percentage points
+  on average or 1 point in any direction veto the loop. Strong visual evidence
+  relaxes both limits to 2 points.
+- **Wheels** compare horizontal displacement and yaw over contiguous
+  approaches of up to 1 m or 60° of accumulated motion. A gap stops
+  accumulation. Missing odometry abstains. Scores are normalized by
+  travel-dependent tolerances. An increase over one tolerance vetoes the
+  loop, or two if strong visual evidence coincides with lower depth error.
+
+The checks reuse the estimated depths and raw wheel steps available to
+the graph. They can share its biases. See the [stress tests](splat-graph.md#combined-loop-validation)
+before enabling this experimental mode.
+
+#### Optional gravity alignment
+
+After downloading Pioneer 360 and extracting its wheel file as above, run
+
+```bash
+./run.sh --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint \
+  --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
+```
+
+Use the same drive for RGB, wheels and acceleration. The TUM file contains
+`timestamp_s ax ay az` in seconds and m/s². The loader converts the apparent
+down direction to camera axes as `[ax, ay, -az]`. It samples only the preceding
+150 ms, rejects gaps and shocks, and reduces the weight of noisy measurements.
+When 400 ms of continuous wheel history is available, changes in camera velocity
+further reduce the weight. Above 1 m/s² the graph omits the current reading.
+
+With at least two eligible views, GTSAM fits roll, pitch and a shared three-axis
+bias alongside the wheel, visual and scale factors. It compares measured
+acceleration with the predicted down vector plus bias using a Huber loss.
+Gravity provides no direct yaw, translation or depth-scale measurement.
+With a level camera assumed, mounting tilt can appear as sensor bias.
+Treat the fitted offset as local to the window. This mode
+does not integrate acceleration to recover velocity or position.
+
+Check `accelerometer` in `report.json` for activation. In `trajectory.jsonl`,
+`gravity_used` and `gravity_sigma` describe the current observation,
+`gravity_factors` counts observations in the solve including older views, and
+`accelerometer_bias` holds the latest fitted offset in m/s². With the flag
+omitted, the graph uses only vision and wheels.
+
+#### Calibrate the camera mount during turns
+
+For a forward-facing camera rigidly mounted on a planar base, add
+`--wheel-tilt auto` to joint mode. The accelerometer is optional. For example,
+with the Pioneer SLAM files already extracted, run
+
+```bash
+drive=data/rgbd_dataset_freiburg2_pioneer_slam
+./run.sh --sequence fr2-pioneer-slam --wheels "$drive/wheels.txt" \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint --wheel-tilt auto \
+  --accelerometer "$drive/accelerometer.txt"
+```
+
+When the robot turns, the camera sees the same rotation axis in its own
+coordinates. The mapper tracks image corners in both directions and checks
+that PnP rotations from the two predicted depths agree with each other and
+with the signed wheel turn. A turn in place can calibrate the mount even
+when there is too little translation to estimate depth scale.
+
+The mapper starts level and requires at least five consistent turn observations.
+It keeps up to 96 axes and uses their robust center and spread to constrain
+one shared pitch and roll estimate in the GTSAM window. The wheel factors
+transform both rotation and translation into camera coordinates. Gravity
+factors use the same mount to predict the down direction in the first camera
+frame. The turn axis cannot determine mounting yaw or camera position.
+Keep the camera facing forward and measure the offset in the base frame.
+
+In `trajectory.jsonl`, check `wheel_tilt_active`, the retained observation count
+`wheel_tilt_samples`, and the camera-frame unit vector `wheel_down`. Straight
+motion alone leaves calibration inactive. A wheel gap breaks the image pair
+and resets the pose window while preserving the mount calibration. The
+solver does not retroactively realign the map built before calibration.
+
+#### Full-frame Pioneer comparison
+
+The joint solver reduced final SE(3)-aligned ATE on all four drives. Surface F1
+at 10 cm improved on three drives. PSNR fell on all four, so joint mode remains
+experimental. Each drive contributes equally to the mean.
+
+| Pioneer | Frames | ATE cm, main → joint | F1 %, main → joint | PSNR dB, main → joint |
+| --- | ---: | ---: | ---: | ---: |
+| 360 | 1,225 | 21.06 → 18.37 | 43.69 → 43.96 | 18.90 → 17.63 |
+| SLAM | 2,921 | 61.89 → 35.97 | 49.47 → 57.40 | 16.97 → 16.36 |
+| SLAM2 | 2,113 | 72.33 → 50.72 | 35.30 → 34.13 | 18.27 → 17.22 |
+| SLAM3 | 2,544 | 67.01 → 33.11 | 45.47 → 47.95 | 16.06 → 14.77 |
+| Mean | | 55.57 → 34.54 | 43.48 → 45.86 | 17.55 → 16.50 |
+
+Mean rotation error fell from 11.86° to 8.39°. Mean translation RPE fell from
+1.40 to 1.17 cm over one frame and from 5.15 to 4.63 cm over 30 frames.
+Across 5,667 depth views, drive-averaged input depth MAE fell from 54.05 to
+47.04 cm. Scale changes exceeding a factor of 1.25 in either direction rose
+from 19 to 227 across all frames. Mean Chamfer distance rose from 20.41 to
+20.50 cm, semantic ID changes from 3.40% to 3.66% and LPIPS from 0.647 to
+0.672. SSIM fell from 0.660 to 0.638.
+
+The first joint solver (`b905374`) reached 116.22 cm ATE on SLAM2. Two RGB
+gaps of 3.29 and 3.37 seconds had continuous wheel data. The revision tested
+above (`5da1c8e`) retained wheel travel through those gaps and added the
+matched-surface scale constraint. The test does not isolate their effects.
+
+The baseline reuses earlier runs of `de93d59` with the same source tree as
+`main` at `e5097dd`. Each configuration processed all 8,803 frames once
+on two shared RTX A6000 GPUs, with the same GPU per drive. Both used identical
+cached FoundationGeo TensorRT predictions, inferred fixed intrinsics, seed 42,
+ORB with XFeat fallback, up to 60 tracking steps, local BA, exposure and
+semantics. Neither used manual scale calibration, loop closure or acceleration.
+Reference poses and sensor depths were reserved for scoring. One run per
+configuration cannot establish whether small differences exceed GPU variability.
+
+To try the same mapper settings with fresh inference and the 360 wheel file,
+run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
+  ./run.sh --headless --sequence fr2-pioneer-360 --wheels wheels.txt \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint
+```
+
+#### Gravity comparison
+
+Adding `--accelerometer` did not consistently reduce tilt error. The table
+compares the earlier joint runs (`5da1c8e`) with gravity enabled (`b06cbc8`),
+using the same cached inputs, settings and GPU per drive as above. Tilt RMSE
+measures the angle between the estimated and reference vertical directions
+in camera coordinates after the same SE(3) alignment used for ATE.
+
+| Pioneer | ATE cm, off → on | Tilt RMSE °, off → on | Surface F1 %, off → on |
+| --- | ---: | ---: | ---: |
+| 360 | 18.37 → 18.68 | 5.08 → 5.25 | 43.96 → 47.19 |
+| SLAM | 35.97 → 36.14 | 4.64 → 4.83 | 57.40 → 54.57 |
+| SLAM2 | 50.72 → 49.49 | 5.87 → 5.93 | 34.13 → 34.64 |
+| SLAM3 | 33.11 → 32.20 | 5.08 → 4.91 | 47.95 → 44.89 |
+| Mean | 34.54 → 34.13 | 5.17 → 5.23 | 45.86 → 45.32 |
+
+The graph used a current gravity measurement on 7,461 of 8,803 frames.
+Including older views, 8,615 solves contained gravity factors. All frames
+were mapped. SLAM3 frame 249 used wheels and gravity without raster refinement.
+Mean Chamfer distance fell from 20.50 to 19.37 cm and PSNR rose from 16.50 to
+16.52 dB. Large scale changes fell from 227 to 226. With one run per drive
+and mixed results, leave gravity off unless evaluating it for your camera.
+
+#### Camera mount comparison
+
+On the same four drives, adding `--wheel-tilt auto` to the gravity run reduced
+tilt error on every drive. **Horizontal position and heading error increased
+on all four.** Keep the level model as the default.
+
+| Pioneer | ATE cm, off → auto | Tilt RMSE °, off → auto | Surface F1 %, off → auto |
+| --- | ---: | ---: | ---: |
+| 360 | 18.68 → 20.29 | 5.25 → 1.23 | 47.19 → 45.85 |
+| SLAM | 36.14 → 41.09 | 4.83 → 1.50 | 54.57 → 68.66 |
+| SLAM2 | 49.49 → 52.34 | 5.93 → 1.76 | 34.64 → 47.72 |
+| SLAM3 | 32.20 → 37.62 | 4.91 → 1.84 | 44.89 → 63.86 |
+| Mean | 34.13 → 37.83 | 5.23 → 1.58 | 45.32 → 56.52 |
+
+Mean rotation error fell from 8.48° to 7.51° and 30-frame translation
+RPE fell from 4.68 to 3.94 cm. After trajectory alignment, horizontal ATE
+rose from 33.97 to 37.77 cm and heading RMSE from 6.67° to 7.32°. Vertical
+ATE fell from 2.83 to 2.10 cm. Heading uses the azimuth of the optical axis
+projected onto the horizontal plane. Mean Chamfer distance fell from 19.37 to
+15.98 cm, PSNR rose from 16.52 to 16.71 dB and large scale changes increased
+from 226 to 256.
+
+The new runs used `f1199d9` and the same full-frame settings as the earlier
+gravity runs at `b06cbc8`. Both mapped all 8,803 frames, with one raster
+fallback on SLAM3 each. Calibration activated at frames 89, 88, 148 and 76
+(zero-based, in table order). The final estimated inclinations ranged from
+6.33° to 7.17°. A subsequent CPU replay of all calibration inputs with the
+stricter agreement check in `754ff5a` reproduced every activation and prior
+angle. The GPU measurements are from the earlier revision. These single
+runs do not measure run-to-run variability.
 
 ### Pioneer SLAM reconstruction baseline
 

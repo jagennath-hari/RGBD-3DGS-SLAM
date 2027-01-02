@@ -167,17 +167,22 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
     }
     result["ros2"] = report.get("ros2", False)
     for key in (
+        "seed",
         "experiments",
         "experiment_counts",
         "display_exposure",
         "depth_scale",
         "depth_token_budget",
         "revisit",
+        "splat_graph",
+        "graph_counts",
         "wheel_odometry",
         "wheel_fusion",
         "wheel_depth",
         "wheel_offset",
         "wheel_motion_sources",
+        "accelerometer",
+        "wheel_tilt",
         "foundationgeo-trt_peak_allocated_mib",
         "depthmaster_peak_allocated_mib",
         "foundationgeo_peak_allocated_mib",

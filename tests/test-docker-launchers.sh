@@ -75,7 +75,8 @@ scene="$work/my data/rgbd_dataset_freiburg3_long_office_household"
 mkdir -p "$scene/rgb"
 echo index > "$scene/rgb.txt"
 paths=(--data "$work/my data" --output "$work/out" --cache "$work/cache")
-SPLAT_EXPERIMENTS=landmarks,transmit "$launcher" "${paths[@]}" --semantics
+SPLAT_SEED=41 SPLAT_EXPERIMENTS=landmarks,transmit "$launcher" "${paths[@]}" --semantics
+[[ $(grep -Fxc 'SPLAT_SEED=41' "$DOCKER_LOG") == 1 ]]
 [[ $(grep -Fxc 'SPLAT_EXPERIMENTS=landmarks,transmit' "$DOCKER_LOG") == 1 ]]
 [[ $(grep -Fxc -- --semantics "$DOCKER_LOG") == 2 ]]
 check_launcher_option --profile splatslam-rgbd
@@ -192,6 +193,47 @@ if grep -Fxq -- --wheel-depth "$DOCKER_LOG"; then exit 1; fi
 "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-depth
 grep -Fxq -- --wheel-depth "$DOCKER_LOG"
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-depth 2>/dev/null; then exit 1; fi
+joint=(--profile splatslam-rgbd --wheels "$work/my wheels.txt" --wheel-fusion joint)
+for flag in '' --wheel-depth; do
+    : > "$DOCKER_LOG"
+    "$launcher" "${paths[@]}" "${joint[@]}" ${flag:+"$flag"}
+    check_launcher_option --wheel-fusion joint
+    check_launcher_option --motion-prior orb-xfeat
+    [[ $(grep -Fxc -- --wheel-depth "$DOCKER_LOG") == 1 ]]
+    if grep -Eq -- 'accelerometer|--wheel-tilt' "$DOCKER_LOG"; then exit 1; fi
+done
+: > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" "${joint[@]}" --wheel-tilt auto
+check_launcher_option --wheel-tilt auto
+if grep -Fq -- accelerometer "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-tilt invalid 2>/dev/null; then exit 1; fi
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --wheel-tilt auto 2>/dev/null; then exit 1; fi
+accel="$work/my accelerometer.txt"
+printf '0 0 9.8 0\n' > "$accel"
+"$launcher" "${paths[@]}" "${joint[@]}" --accelerometer "$accel" --wheel-tilt auto
+check_launcher_option --wheel-tilt auto
+check_launcher_option -v "$accel:/accelerometer.txt:ro"
+check_launcher_option --accelerometer /accelerometer.txt
+[[ $(grep -Fc accelerometer.txt:ro "$DOCKER_LOG") == 1 ]]
+: > "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" "${joint[@]}" --accelerometer /missing 2>/dev/null; then exit 1; fi
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --accelerometer "$accel" 2>/dev/null; then exit 1; fi
+if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-fusion joint 2>/dev/null; then exit 1; fi
+for flag in --revisit --splat-graph; do
+    "$launcher" "${paths[@]}" "${joint[@]}" "$flag"
+    grep -Fxq -- "$flag" "$DOCKER_LOG"
+    : > "$DOCKER_LOG"
+done
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --splat-graph 2>/dev/null; then exit 1; fi
+for args in '--motion-prior orb-pnp' '--profile splatslam-window --motion-prior orb-xfeat'; do
+    read -ra options <<< "$args"
+    if "$launcher" "${paths[@]}" "${joint[@]}" "${options[@]}" 2>/dev/null; then exit 1; fi
+done
+for experiment in multiview spatial jointdepth; do
+    if SPLAT_EXPERIMENTS="landmarks,$experiment,transmit" "$launcher" "${paths[@]}" "${joint[@]}" 2>/dev/null; then exit 1; fi
+done
+[[ ! -s $DOCKER_LOG ]]
 for args in '--motion-prior raster' '--wheel-fusion invalid' '--wheel-offset 0.1' '--rgb-topic /rgb' '--motion-prior orb-pnp --wheel-depth'; do
     read -ra options <<< "$args"
     if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheels "$work/my wheels.txt" "${options[@]}" 2>/dev/null; then exit 1; fi

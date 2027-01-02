@@ -9,7 +9,7 @@ import torch
 from gaussian_splatting_slam.raster_tracking import FrozenMap
 from scipy.spatial.transform import Rotation
 
-from loop_registration import _increments, register
+from loop_registration import _increments, register, validate_loops
 from places import MIN_INLIERS, OwnedMapper, PlaceMemory, cycle_weight
 from pose_graph import inverse
 from scene import make_view
@@ -72,7 +72,14 @@ class LoopChecks(unittest.TestCase):
         result = register(mapper, views, poses, 0, seed, 0.2)
         self.assertIsNotNone(result)
         self.assertLess(abs(result[2, 3]), 0.02)
+        places = SimpleNamespace(views=views, graph_poses=poses, near_plane=0.2)
+        bad = poses.copy()
+        bad[-1, 2, 3] = 0.3
+        edges = [(0, 10, seed, 1)]
+        self.assertTrue(validate_loops(places, mapper, bad, poses, edges)["accepted"])
+        self.assertFalse(validate_loops(places, mapper, poses, bad, edges)["accepted"])
         mapper.owner.zero_()
+        self.assertEqual(validate_loops(places, mapper, bad, poses, edges)["reason"], "support")
         self.assertIsNone(register(mapper, views, poses, 0, seed, 0.2))
 
     def test_cycle_uncertainty_and_minority_exclusion(self):
@@ -118,8 +125,38 @@ class LoopChecks(unittest.TestCase):
         self.assertEqual(solve.call_args.args[2], old_intrinsics)
         np.testing.assert_allclose(memory.weight, np.repeat([0.25, 0.1], 3))
 
+    def test_held_matches_are_removed_from_both_loop_solves_only(self):
+        memory = PlaceMemory(MagicMock(), 0.2)
+        memory.experiments = {"confidence", "validate-xfeat"}
+        pixels = np.mgrid[5:320:16, 5:240:16].reshape(2, -1).T
+        n = len(pixels)
+        points = np.column_stack((pixels, np.ones(n)))
+        intrinsics = (200, 200, 160, 120)
+        old = dict(
+            points=points,
+            valid=np.ones(n, bool),
+            keypoints=torch.tensor(pixels),
+            intrinsics=intrinsics,
+        )
+        memory.views = [None] * 4
+        memory.features = [old] * 4
+        memory.matcher.match.return_value = np.arange(n), np.arange(n)
+        with patch("places.solve_motion", return_value=(np.eye(4), n)) as solve:
+            memory.match(0, old, pixels, intrinsics, (240, 320))
+            reserved = set(map(tuple, memory.held_matches[0][0]))
+            self.assertGreaterEqual(len(reserved), 12)
+            self.assertEqual(solve.call_count, 2)
+            for call in solve.call_args_list:
+                fitted = set(map(tuple, call.args[0]))
+                self.assertTrue(reserved.isdisjoint(fitted))
+                self.assertEqual(len(fitted | reserved), n)
+            memory.match(2, old, pixels, intrinsics, (240, 320))
+            self.assertNotIn(2, memory.held_matches)
+            self.assertEqual(len(solve.call_args.args[0]), n)
+
     def test_joint_replay_preserves_view_budget(self):
         mapper = object.__new__(OwnedMapper)
+        mapper.replay = None
         sample = dict(image=torch.ones(1), depth_image=torch.ones(1))
         mapper.model = SimpleNamespace(means=torch.zeros(1))
         mapper.window = [(0, sample)]

@@ -24,7 +24,8 @@ RUN python /tmp/build_gsplat.py && nvcc --version > /opt/venv/nvcc-version \
     && pip uninstall -y uv
 
 # Compile separate frozen-map and full RGB-D backward paths.
-COPY SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu docker/mapper/build_tracking.py /tmp/
+COPY SplatSLAM/gaussian_splatting_slam/cuda/tracking.cu \
+    SplatSLAM/gaussian_splatting_slam/cuda/*.cuh docker/mapper/build_tracking.py /tmp/
 RUN python /tmp/build_tracking.py
 
 FROM scratch AS xfeat

@@ -9,6 +9,12 @@ It is experimental and off by default.
 ./run.sh --headless --no-ros --sequence fr1-room --revisit
 ```
 
+This page describes the batch solver. Using `--splat-graph` or combining
+`--revisit` with `--wheel-fusion joint` selects the [incremental iSAM2
+solver](inputs.md#incremental-gaussian-keyframe-graph). It can correct
+the map at any keyframe, including frames without a detected loop.
+See the [full-frame comparison](splat-graph.md).
+
 ## How it works
 
 1. **Remember.** Every keyframe keeps its XFeat features and their depth.
