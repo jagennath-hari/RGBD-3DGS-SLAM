@@ -261,6 +261,42 @@ standard deviations in rotation then translation order, factor support,
 rejections and corrections. Evaluation replays the recorded updates to
 produce the final trajectory. The online poses remain as originally tracked.
 
+#### Validate graph corrections against the map
+
+The optional `validate-graph` experiment checks proposed corrections before
+committing them to iSAM2, the cameras or the live Gaussian map. To reproduce
+the experiment with the usual tracking and semantic settings, run
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-graph \
+  ./run.sh --sequence fr1-desk --splat-graph
+```
+
+Use the same environment with the Pioneer command above for wheel fusion.
+The graph first applies its usual bounds on camera displacement and rotation.
+For each remaining nontrivial correction, it renders the two latest keyframes
+and each distinct loop anchor twice. The second render uses a copy of the
+Gaussian centers and orientations and the proposed camera poses.
+
+Both renders use the same pixels with original opacity of at least 0.8 and
+valid input depth beyond the near plane. Each view needs at least 5% support.
+The check adds exposure-corrected mean absolute RGB error divided by 0.08
+and absolute opacity-normalized depth error divided by `0.02 + 0.04 × depth`
+in metres. Each term is capped at 3. A previously supported pixel dropping
+below 0.5 opacity receives the maximum combined error of 6.
+
+The trial can increase mean error by at most 1% plus 0.005 and any individual
+view's error by at most 5% plus 0.005. These are experimental tolerances.
+If a loop proposal fails, the solver retries the same update without the
+new loops. If the sensor update also fails, it keeps a weak edge from local
+tracking. No rejected trial updates optimizer moments or live cameras.
+
+Inspect `isam_validation` on keyframes in `trajectory.jsonl` for decisions,
+loop counts and scores. `report.json` includes `graph_checks` and
+`graph_vetoes` under `experiment_counts`. A retry counts as another check.
+The score uses mapping inputs only. It measures local consistency and can
+reject a useful correction if the current map has already adapted to drift.
+
 #### Optional gravity alignment
 
 After downloading Pioneer 360 and extracting its wheel file as above, run

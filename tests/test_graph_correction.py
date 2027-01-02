@@ -171,6 +171,10 @@ class GraphCorrectionTests(unittest.TestCase):
 
         self.assertFalse(validate(self.deltas)["accepted"])
         self.assertTrue(validate(np.stack([np.eye(4)] * 2))["accepted"])
+        self.assertTrue(validate(np.stack([self.deltas[1]] * 2))["accepted"])
+        # An evicted loop anchor without any valid depth cannot certify a correction.
+        self.mapper.history[0] = (first, dict(sample, depth_image=sample["depth_image"] * 0))
+        self.assertEqual(validate(self.deltas), dict(accepted=False, reason="support"))
         for value, old in zip(
             (self.model.means, self.model.quats, view.camera_to_worlds), originals
         ):

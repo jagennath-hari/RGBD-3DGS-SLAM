@@ -229,6 +229,24 @@ class AdjustmentTest(unittest.TestCase):
                 self.rows[:2] + [self.rows[2] | dict(corrections=[pose(0), pose(0)])], self.report
             )
 
+        # A vetoed closure may be followed by an accepted, sensor-only solve.
+        retry = dict(accepted=True, reason="pass", views=2, before=1.0, after=0.9, loops=0)
+        veto = dict(accepted=False, reason="support", loops=1)
+        self.rows[1].update(
+            revisits=[dict(keyframe=0)], isam_rejected_loops=1, isam_validation=[veto, retry]
+        )
+        self.report.update(
+            experiments=["validate-graph"], experiment_counts=dict(graph_checks=2, graph_vetoes=1)
+        )
+        final_rows(self.rows, self.report)
+        for invalid in ([], [veto], [retry, veto], [veto, retry | dict(after=float("nan"))]):
+            rows = [self.rows[0], self.rows[1] | dict(isam_validation=invalid), self.rows[2]]
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                final_rows(rows, self.report)
+        self.report["experiment_counts"]["graph_vetoes"] = 0
+        with self.assertRaises(ValueError):
+            final_rows(self.rows, self.report)
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

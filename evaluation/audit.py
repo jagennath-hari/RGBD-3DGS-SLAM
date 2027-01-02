@@ -148,6 +148,41 @@ def audit_graph_keyframe(row, counts, wheels):
     counts["refinement_steps"] += steps
 
 
+def _audit_validation(row):
+    """Only an accepted trial can produce a map correction, including motion-only retries."""
+    checks = row.get("isam_validation", [])
+    problem = f"Invalid graph validation at {row['index']}"
+    require(isinstance(checks, list) and len(checks) <= 2, problem)
+    for n, check in enumerate(checks):
+        require(isinstance(check, dict), problem)
+        accepted, loops = check.get("accepted"), check.get("loops")
+        require(
+            type(accepted) is bool
+            and type(loops) is int
+            and 0 <= loops <= len(row["revisits"])
+            and (not n or (checks[0]["loops"] > 0 and loops == 0))
+            and (not accepted or (loops == row["isam_loops"] and n == len(checks) - 1))
+            and (accepted or loops <= row.get("isam_rejected_loops", 0)),
+            problem,
+        )
+        if check.get("reason") == "support":
+            require(not accepted, problem)
+        else:
+            require(
+                check.get("reason") == ("pass" if accepted else "residual")
+                and type(check.get("views")) is int
+                and 2 <= check["views"] <= 2 + loops
+                and all(
+                    type(x) in (float, int) and math.isfinite(x) and x >= 0
+                    for x in (check.get("before"), check.get("after"))
+                ),
+                problem,
+            )
+    committed = int("corrections" in row)
+    require(sum(c["accepted"] for c in checks) == committed, problem)
+    return len(checks), len(checks) - committed
+
+
 def final_rows(rows, report):
     """Replay only logged, causal camera updates. Leave the online rows untouched."""
     profile = replay_profile(report)
@@ -168,6 +203,9 @@ def final_rows(rows, report):
         "Revisits require the RGB-D preset with orb-xfeat",
     )
     graph = report.get("splat_graph", False)
+    validate = "validate-graph" in report.get("experiments", [])
+    require(not validate or graph, "Graph validation requires a graph")
+    checks = vetoes = 0
     wheels = report.get("wheel_odometry", False)
     require(
         type(graph) is bool
@@ -265,6 +303,12 @@ def final_rows(rows, report):
         )
         if graph and new:
             audit_graph_keyframe(row, counts, wheels)
+            if validate:
+                checked, vetoed = _audit_validation(row)
+                checks += checked
+                vetoes += vetoed
+            else:
+                require("isam_validation" not in row, f"Unexpected graph validation at {i}")
         if "corrections" in row:
             deltas = row["corrections"]
             # Unlike loop-only optimization, iSAM2 can move cameras from
@@ -287,6 +331,15 @@ def final_rows(rows, report):
             counts == recorded and all(type(x) is int for x in recorded.values()),
             "Graph counts differ from trajectory",
         )
+    if validate:
+        recorded = report.get("experiment_counts", {})
+        for name, expected in (("graph_checks", checks), ("graph_vetoes", vetoes)):
+            require(
+                isinstance(recorded, dict)
+                and type(recorded.get(name)) is int
+                and recorded[name] == expected,
+                f"Invalid {name} count",
+            )
     return result, dict(
         profile=profile,
         bundle_adjustment=ba,
