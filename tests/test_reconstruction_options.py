@@ -82,13 +82,22 @@ class ReconstructionOptions(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.parse("", *joint, "--wheel-tilt", "invalid")
 
+    def test_splat_graph_enables_revisits(self):
+        self.assertTrue(self.parse("", "--splat-graph").revisit)
+        self.assertFalse(self.parse("", "--revisit").splat_graph)
+        wheels = ("--wheels", "wheels.txt")
+        for flag in ("--splat-graph", "--revisit"):
+            args = self.parse("", *wheels, "--wheel-fusion", "joint", flag)
+            self.assertTrue(args.revisit and args.splat_graph and args.wheel_depth)
+        with self.assertRaises(SystemExit):
+            self.parse("", *wheels, "--splat-graph")
+
     def test_joint_wheel_fusion_requires_compatible_replay(self):
         joint = ("--wheel-fusion", "joint")
         with self.assertRaises(SystemExit):
             self.parse("", *joint)
         options = (*joint, "--wheels", "wheels.txt")
         for flags in (
-            ("--revisit",),
             ("--motion-prior", "orb-pnp"),
             ("--profile", "splatslam-window", "--motion-prior", "orb-xfeat"),
         ):

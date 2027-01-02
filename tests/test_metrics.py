@@ -169,6 +169,66 @@ class AdjustmentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             final_rows(self.rows, self.report | dict(revisit=False))
 
+    def test_graph_corrections_without_revisits_require_consistent_keyframe_stats(self):
+        counts = dict(
+            keyframes=2, rendered=1, factors=3, loops=0, corrections=1, refinement_steps=1
+        )
+        self.report.update(
+            revisit=True, motion_mode="orb-xfeat", splat_graph=True, graph_counts=counts
+        )
+        for row in self.rows[:2]:
+            row.update(
+                revisits=[],
+                isam_wheel=False,
+                isam_visual=False,
+                isam_loops=0,
+                isam_render_rank=0,
+                isam_factors=1,
+                isam_pose_sigma=[0.01] * 6,
+            )
+        self.rows[1].update(
+            isam_render_rank=5,
+            isam_render_count=100,
+            isam_factors=2,
+            corrections=[pose(0), pose(0.02)],
+            graph_refinement_steps=1,
+            graph_refinement_views=2,
+        )
+        final, revisions = final_rows(self.rows[:2], self.report | dict(frames=2))
+        self.assertEqual(final[1]["world_from_cv"], pose(0.27))
+        self.assertEqual(revisions["map_corrections"], 1)
+        self.assertEqual(self.rows[1]["world_from_cv"], pose(1))
+        final, _ = final_rows(self.rows, self.report)
+        self.assertEqual(final[1]["world_from_cv"], pose(0.5))  # subsequent BA supersedes delta
+        for change in (
+            dict(splat_graph=1),
+            dict(splat_graph=False),
+            dict(revisit=False),
+            dict(graph_counts=None),
+            dict(graph_counts=counts | dict(rendered=True)),
+            dict(graph_counts=counts | dict(corrections=0)),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(self.rows, self.report | change)
+        for change in (
+            dict(isam_rejected_step=True),
+            dict(isam_wheel=True),
+            dict(isam_rejected_loops=1),
+            dict(isam_factors=1),
+            dict(isam_loops=1),
+            dict(isam_render_count=0),
+            dict(isam_pose_sigma=[float("nan")] * 6),
+            dict(graph_refinement_views=0),
+            dict(graph_refinement_steps=True),
+            dict(corrections=[pose(0)]),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows([self.rows[0], self.rows[1] | change, self.rows[2]], self.report)
+        with self.assertRaises(ValueError):
+            final_rows(
+                self.rows[:2] + [self.rows[2] | dict(corrections=[pose(0), pose(0)])], self.report
+            )
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

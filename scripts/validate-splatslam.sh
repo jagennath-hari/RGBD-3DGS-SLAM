@@ -60,7 +60,7 @@ while (($#)); do
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             wheels+=("$1" "$2"); shift 2 ;;
         --wheel-depth) wheels+=("$1"); shift ;;
-        --revisit) revisit=(--revisit); shift ;;
+        --revisit|--splat-graph) revisit+=("$1"); shift ;;
         --ros) ros=(--ros); shift ;;
         --no-ros) ros=(); shift ;;
         -h|--help)
@@ -83,11 +83,12 @@ Optional settings
   --no-ros             Skip ROS publishing and observation
   --fresh-build        Pull base images and ignore cached build layers
   --motion-prior NAME  orb-xfeat (default) or orb-pnp (60 updates), raster or none (100)
+  --splat-graph        Use the incremental RGB-D iSAM2 graph with revisits
   --revisit            Correct drift at places seen before (requires orb-xfeat)
   --wheels FILE        Fuse wheel odometry during replay (docs/inputs.md)
   --wheel-fusion MODE  graph (default), joint, filter or scale
                        joint optimizes pose and predicted depth scale with GTSAM
-                       (requires orb-xfeat, without --revisit)
+                       (requires orb-xfeat)
   --wheel-depth        Scale each predicted depth image by the wheels
   --accelerometer FILE Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
   --wheel-tilt auto    Estimate camera tilt from turns (requires --wheel-fusion joint)

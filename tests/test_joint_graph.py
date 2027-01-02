@@ -51,8 +51,9 @@ class MountTests(unittest.TestCase):
         np.testing.assert_allclose(np.hstack((ja, jb, je)), numerical, atol=1e-7)
 
         bias = np.array([0.2, -0.4, 0.9])
-        measured = a.rotation().unrotate(mounting(angles)[0] @ DOWN) + bias
-        factor = _gravity_factor(1, measured, 1.0, True)
+        world = gtsam.Rot3.Expmap(np.array([0.32, 0.12, -0.15])).matrix()
+        measured = a.rotation().unrotate(world @ mounting(angles)[0] @ DOWN) + bias
+        factor = _gravity_factor(1, measured, 1.0, True, world)
 
         def values(step):
             v = gtsam.Values()
@@ -64,6 +65,7 @@ class MountTests(unittest.TestCase):
         def residual(d):
             return factor.unwhitenedError(values(d))
 
+        np.testing.assert_allclose(residual(np.zeros(2)), 0, atol=1e-9)
         linear = factor.linearize(values(np.zeros(2)))
         numeric = np.column_stack(
             [(residual(d) - residual(-d)) / (2 * eps) for d in eps * np.eye(2)]
@@ -93,12 +95,16 @@ class MountTests(unittest.TestCase):
         graph.turns.update.side_effect = [None, *([down] * 6), None]
         for i in range(7):
             pose, _, support = graph.update(i / 10, None, None, None, None, None, 0)
+            if i == 0:
+                self.assertIsNone(graph.keyframe_measurement())
             self.assertEqual(support, 0)
             self.assertEqual(graph.tilt_stats()["wheel_tilt_active"], i >= 5)
         expected = gtsam.Rot3.Expmap(-0.9 * down).matrix()
         np.testing.assert_allclose(pose[:3, :3], expected, atol=1e-6)
+        np.testing.assert_allclose(graph.keyframe_measurement()[:3, :3], expected, atol=1e-6)
         self.assertEqual(graph.scale, 1.3)
         graph.update(2.0, None, None, None, pose, None, 0)
+        self.assertIsNone(graph.keyframe_measurement())
         graph.turns.reset.assert_called_once()
         self.assertEqual(len(graph.views), 1)
         np.testing.assert_allclose(graph.tilt_stats()["wheel_down"], down)
@@ -268,6 +274,40 @@ class RollingWindowTests(unittest.TestCase):
             side_effect=lambda anchor, x, *_: (forward((x - anchor.rgb) / 1.4), 150, None)
         )
         return graph
+
+    def test_keyframe_wheels_ignore_pose_corrections_and_drop_discontinuous_edges(self):
+        graph = self.graph(
+            [(0, 0), (0.1, 0.04), (0.2, 2.1), (0.3, 2.15), (0.4, 2.18), (1.0, 0.0), (1.1, 0.06)]
+        )
+        graph.update(0, 0, None, None, None, None, 0)
+        self.assertIsNone(graph.keyframe_measurement())
+        graph.update(0.1, 0.04, None, None, None, None, 0)
+        graph.views[0].pose = forward(3.2)
+        np.testing.assert_allclose(graph.keyframe_measurement(), forward(0.04))
+        # A jump invalidates the entire interval, even if the keyframe comes later.
+        graph.update(0.2, 2.1, None, None, None, forward(0.04), 150)
+        graph.update(0.3, 2.15, None, None, None, None, 0)
+        self.assertIsNone(graph.keyframe_measurement())
+        graph.update(0.4, 2.18, None, None, None, None, 0)
+        np.testing.assert_allclose(graph.keyframe_measurement(), forward(0.03))
+        graph.update(0.6, 0, None, None, None, None, 0)
+        graph.update(1.0, 0, None, None, None, None, 0)
+        self.assertIsNone(graph.keyframe_measurement())
+        graph.update(1.1, 0.06, None, None, None, None, 0)
+        np.testing.assert_allclose(graph.keyframe_measurement(), forward(0.06))
+
+    def test_world_rebase_preserves_accelerometer_bias(self):
+        graph = self.graph([(0, 0), (0.1, 0.1)])
+        graph.accelerometer = Mock()
+        bias = np.array([0.15, 0.2, -0.3])
+        graph.accelerometer.sample.return_value = (DOWN + bias, 0.1)
+        graph.update(0, 0, None, None, None, None, 0)
+        correction = gtsam.Pose3.Expmap(np.array([0.27, -0.1, 0.3, 1, 2, 3])).matrix()
+        graph.views[0].pose = correction
+        graph.world_rotation = correction[:3, :3]
+        pose, _, _ = graph.update(0.1, 0.1, None, None, correction, None, 0)
+        np.testing.assert_allclose(pose, correction @ forward(0.1), atol=1e-8)
+        np.testing.assert_allclose(graph.bias, bias, atol=1e-8)
 
     def test_wheel_acceleration_weakens_or_rejects_apparent_gravity(self):
         for acceleration in (0.0, 0.6, 1.5):

@@ -219,7 +219,13 @@ check_launcher_option --accelerometer /accelerometer.txt
 if "$launcher" "${paths[@]}" "${joint[@]}" --accelerometer /missing 2>/dev/null; then exit 1; fi
 if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --accelerometer "$accel" 2>/dev/null; then exit 1; fi
 if "$launcher" "${paths[@]}" --profile splatslam-rgbd --wheel-fusion joint 2>/dev/null; then exit 1; fi
-for args in '--motion-prior orb-pnp' '--revisit' '--profile splatslam-window --motion-prior orb-xfeat'; do
+for flag in --revisit --splat-graph; do
+    "$launcher" "${paths[@]}" "${joint[@]}" "$flag"
+    check_launcher_option "$flag"
+    : > "$DOCKER_LOG"
+done
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --splat-graph 2>/dev/null; then exit 1; fi
+for args in '--motion-prior orb-pnp' '--profile splatslam-window --motion-prior orb-xfeat'; do
     read -ra options <<< "$args"
     if "$launcher" "${paths[@]}" "${joint[@]}" "${options[@]}" 2>/dev/null; then exit 1; fi
 done

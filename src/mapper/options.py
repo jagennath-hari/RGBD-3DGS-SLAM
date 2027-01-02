@@ -40,6 +40,7 @@ def parse_args(argv=None):
         choices=["none", "last", "smooth", "regularized", "raster", "orb-pnp", "orb-xfeat"],
     )
     parser.add_argument("--revisit", action="store_true")
+    parser.add_argument("--splat-graph", action="store_true", help="Use RGB-D iSAM2 with revisits")
     parser.add_argument("--wheels", help="Rows of timestamp_s x_m y_m yaw_rad")
     parser.add_argument("--accelerometer", help="TUM timestamp_s ax ay az for joint wheel fusion")
     parser.add_argument("--wheel-tilt", choices=("auto",), help="Estimate camera tilt from turns")
@@ -68,6 +69,10 @@ def parse_args(argv=None):
         parser.error("--accelerometer requires a file and --wheel-fusion joint")
     if args.wheel_tilt and args.wheel_fusion != "joint":
         parser.error("--wheel-tilt requires --wheel-fusion joint")
+    if args.splat_graph and args.wheels and args.wheel_fusion != "joint":
+        parser.error("Use --wheel-fusion joint with --splat-graph and wheels")
+    args.splat_graph |= args.revisit and args.wheel_fusion == "joint"
+    args.revisit |= args.splat_graph
     args.joint_window = args.profile in ("splatslam-window", "splatslam-rgbd")
     args.rgbd_preset = args.profile == "splatslam-rgbd"
     experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}
@@ -128,8 +133,8 @@ def parse_args(argv=None):
             parser.error(
                 "Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth"
             )
-        if args.revisit or depth_refinement:
-            parser.error("Joint wheel fusion cannot combine with revisits or depth refinement")
+        if depth_refinement:
+            parser.error("Joint wheel fusion cannot combine with depth refinement")
         args.wheel_depth = True
     if depth_refinement:
         if args.motion_prior not in ("orb-pnp", "orb-xfeat"):

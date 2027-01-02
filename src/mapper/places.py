@@ -37,6 +37,24 @@ class OwnedMapper(OnlineMapper):
     replay_targets = ()
     replay_steps = 0
 
+    render_input = None
+    render_factor = None
+
+    def _select_keyframe(self, camera, batch):
+        selected = super()._select_keyframe(camera, batch)
+        self.render_factor = None
+        # Freeze the map before extend() inserts pixels from this keyframe.
+        if selected and self.render_input is not None and self.model is not None:
+            from render_factor import render_measurement
+
+            pose, intrinsics = self.render_input
+            value = render_measurement(
+                self.model, pose, intrinsics, batch, self.near_plane, batch.get("exposure")
+            )
+            if value is not None:
+                self.render_factor = (pose.detach().double().cpu().numpy(), *value)
+        return selected
+
     def _history_views(self):
         """Reserve one history slot for a fixed loop anchor during joint adjustment."""
         selected = super()._history_views()
@@ -63,7 +81,7 @@ class OwnedMapper(OnlineMapper):
 class PlaceMemory:
     """Keep the features of every keyframe and the relative poses measured between them."""
 
-    def __init__(self, matcher, near_plane):
+    def __init__(self, matcher, near_plane, *, splat_graph=False):
         self.near_plane = near_plane
         self.matcher = matcher
         self.views = []
@@ -76,6 +94,13 @@ class PlaceMemory:
             os.getenv("SPLAT_EXPERIMENTS", "").split(",")
         )
 
+        self.graph = None
+        if splat_graph:
+            from keyframe_graph import KeyframeGraph
+
+            self.graph = KeyframeGraph()
+            self.experiments.add("confidence")
+
     def update(self, mapper, tracker, view, rgb, depth, entry):
         """Process one mapped frame. Return what to add to its log entry."""
         if "overlap" in self.experiments:
@@ -86,11 +111,31 @@ class PlaceMemory:
         if not entry["keyframe"]:
             return {}
         wheels = getattr(tracker, "wheels", None)
-        measurements = wheels.keyframe_measurements() if wheels is not None else None
+        uncertain = self.uncertain
+        measurements = None
+        if self.graph is None and wheels is not None:
+            measurements = wheels.keyframe_measurements()
         before = len(self.revisits)
         deltas, revisits = self.observe(
             view, rgb, depth, entry["intrinsics"], mapper.window, measurements, mapper=mapper
         )
+        if self.graph is not None:
+            from graph_correction import apply_correction
+
+            wheel = tracker.joint.keyframe_measurement() if tracker.joint is not None else None
+            deltas, stats = self.graph.update(
+                self.graph_poses,
+                (wheel, self.visual_step),
+                self.revisits[before:],
+                mapper.render_factor,
+                uncertain,
+            )
+            stats["revisits"] = revisits
+            if deltas is not None:
+                stats.update(
+                    apply_correction(self, mapper, tracker, deltas, self.graph.accepted_loops)
+                )
+            return stats
         if deltas is None:
             return dict(revisits=revisits)
         move_map(mapper.model, mapper.owner, deltas)
@@ -115,7 +160,16 @@ class PlaceMemory:
         self.features.append(features)
         k = len(self.views) - 1
         poses = np.array([self.pose(i) for i in range(k + 1)])
-        if k and measurements is not None:
+        if self.graph is not None:
+            self.graph_poses = poses
+            # Match keyframes directly instead of recomposing partially fused
+            # per-frame priors and counting the wheel observation twice.
+            self.visual_step = None
+            if k:
+                step = self.match(k - 1, features, pixels, intrinsics, rgb.shape)
+                if step is not None and np.min(self.weight) >= 0.55:
+                    self.visual_step = step
+        elif k and measurements is not None:
             # The tracked pose already used the wheels. Substitute the two
             # original measurements so adjustment cannot feed them back twice.
             self.odometry.extend(wheel_edges(k - 1, k, *measurements))
@@ -136,7 +190,7 @@ class PlaceMemory:
         for old in self.similar(features, older):
             self.weight = 1.0
             measured = self.match(old, features, pixels, intrinsics, rgb.shape)
-            if measured is None:
+            if measured is None or (self.graph is not None and np.min(self.weight) < 0.55):
                 continue
             current = inverse(poses[old]) @ poses[k]
             error = inverse(measured) @ current
@@ -147,7 +201,8 @@ class PlaceMemory:
             agrees = shift < tolerance and turn < MAX_TURN_DEG
             drifted.append(not agrees)
             if not self.experiments or agrees:
-                self.revisits.append([old, k, current if agrees else measured, self.weight])
+                estimate = current if agrees and self.graph is None else measured
+                self.revisits.append([old, k, estimate, self.weight])
             else:
                 staged.append(([old, k, measured, self.weight], revisits[-1]))
             if "confidence" in self.experiments:
@@ -166,6 +221,8 @@ class PlaceMemory:
                 if refined is not None:
                     edge[2] = refined
             self.revisits.append(edge)
+        if self.graph is not None:
+            return None, revisits
         edges = self.steps + self.odometry + self.revisits
         return optimize(poses, edges) @ inverse(poses), revisits
 

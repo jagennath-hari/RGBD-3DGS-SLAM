@@ -151,18 +151,20 @@ def gravity_error(pose, bias, measured, down=DOWN):
     return predicted + bias - measured, jacobian, np.eye(3)
 
 
-def _gravity_factor(k, measured, sigma, calibrate):
+def _gravity_factor(k, measured, sigma, calibrate, world_rotation=None):
+    world = np.eye(3) if world_rotation is None else world_rotation
+
     def error(_, values, jacobians):
         pose = values.atPose3(X(k))
-        down = DOWN
+        down = world @ DOWN
         if calibrate:
             rotation, axes = mounting(values.atPoint2(E(0)))
-            down = rotation @ DOWN
+            down = world @ rotation @ DOWN
         residual, jp, jb = gravity_error(pose, values.atPoint3(B(0)), measured, down)
         if jacobians is not None:
             jacobians[0], jacobians[1] = jp, jb
             if calibrate:
-                jacobians[2] = -pose.rotation().matrix().T @ skew(down) @ axes
+                jacobians[2] = -pose.rotation().matrix().T @ skew(down) @ world @ axes
         return residual
 
     noise = g.noiseModel.Robust.Create(
@@ -171,7 +173,7 @@ def _gravity_factor(k, measured, sigma, calibrate):
     return g.CustomFactor(noise, [X(k), B(0)] + ([E(0)] if calibrate else []), error)
 
 
-def solve_window(poses, scales, wheels, links, *, gravity=(), mount=None):
+def solve_window(poses, scales, wheels, links, *, gravity=(), mount=None, world_rotation=None):
     """Jointly refine a short pose chain and log scales. Fix its oldest camera."""
     graph, initial = g.NonlinearFactorGraph(), g.Values()
     iso = g.noiseModel.Isotropic.Sigma
@@ -214,10 +216,12 @@ def solve_window(poses, scales, wheels, links, *, gravity=(), mount=None):
         # offset. A repeated zero-bias prior trades sensor offset for tilt
         # each time the window advances, even on a perfectly flat drive.
         down = mounting(mount.angles)[0] @ DOWN if calibrate else DOWN
+        if world_rotation is not None:
+            down = world_rotation @ down
         offsets = [a - poses[k][:3, :3].T @ down for k, a, _ in gravity]
         initial.insert(B(0), np.median(offsets, axis=0))
         for k, measured, sigma in gravity:
-            graph.add(_gravity_factor(k, measured, sigma, calibrate))
+            graph.add(_gravity_factor(k, measured, sigma, calibrate, world_rotation))
     params = g.LevenbergMarquardtParams()
     params.setMaxIterations(6)
     answer = g.LevenbergMarquardtOptimizer(graph, initial, params).optimize()
@@ -258,8 +262,19 @@ class JointGraph:
         self.gravity_sigma = None
         self.views = []
         self.links = []
-        self.stamp = self.last_wheel = None
+        self.stamp = self.last_wheel = self.keyframe_wheel = None
+        self.world_rotation = np.eye(3)
         self.scale = 1.0
+
+    def keyframe_measurement(self):
+        """Consume raw wheel motion between keyframes, without local pose estimates."""
+        previous, self.keyframe_wheel = self.keyframe_wheel, self.last_wheel
+        if previous is None or self.last_wheel is None:
+            return None
+        step = inverse(previous) @ self.last_wheel
+        if self.mount is not None:
+            step = camera_step(step, mounting(self.mount.angles)[0])
+        return step
 
     def tilt_stats(self):
         return dict(
@@ -346,6 +361,7 @@ class JointGraph:
             if distance > 2 * np.linalg.norm(delta[:3, 3]) + 0.1:
                 gap = True
         if gap or wheel is None:
+            self.keyframe_wheel = None
             self.views.clear()
             self.links.clear()
             self.bias = np.zeros(3)
@@ -407,6 +423,7 @@ class JointGraph:
                 links,
                 gravity=gravity,
                 mount=self.mount,
+                world_rotation=self.world_rotation,
             )
             if bias is not None:
                 self.bias = bias

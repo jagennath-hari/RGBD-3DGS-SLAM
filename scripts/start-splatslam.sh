@@ -27,13 +27,14 @@ Usage: scripts/start-splatslam.sh [options]
   --keyframe-steps N  Total mapping steps per later keyframe (150 single-view, 10 joint)
   --motion-prior NAME  orb-xfeat (RGB-D default), orb-pnp, raster or none. Keyframe/window profiles
                        and live RGB-D also support last, smooth or regularized
+  --splat-graph  Use the incremental RGB-D iSAM2 graph with revisits
   --revisit      Correct drift at places seen before (splatslam-rgbd with orb-xfeat)
   --wheels FILE  Fuse wheel odometry with camera tracking during replay
                  (timestamp_s x_m y_m yaw_rad, needs orb-xfeat or orb-pnp)
   --wheel-offset X,Y  Camera position in the wheel base, in metres (default 0,0)
   --wheel-fusion MODE  graph (default), joint, filter or scale
                        joint optimizes pose and predicted depth scale with GTSAM
-                       (splatslam-rgbd with orb-xfeat, without --revisit)
+                       (splatslam-rgbd with orb-xfeat)
   --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
   --accelerometer FILE  Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
   --wheel-tilt auto  Estimate camera tilt from turns (requires --wheel-fusion joint)
@@ -138,7 +139,7 @@ while (($#)); do
             shift 2 ;;
         --exposure|--local-ba) adjustments+=("$1"); shift ;;
         --adaptive-seeds|--densify|--raster-overlap|--scheduled-pruning|--stable-projection) refinements+=("$1"); shift ;;
-        --revisit) revisit=(--revisit); shift ;;
+        --revisit|--splat-graph) revisit+=("$1"); shift ;;
         --wheel-depth) wheel_depth=(--wheel-depth); shift ;;
         --rotation-keyframes) rotation=(--rotation-keyframes); shift ;;
         --fixed-camera) camera=(--fixed-camera); shift ;;
@@ -263,11 +264,14 @@ if [[ -n $accelerometer ]]; then
         || fail 'Use --accelerometer with a readable file of timestamp_s ax ay az rows'
 fi
 [[ -z $wheel_tilt || $wheel_fusion == joint ]] || fail 'Use --wheel-tilt with --wheel-fusion joint'
+if [[ -n $wheels && " ${revisit[*]} " == *" --splat-graph "* && $wheel_fusion != joint ]]; then
+    fail 'Use --wheel-fusion joint with --splat-graph and wheels'
+fi
 if [[ $wheel_fusion == joint ]]; then
     [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat && -z $depth_topic ]] \
         || fail 'Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth'
-    [[ ${#revisit[@]} == 0 && ! ,${SPLAT_EXPERIMENTS:-}, =~ ,(multiview|spatial|jointdepth), ]] \
-        || fail 'Joint wheel fusion cannot combine with revisits or depth refinement'
+    [[ ! ,${SPLAT_EXPERIMENTS:-}, =~ ,(multiview|spatial|jointdepth), ]] \
+        || fail 'Joint wheel fusion cannot combine with depth refinement'
     wheel_depth=(--wheel-depth)
 fi
 ((${#wheel_depth[@]} == 0)) || [[ -n $wheels && -z $depth_topic && ${prior[1]:-} == orb-xfeat ]] \

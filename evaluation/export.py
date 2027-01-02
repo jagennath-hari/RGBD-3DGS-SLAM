@@ -173,6 +173,8 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         "depth_scale",
         "depth_token_budget",
         "revisit",
+        "splat_graph",
+        "graph_counts",
         "wheel_odometry",
         "wheel_fusion",
         "wheel_depth",

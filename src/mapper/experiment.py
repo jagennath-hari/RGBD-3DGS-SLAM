@@ -170,7 +170,11 @@ def train(args, run, report, output):
     wheel_depth = None
     if args.wheel_depth and args.wheel_fusion != "joint":
         wheel_depth = WheelDepth(tracker.wheels, tracker.orb.matcher, tracker.near_plane)
-    places = PlaceMemory(tracker.orb.matcher, tracker.near_plane) if args.revisit else None
+    places = (
+        PlaceMemory(tracker.orb.matcher, tracker.near_plane, splat_graph=args.splat_graph)
+        if args.revisit
+        else None
+    )
     init_steps = 1050 if keyframe_mode else 60 + args.mapping_steps
     if args.steps:
         init_steps = (args.steps + args.frames - 1) // args.frames
@@ -185,6 +189,7 @@ def train(args, run, report, output):
         motion_mode=tracker.motion_prior,
         motion_weight=tracker.motion_weight,
         revisit=args.revisit,
+        splat_graph=args.splat_graph,
         wheel_odometry=bool(args.wheels),
         wheel_fusion=args.wheel_fusion if args.wheels else None,
         wheel_offset=args.wheel_offset if args.wheels else None,
@@ -242,6 +247,10 @@ def train(args, run, report, output):
     live_view = os.environ.get("SPLATSLAM_LIVE_MAP") == "1"
     preview = os.environ.get("SPLATSLAM_PREVIEW")
     display = None
+    if args.splat_graph:
+        report["graph_counts"] = Counter(
+            keyframes=0, rendered=0, factors=0, loops=0, corrections=0, refinement_steps=0
+        )
     if "viewcolor" in report.get("experiments", ()):
         from live_map import DisplayExposure
 
@@ -297,6 +306,10 @@ def train(args, run, report, output):
                 batch["exposure"] = stats["exposure"]
             if args.rgbd_preset and i:
                 batch["rendered_median_m"] = stats["rendered_median_m"]
+            if args.splat_graph:
+                mapper.render_input = (
+                    None if stats.get("tracking_skipped") else (tracker.pose, intrinsics)
+                )
             entry.update(mapper.update(camera, batch, iterations))
             tracker.previous_is_keyframe = entry.get("keyframe", False)
             if args.local_ba and entry["keyframe"]:
@@ -319,6 +332,15 @@ def train(args, run, report, output):
                 display.update(entry)
             if places:
                 entry.update(places.update(mapper, tracker, camera, rgb, depth, entry))
+            if args.splat_graph and entry["keyframe"]:
+                report["graph_counts"].update(
+                    keyframes=1,
+                    rendered=int(entry["isam_render_rank"] > 0),
+                    factors=entry["isam_factors"],
+                    loops=entry["isam_loops"],
+                    corrections=int("corrections" in entry),
+                    refinement_steps=entry.get("graph_refinement_steps", 0),
+                )
             if experiments:
                 counts = report["experiment_counts"]
                 if "pnp-guard" in report["experiments"]:
