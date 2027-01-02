@@ -7,7 +7,6 @@ import torch
 from gaussian_splatting_slam.online import OnlineMapper
 from scipy.spatial.transform import Rotation
 
-from options import GRAPH_EXPERIMENTS
 from orb_pnp import solve_motion
 from pose_graph import inverse, optimize, wheel_edges
 
@@ -50,13 +49,7 @@ class OwnedMapper(OnlineMapper):
 
             pose, intrinsics = self.render_input
             value = render_measurement(
-                self.model,
-                pose,
-                intrinsics,
-                batch,
-                self.near_plane,
-                batch.get("exposure"),
-                direct="direct-render" in self.experiments,
+                self.model, pose, intrinsics, batch, self.near_plane, batch.get("exposure")
             )
             if value is not None:
                 self.render_factor = (pose.detach().double().cpu().numpy(), *value)
@@ -105,11 +98,7 @@ class PlaceMemory:
         if splat_graph:
             from keyframe_graph import KeyframeGraph
 
-            self.experiments.update(
-                GRAPH_EXPERIMENTS.intersection(os.getenv("SPLAT_EXPERIMENTS", "").split(","))
-            )
-            self.graph = KeyframeGraph(experiments=self.experiments)
-            self.pending = None
+            self.graph = KeyframeGraph()
             self.experiments.add("confidence")
 
     def update(self, mapper, tracker, view, rgb, depth, entry):
@@ -140,32 +129,12 @@ class PlaceMemory:
                 self.revisits[before:],
                 mapper.render_factor,
                 uncertain,
-                evidence=self.evidence,
-                deferred="deferred" in self.experiments,
             )
             stats["revisits"] = revisits
-            loops = self.graph.accepted_loops
-            if "switches" in self.experiments:
-                # Never let a suppressed match drive map warping or post-loop BA.
-                loops = [edge for edge, value in zip(loops, stats["isam_switches"]) if value >= 0.5]
-            if "deferred" in self.experiments:
-                # The live trajectory and its Gaussian map stay in the local
-                # frame. Never pass a loop correction back into the next seed.
-                self.pending = deltas
-                return stats
-            if (
-                deltas is None
-                and not stats.get("isam_rejected_step")
-                and "graph-scale" in self.experiments
-                and len(self.views) > 1
-            ):
-                previous = np.ones(len(self.views))
-                prior = getattr(self, "applied_scales", [])
-                previous[: len(prior)] = prior
-                if not np.allclose(self.graph.scales, previous):
-                    deltas = np.tile(np.eye(4), (len(self.views), 1, 1))
             if deltas is not None:
-                stats.update(apply_correction(self, mapper, tracker, deltas, loops))
+                stats.update(
+                    apply_correction(self, mapper, tracker, deltas, self.graph.accepted_loops)
+                )
             return stats
         if deltas is None:
             return dict(revisits=revisits)
@@ -176,25 +145,6 @@ class PlaceMemory:
             mapper.replay_targets = [pair for pair in mapper.history if id(pair[0]) in matched]
             mapper.replay_until = mapper.step + 10
         return dict(revisits=revisits, corrections=deltas.tolist())
-
-    def finalize(self, mapper, tracker):
-        """Apply the final graph once, after the last local bundle adjustment."""
-        from graph_correction import apply_correction
-
-        if len(self.views) < 2:
-            return {}
-        # Late local BA edits are still in the same local coordinate system.
-        # Transport them using the last world corrections, preserving their
-        # relative offsets from the keyframe poses used at graph insertion.
-        deltas = self.pending
-        if deltas is None:
-            if "graph-scale" not in self.experiments or np.allclose(self.graph.scales, 1):
-                return {}
-            deltas = np.tile(np.eye(4), (len(self.views), 1, 1))
-        loops = self.graph.final_loops()
-        result = apply_correction(self, mapper, tracker, deltas, loops)
-        result["graph_active_loops"] = len(loops)
-        return result
 
     def observe(self, view, rgb, depth, intrinsics, window, measurements=None, *, mapper=None):
         """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""
@@ -215,12 +165,10 @@ class PlaceMemory:
             # Match keyframes directly instead of recomposing partially fused
             # per-frame priors and counting the wheel observation twice.
             self.visual_step = None
-            self.evidence = {}
             if k:
                 step = self.match(k - 1, features, pixels, intrinsics, rgb.shape)
                 if step is not None and np.min(self.weight) >= 0.55:
                     self.visual_step = step
-                    self.evidence = dict(self.match_depth, visual_confidence=self.weight)
         elif k and measurements is not None:
             # The tracked pose already used the wheels. Substitute the two
             # original measurements so adjustment cannot feed them back twice.
@@ -308,8 +256,6 @@ class PlaceMemory:
         keep = old["valid"][first]
         if keep.sum() < MIN_INLIERS:
             return None
-        inliers = [] if "graph-scale" in self.experiments else None
-        self.match_depth = {}
         delta, _ = solve_motion(
             old["points"][first[keep]],
             pixels[second[keep]],
@@ -317,25 +263,7 @@ class PlaceMemory:
             fewest=MIN_INLIERS,
             ratio=0.1,
             trials=300,
-            inlier_rows=inliers,
         )
-        if delta is not None and inliers:
-            # delta maps the current camera into the previous camera.
-            # Restrict the scale observation to forward PnP inlier rays.
-            a = old["points"][first[keep][inliers]]
-            b = features["points"][second[keep][inliers]]
-            predicted = (a - delta[:3, 3]) @ delta[:3, 2]
-            valid = (
-                np.isfinite(b[:, 2]) & (b[:, 2] > self.near_plane) & (predicted > self.near_plane)
-            )
-            if valid.any():
-                ratios = np.log(predicted[valid] / b[valid, 2])
-                center = np.median(ratios)
-                self.match_depth = dict(
-                    depth_count=len(ratios),
-                    depth_ratio=float(np.exp(center)),
-                    depth_mad=float(np.median(np.abs(ratios - center))),
-                )
         if delta is not None and "confidence" in self.experiments:
             good = features["valid"][second]
             reverse = None

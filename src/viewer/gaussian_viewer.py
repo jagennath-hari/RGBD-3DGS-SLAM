@@ -70,7 +70,6 @@ class Dashboard:
         self.server = server
         self.reference = reference
         self.paths = ([], [])
-        self.frame = None
         self.center = None
         self.pose = None
         self.fov = math.radians(50)
@@ -200,29 +199,11 @@ class Dashboard:
             self.center = np.median(splats["centers"], axis=0)
             self.move_cameras()
         estimate, truth = self.paths
-        frame = int(data["frame"])
-        if "final_poses" in data:
-            # Deferred optimization replaces the local trajectory, including
-            # snapshots that arrived while the browser was still drawing.
-            poses = data["final_poses"][:, :3]
-            estimate[:] = poses[:, :, 3]
-            if self.reference:
-                truth.clear()
-                # Re-anchor to the first matched corrected camera.
-                self.reference.rotation = None
-                for stamp, camera in zip(data["final_stamps"], poses):
-                    point = self.reference.position(float(stamp), camera)
-                    if point is not None:
-                        truth.append(point)
-        elif self.frame == frame:
-            estimate[-1] = pose[:, 3].copy()
-        else:
-            estimate.append(pose[:, 3].copy())
-            if self.reference:
-                point = self.reference.position(float(data["stamp"]), pose)
-                if point is not None:
-                    truth.append(point)
-        self.frame = frame
+        estimate.append(pose[:, 3].copy())
+        if self.reference:
+            point = self.reference.position(float(data["stamp"]), pose)
+            if point is not None:
+                truth.append(point)
         if len(estimate) > 1:
             path = np.array(estimate) @ UP.T
             scene.add_line_segments(
@@ -316,7 +297,6 @@ def main():
     while (live / "active").exists():
         dashboard.read_snapshot(live / "current.npz")
         time.sleep(0.05)
-    dashboard.read_snapshot(live / "current.npz")
     dashboard.status.content += "\n\n**Mapping stopped** · Explore the saved view"
     # Keep the last snapshot in the browser after the launcher exits. Allow a reload.
     until = time.monotonic() + 5

@@ -5,7 +5,6 @@ import sys
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 
@@ -13,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mapper"))
 HAS_GTSAM = find_spec("gtsam") is not None
 if HAS_GTSAM:
     import gtsam as g
-    from gtsam.symbol_shorthand import S, X
+    from gtsam.symbol_shorthand import X
 
-    from keyframe_graph import KeyframeGraph, _render_factor, _render_system, _scaled_visual
+    from keyframe_graph import KeyframeGraph, _render_factor, _render_system
 
 
 def pose(x=0.0):
@@ -155,172 +154,6 @@ class KeyframeTests(unittest.TestCase):
         self.assertEqual(stats["isam_factors"], 1)
         with self.assertRaises(ValueError):
             self.backend.update([pose(), pose(0.1)], None, [], None, False)
-
-
-@unittest.skipUnless(HAS_GTSAM, "GTSAM required for incremental graph")
-class GraphExperimentTests(unittest.TestCase):
-    def test_scaled_visual_jacobians_include_ba_offset(self):
-        offset, first, second, step = [
-            g.Pose3.Expmap(x) for x in np.random.default_rng(1).normal(0, 0.12, (4, 6))
-        ]
-        factor = _scaled_visual(0, 1, offset.matrix(), step.matrix(), g.noiseModel.Unit.Create(6))
-
-        def values(d):
-            v = g.Values()
-            v.insert(X(0), first.retract(d[:6]))
-            v.insert(X(1), second.retract(d[6:12]))
-            v.insert(S(0), float(0.2 + d[12]))
-            return v
-
-        residual = factor.unwhitenedError
-        linear = factor.linearize(values(np.zeros(13)))
-        numeric = np.column_stack(
-            [(residual(values(d)) - residual(values(-d))) / 2e-6 for d in np.eye(13) * 1e-6]
-        )
-        np.testing.assert_allclose(linear.getA(), numeric, atol=1e-7)
-
-    def test_wheel_baseline_and_matched_depth_drive_persistent_scale(self):
-        backend = KeyframeGraph({"graph-scale", "adaptive-cov"})
-        poses = [pose()]
-        backend.update(poses, None, [], None, False, deferred=True)
-        for i in range(1, 12):
-            poses.append(pose(0.22 * i))
-            delta, stats = backend.update(
-                poses,
-                (pose(0.22), pose(0.2)),
-                [],
-                None,
-                False,
-                deferred=True,
-                evidence=dict(depth_count=60, depth_ratio=1.07 if i == 11 else 1.0, depth_mad=0.01),
-            )
-            self.assertEqual(stats["isam_scale_factors"], 3)
-            self.assertTrue(stats["isam_depth_ratio_used"])
-            np.testing.assert_allclose(delta @ poses, backend.previous, atol=1e-8)
-            json.dumps(stats, allow_nan=False)
-        self.assertGreater(backend.scales[0], 1.02)
-        self.assertGreater(backend.scales[-1] / backend.scales[-2], 1.04)
-        self.assertLess(stats["isam_scale_sigma"], 0.12)
-
-    def test_fallback_and_invalid_evidence_preserve_connected_graph(self):
-        backend = KeyframeGraph({"graph-scale", "switches", "adaptive-cov"})
-        poses = [pose(), pose(0.1), pose(0.2), pose(0.3)]
-        backend.update(poses[:1], None, [], None, False)
-        delta, stats = backend.update(poses[:2], (pose(0.3), None), [], None, False)
-        self.assertIsNone(delta)
-        self.assertTrue(stats["isam_rejected_step"])
-        self.assertEqual(stats["isam_factors"], 3)
-        invalid = [0, 2, pose(), np.nan]
-        _, stats = backend.update(poses[:3], (pose(np.nan), None), [invalid], None, True)
-        self.assertEqual(stats["isam_rejected_loops"], 1)
-        self.assertFalse(stats["isam_wheel"])
-        _, stats = backend.update(
-            poses,
-            (None, pose(0.1)),
-            [],
-            None,
-            False,
-            evidence=dict(depth_count=200, depth_ratio=np.nan, depth_mad=0.1),
-        )
-        self.assertFalse(stats["isam_depth_ratio_used"])
-        np.testing.assert_allclose(backend.scales, 1.0, atol=1e-8)
-
-    def test_switch_suppresses_bad_loop_and_preserves_good_loop(self):
-        backend = KeyframeGraph({"switches"})
-        poses = [pose(i * 0.1) for i in range(7)]
-        for k in range(6):
-            backend.update(poses[: k + 1], None, [], None, False)
-        loops = [[0, 6, pose(0.6), 1.0], [1, 6, pose(0.1), 1.0]]
-        _, stats = backend.update(poses, None, loops, None, False)
-        first, second = stats["isam_switches"]
-        self.assertGreater(first, 0.95)
-        self.assertLess(second, 0.25)
-        self.assertLess(abs(backend.previous[-1, 0, 3] - 0.6), 0.02)
-
-    def test_deferred_gates_against_global_chain_without_local_feedback(self):
-        backend = KeyframeGraph({"switches"})
-        poses = [pose(0.14 * i) for i in range(24)]
-        for i in range(23):
-            delta, _ = backend.update(
-                poses[: i + 1], (pose(0.1), None), [], None, False, deferred=True
-            )
-            np.testing.assert_allclose(delta @ poses[: i + 1], backend.previous, atol=1e-8)
-        delta, stats = backend.update(
-            poses, (pose(0.1), None), [[0, 23, pose(2.3), 1.0]], None, False, deferred=True
-        )
-        self.assertEqual(stats["isam_loops"], 1)
-        np.testing.assert_allclose(delta[-1] @ poses[-1], pose(2.3), atol=1e-6)
-
-    def test_singular_loop_keeps_the_valid_motion_factors(self):
-        graph = KeyframeGraph({"graph-scale", "switches"})
-        graph.update([pose()], None, [], None, False, deferred=True)
-        self.assertEqual(graph.isam.params().getFactorization(), "QR")
-        loop = [0, 1, pose(0.1), 1.0]
-
-        def singular(*_):
-            graph.accepted_loops.append(loop)
-            raise RuntimeError(
-                "Indeterminant linear system detected while working near variable x61"
-            )
-
-        with patch.object(graph, "_loops", side_effect=singular):
-            delta, stats = graph.update(
-                [pose(), pose(0.1)], (pose(0.1), pose(0.1)), [loop], None, False, deferred=True
-            )
-        self.assertTrue(stats["isam_singular"])
-        self.assertTrue(stats["isam_wheel"] and stats["isam_visual"])
-        self.assertEqual(stats["isam_rejected_loops"], 1)
-        self.assertEqual(stats["isam_factors"], 4)
-        self.assertEqual(graph.final_loops(), [])
-        np.testing.assert_allclose(delta[-1], pose(), atol=1e-8)
-        graph.update([pose(), pose(0.1), pose(0.2)], None, [], None, False, deferred=True)
-        with patch.object(graph, "_loops", side_effect=RuntimeError("unrelated")):
-            with self.assertRaisesRegex(RuntimeError, "unrelated"):
-                graph.update(
-                    [pose(), pose(0.1), pose(0.2), pose(0.3)],
-                    None,
-                    [[0, 3, pose(0.3), 1]],
-                    None,
-                    False,
-                    deferred=True,
-                )
-
-    def test_final_loop_selection_uses_latest_estimate(self):
-        backend = KeyframeGraph({"switches"})
-        backend.update([pose()], None, [], None, False, deferred=True)
-        _, stats = backend.update(
-            [pose(), pose(0.1)], None, [[0, 1, pose(0.1), 1.0]], None, False, deferred=True
-        )
-        self.assertGreater(stats["isam_switches"][0], 0.99)
-        self.assertEqual(len(backend.final_loops()), 1)
-        # Later evidence moves the endpoint, suppressing this initially good edge.
-        graph = g.NonlinearFactorGraph()
-        graph.add(
-            g.PriorFactorPose3(X(1), g.Pose3(pose(0.6)), g.noiseModel.Isotropic.Sigma(6, 1e-4))
-        )
-        backend.isam.update(graph, g.Values())
-        self.assertEqual(backend.final_loops(), [])
-
-    def test_adaptive_visual_covariance_respects_render_and_cycle_confidence(self):
-        def estimate(experiments, confidence):
-            backend = KeyframeGraph(experiments)
-            backend.update([pose()], None, [], None, False)
-            render = (pose(0.1), np.eye(6) * 1e4, np.zeros(6), 600)
-            _, stats = backend.update(
-                [pose(), pose(0.1)],
-                (pose(0.1), pose(0.18)),
-                [],
-                render,
-                False,
-                evidence=dict(visual_confidence=confidence),
-            )
-            self.assertTrue(stats["isam_visual"])
-            return backend.previous[-1, 0, 3]
-
-        baseline = estimate((), 1.0)
-        adaptive = estimate({"adaptive-cov"}, 1.0)
-        weak = estimate({"adaptive-cov"}, 0.25)
-        self.assertTrue(0.1 < weak < adaptive < baseline)
 
 
 if __name__ == "__main__":

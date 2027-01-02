@@ -152,7 +152,6 @@ def train(args, run, report, output):
 
         accelerometer = Accelerometer(args.accelerometer)
         report["accelerometer"] = True
-    deferred = "deferred" in mapper.experiments
     tracker = MapTracker(
         args.tracking_steps,
         keyframe_mode=keyframe_mode,
@@ -161,7 +160,7 @@ def train(args, run, report, output):
         stable_projection=args.stable_projection,
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
-        hold_pnp=args.revisit and not deferred,
+        hold_pnp=args.revisit,
         accelerometer=accelerometer,
         wheel_tilt=args.wheel_tilt,
         wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
@@ -257,32 +256,6 @@ def train(args, run, report, output):
 
         display = DisplayExposure()
     preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
-
-    def publish_view(entry, rgb, depth, *, final_path=None):
-        nonlocal live_view, preview
-        try:
-            from live_map import publish
-
-            publish(
-                mapper.model,
-                tracker.pose,
-                entry,
-                rgb,
-                depth,
-                total_frames,
-                (entry["index"] + 1) / (time.perf_counter() - start),
-                tracker.near_plane,
-                display=display,
-                preview=preview,
-                preview_splats=preview_splats,
-                region_ids=mapper.surface_ids if args.semantics else None,
-                final=final_path,
-            )
-        except (OSError, RuntimeError, ValueError, ImportError) as error:
-            print(f"Viewer updates disabled: {error}", flush=True)
-            live_view = False
-            preview = None
-
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -408,7 +381,27 @@ def train(args, run, report, output):
             report[peak_key] = allocated / 2**20
             progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
             if live_view or (preview and progress_due):
-                publish_view(entry, rgb, depth)
+                try:
+                    from live_map import publish
+
+                    publish(
+                        mapper.model,
+                        tracker.pose,
+                        entry,
+                        rgb,
+                        depth,
+                        total_frames,
+                        (i + 1) / (time.perf_counter() - start),
+                        tracker.near_plane,
+                        display=display,
+                        preview=preview,
+                        preview_splats=preview_splats,
+                        region_ids=mapper.surface_ids if args.semantics else None,
+                    )
+                except (OSError, RuntimeError, ValueError, ImportError) as error:
+                    print(f"Viewer updates disabled: {error}", flush=True)
+                    live_view = False
+                    preview = None
             if output:
                 from ros_output import write_update
 
@@ -422,29 +415,9 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
-    if deferred:
-        final = places.finalize(mapper, tracker)
-        report["graph_final"] = final
-        if final:
-            report["graph_counts"].update(
-                corrections=1, refinement_steps=final["graph_refinement_steps"]
-            )
-            report["experiment_counts"]["graph_updates"] += 1
-            # Non-keyframe cameras are not in PlaceMemory. Align the last
-            # evaluation camera with its corrected pose in the map checkpoint.
-            if not entry["keyframe"]:
-                axes = tracker.pose.new_tensor([1, -1, -1, 1])
-                camera.camera_to_worlds[0].copy_(tracker.pose[:3] * axes)
-    if "graph-scale" in mapper.experiments:
-        # A rejected update can leave the newest keyframe at its original
-        # depth. Export only the scale changes actually applied to the map.
-        applied = getattr(places, "applied_scales", [])
-        report["graph_depth_scales"] = list(applied) + [1.0] * (len(places.views) - len(applied))
-    if args.semantics and (i != total_frames or deferred):
+    if args.semantics and i != total_frames:
         mapper.refresh_regions(force=True)
     save_map(mapper, entry, run, tracker.pose.tolist())
-    if deferred and final and (live_view or preview):
-        publish_view(entry, rgb, depth, final_path=(run / "trajectory.jsonl", final["corrections"]))
     report.update(
         frames=i,
         interrupted=interrupted,

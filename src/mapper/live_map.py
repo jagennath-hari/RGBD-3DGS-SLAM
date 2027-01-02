@@ -1,6 +1,5 @@
 """Publish one complete, replaceable snapshot. The mapper never waits for a viewer."""
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -31,24 +30,6 @@ class DisplayExposure:
         self.current = self.keyframes.get(index, entry["exposure"])
 
 
-def deferred_path(trajectory, corrections):
-    """Recover every final camera, including frames skipped by a slow viewer."""
-    stamps, poses, owners = [], [], []
-    owner = -1
-    with trajectory.open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            owner += int(row["keyframe"])
-            owners.append(owner)
-            stamps.append(row["timestamp"])
-            poses.append(row["world_from_cv"])
-            # Local BA may still update earlier keyframes before finalization.
-            for update in row.get("keyframe_updates", ()):
-                if "world_from_cv" in update:
-                    poses[update["index"]] = update["world_from_cv"]
-    return np.asarray(stamps), np.asarray(corrections)[owners] @ np.asarray(poses)
-
-
 @torch.no_grad()
 def publish(
     model,
@@ -64,7 +45,6 @@ def publish(
     preview=None,
     preview_splats=False,
     region_ids=None,
-    final=None,
 ):
     # Use the tracking renderer for the two sensor-view previews. No optimizer,
     # exposure fitting or changes to the model's projection buffers.
@@ -99,8 +79,6 @@ def publish(
     )
     if preview:
         data["gaussians"] = entry["gaussians"]
-    if final is not None:
-        data["final_stamps"], data["final_poses"] = deferred_path(*final)
     # Inline and Viser share one atomic snapshot. Only transfer the map to
     # the CPU when a 3D viewer needs it.
     if not preview or preview_splats:

@@ -92,22 +92,6 @@ class ReconstructionOptions(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.parse("", *wheels, "--splat-graph")
 
-    def test_incremental_experiments_are_opt_in(self):
-        modes = "adaptive-cov,switches,graph-scale,deferred,multiview-warp,direct-render,loop-ba"
-        self.assertTrue(self.parse(modes, "--splat-graph").revisit)
-        self.assertTrue(self.parse("deferred", "--splat-graph", backend="sensor").splat_graph)
-        for mode in modes.split(","):
-            with self.subTest(mode=mode), self.assertRaises(SystemExit):
-                self.parse(mode, "--revisit")
-        for source in ({"backend": "sensor"}, {"depth_topic": "/camera/depth"}):
-            with self.assertRaises(SystemExit):
-                self.parse(modes, "--splat-graph", **source)
-        with self.assertRaises(SystemExit):
-            self.parse("graph-scale,multiview", "--splat-graph")
-        with self.assertRaises(SystemExit):
-            self.parse("graph-scale,landmarks", "--splat-graph")
-        self.parse("graph-scale,landmarks,deferred", "--splat-graph")
-
     def test_joint_wheel_fusion_requires_compatible_replay(self):
         joint = ("--wheel-fusion", "joint")
         with self.assertRaises(SystemExit):

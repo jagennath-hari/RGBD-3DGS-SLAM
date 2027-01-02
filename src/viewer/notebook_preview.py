@@ -12,22 +12,16 @@ class NotebookPreview:
         self.title = title
         self.path = []
         self.frame = 0
-        self.final = False
 
     def read(self):
         # The mapper atomically replaces a single file. A slow notebook can
         # skip a preview without buffering frames or blocking the tracker.
         with np.load(self.snapshot, allow_pickle=False) as data:
             frame = int(data["frame"])
-            final = "final_poses" in data
-            if self.final or frame < self.frame or (frame == self.frame and not final):
+            if frame <= self.frame:
                 return None
             self.frame = frame
-            self.final = final
-            if final:
-                self.path[:] = data["final_poses"][:, :3, 3]
-            else:
-                self.path.append(data["pose"][:3, 3].copy())
+            self.path.append(data["pose"][:3, 3].copy())
             return self.draw(data)
 
     def draw(self, data):

@@ -5,17 +5,6 @@ import math
 import os
 
 
-GRAPH_EXPERIMENTS = {
-    "multiview-warp",
-    "deferred",
-    "adaptive-cov",
-    "switches",
-    "graph-scale",
-    "direct-render",
-    "loop-ba",
-}
-
-
 def planar(text):
     """Parse X,Y in metres."""
     x, y = map(float, text.split(","))
@@ -93,7 +82,6 @@ def parse_args(argv=None):
         experiments
         - refinement
         - loop
-        - GRAPH_EXPERIMENTS
         - {
             "coverage",
             "prune",
@@ -132,8 +120,6 @@ def parse_args(argv=None):
         "orb-xfeat",
     ):
         parser.error("Feature tracks require an ORB motion prior")
-    if experiments & GRAPH_EXPERIMENTS and not args.splat_graph:
-        parser.error("Incremental graph experiments require --splat-graph")
     if experiments & loop and not args.revisit:
         parser.error("Loop experiments and Gaussian deformation require --revisit")
     if "deform" in experiments and not experiments & refinement:
@@ -142,12 +128,6 @@ def parse_args(argv=None):
         bool(os.getenv("SPLATSLAM_DEPTH_TOPIC")) or os.getenv("DEPTH_BACKEND") == "sensor"
     )
     depth_refinement = experiments & (refinement | {"jointdepth"})
-    if {"landmarks", "graph-scale"} <= experiments and "deferred" not in experiments:
-        parser.error(
-            "Use deferred with graph-scale and landmarks to keep live landmark depths consistent"
-        )
-    if "graph-scale" in experiments and (sensor_depth or depth_refinement):
-        parser.error("Graph scale requires predicted depth without separate depth refinement")
     if args.wheel_fusion == "joint":
         if not args.rgbd_preset or args.motion_prior != "orb-xfeat" or sensor_depth:
             parser.error(

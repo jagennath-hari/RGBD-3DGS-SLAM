@@ -261,51 +261,6 @@ standard deviations in rotation then translation order, factor support,
 rejections and corrections. Evaluation replays the recorded updates to
 produce the final trajectory. The online poses remain as originally tracked.
 
-#### Deferred graph corrections and depth scale
-
-With `deferred`, local tracking and mapping continue in their own frame.
-The global graph updates on each keyframe. The local tracker uses its regular
-RGB-D policy without the extra revisit PnP veto. It never receives graph
-corrections during the replay. After the last local bundle adjustment, the
-mapper applies the accumulated corrections once and refreshes semantic
-regions. The viewer gets the corrected path and map in the final snapshot.
-ROS odometry stays online. A clean interrupt also finalizes the completed
-prefix.
-
-To enable the combined experiment in one shell, run
-
-```bash
-export SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,deferred,multiview-warp,adaptive-cov,switches,graph-scale,direct-render,loop-ba
-./run.sh --headless --no-ros --sequence fr1-desk --splat-graph
-```
-
-For wheels, use the same environment with the Pioneer command above. Remove
-`--headless` to inspect the live map. Run `unset SPLAT_EXPERIMENTS` to restore
-the standard settings. The seven additional options require `--splat-graph`.
-
-| Option | Effect |
-|---|---|
-| `deferred` | Estimate a global pose from local relative motion. Keep global updates out of the next local pose seed. |
-| `multiview-warp` | Blend each owner's correction with the best depth-consistent neighboring or loop view. Its weight is at most 35%. Transport centers, rotations, extents and optimizer state. |
-| `adaptive-cov` | Increase observation uncertainty along axes with weak visual consistency, wheel disagreement or a large residual in observable image directions. |
-| `switches` | Use a Geman–McClure loss for revisits, equivalent to eliminating a continuous switch per edge. Recheck the final weights and exclude switches below 0.5 from deformation and bundle adjustment. |
-| `graph-scale` | Optimize a log-depth multiplier per keyframe using scaled PnP translation, matched-depth ratios, temporal continuity and weak priors around the input scale. With wheels, wheel translation supplies an independent metric constraint. |
-| `direct-render` | Compute centered finite differences of CUDA rasterizations along six pose axes. This costs 12 extra renders per eligible keyframe. Hold SH colors fixed and mask unstable pixels. |
-| `loop-ba` | On a supported revisit pair, fix the anchor and exposure, then adjust the other pose, Gaussian centers and colors for at most two steps. Roll back steps that fail to decrease the pair's RGB-D loss. |
-
-For `graph-scale`, the multiplier is relative to the depth entering mapping,
-including any local wheel correction. Limit it to [2/3, 1.5]. Matched depths
-alone cannot resolve arbitrary metric scale. Use predicted depth and disable
-other depth refinement experiments. Combining `graph-scale` with `landmarks`
-requires `deferred` so the local landmarks keep consistent depth units.
-
-Check `graph_depth_scales` in `report.json` for the applied multipliers.
-For a deferred run, `metrics.json` stores `graph_final`, including the final
-correction matrices, active loop count and accepted refinement steps.
-`trajectory.jsonl` contains the original measurements and insertion-time
-diagnostics. The evaluator applies final corrections after replaying local
-pose updates.
-
 #### Optional gravity alignment
 
 After downloading Pioneer 360 and extracting its wheel file as above, run
