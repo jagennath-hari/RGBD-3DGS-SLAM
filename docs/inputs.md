@@ -235,8 +235,8 @@ With at least two eligible views, GTSAM fits roll, pitch and a shared three-axis
 bias alongside the wheel, visual and scale factors. It compares measured
 acceleration with the predicted down vector plus bias using a Huber loss.
 Gravity provides no direct yaw, translation or depth-scale measurement.
-The level-start assumption makes mounting tilt hard to distinguish from
-sensor bias. Treat the fitted offset as local to the window. This mode
+With a level camera assumed, mounting tilt can appear as sensor bias.
+Treat the fitted offset as local to the window. This mode
 does not integrate acceleration to recover velocity or position.
 
 Check `accelerometer` in `report.json` for activation. In `trajectory.jsonl`,
@@ -244,6 +244,39 @@ Check `accelerometer` in `report.json` for activation. In `trajectory.jsonl`,
 `gravity_factors` counts observations in the solve including older views, and
 `accelerometer_bias` holds the latest fitted offset in m/s². With the flag
 omitted, the graph uses only vision and wheels.
+
+#### Calibrate the camera mount during turns
+
+For a forward-facing camera rigidly mounted on a planar base, add
+`--wheel-tilt auto` to joint mode. The accelerometer is optional. For example,
+with the Pioneer SLAM files already extracted, run
+
+```bash
+drive=data/rgbd_dataset_freiburg2_pioneer_slam
+./run.sh --sequence fr2-pioneer-slam --wheels "$drive/wheels.txt" \
+  --wheel-offset 0.1,-0.04 --wheel-fusion joint --wheel-tilt auto \
+  --accelerometer "$drive/accelerometer.txt"
+```
+
+When the robot turns, the camera sees the same rotation axis in its own
+coordinates. The mapper tracks image corners in both directions and checks
+that PnP rotations from the two predicted depths agree with each other and
+with the signed wheel turn. A turn in place can calibrate the mount even
+when there is too little translation to estimate depth scale.
+
+The mapper starts level and requires at least five consistent turn observations.
+It keeps up to 96 axes and uses their robust center and spread to constrain
+one shared pitch and roll estimate in the GTSAM window. The wheel factors
+transform both rotation and translation into camera coordinates. Gravity
+factors use the same mount to predict the down direction in the first camera
+frame. The turn axis cannot determine mounting yaw or camera position.
+Keep the camera facing forward and measure the offset in the base frame.
+
+In `trajectory.jsonl`, check `wheel_tilt_active`, the retained observation count
+`wheel_tilt_samples`, and the camera-frame unit vector `wheel_down`. Straight
+motion alone leaves calibration inactive. A wheel gap breaks the image pair
+and resets the pose window while preserving the mount calibration. The
+solver does not retroactively realign the map built before calibration.
 
 #### Full-frame Pioneer comparison
 

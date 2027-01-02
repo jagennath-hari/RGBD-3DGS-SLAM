@@ -105,8 +105,11 @@ class MountFit:
         center = np.median(self.axes, axis=0)
         center /= np.linalg.norm(center)
         # Require agreement across distinct turns before abandoning the level model.
-        spread = np.median(np.linalg.norm(self.axes - center, axis=1))
-        if spread > 0.08:
+        deviations = np.linalg.norm(self.axes - center, axis=1)
+        spread = np.median(deviations)
+        # A bare majority (three of the first five) can have zero median
+        # deviation while the other measurements point elsewhere.
+        if spread > 0.08 or np.count_nonzero(deviations <= 0.16) < 5:
             return
         x, y, z = center
         mean = np.array([np.arctan2(z, np.hypot(x, y)), np.arctan2(-x, y)])

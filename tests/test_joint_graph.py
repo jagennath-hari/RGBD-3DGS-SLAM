@@ -13,16 +13,124 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mapper"))
 HAS_GTSAM = find_spec("gtsam") is not None
 if HAS_GTSAM:
     import gtsam
+    from gtsam.symbol_shorthand import B, E, X
 
     from joint_graph import (
         DOWN,
         JointGraph,
+        MountFit,
+        _gravity_factor,
         depth_change,
         gravity_error,
+        mounting,
         solve_window,
         visual_error,
+        wheel_error,
     )
     from wheels import WheelOdometry
+
+
+@unittest.skipUnless(HAS_GTSAM, "GTSAM required for calibration tests")
+class MountTests(unittest.TestCase):
+    def test_wheel_and_gravity_mount_jacobians(self):
+        a = gtsam.Pose3.Expmap(np.array([0.12, -0.23, 0.15, 0.4, -0.3, 0.8]))
+        b = gtsam.Pose3.Expmap(np.array([0.09, -0.14, 0.18, 0.6, -0.2, 1.3]))
+        wheel = gtsam.Pose3.Expmap(np.array([0.0, 0.19, 0.0, 0.1, 0.0, 0.3])).matrix()
+        angles = np.array([0.12, -0.04])
+        _, ja, jb, je = wheel_error(a, b, wheel, angles)
+
+        def evaluate(step):
+            return wheel_error(
+                a.retract(step[:6]), b.retract(step[6:12]), wheel, angles + step[12:]
+            )[0]
+
+        eps = 1e-6
+        numerical = np.column_stack(
+            [(evaluate(d) - evaluate(-d)) / (2 * eps) for d in eps * np.eye(14)]
+        )
+        np.testing.assert_allclose(np.hstack((ja, jb, je)), numerical, atol=1e-7)
+
+        bias = np.array([0.2, -0.4, 0.9])
+        measured = a.rotation().unrotate(mounting(angles)[0] @ DOWN) + bias
+        factor = _gravity_factor(1, measured, 1.0, True)
+
+        def values(step):
+            v = gtsam.Values()
+            v.insert(X(1), a)
+            v.insert(B(0), bias)
+            v.insert(E(0), angles + step)
+            return v
+
+        def residual(d):
+            return factor.unwhitenedError(values(d))
+
+        linear = factor.linearize(values(np.zeros(2)))
+        numeric = np.column_stack(
+            [(residual(d) - residual(-d)) / (2 * eps) for d in eps * np.eye(2)]
+        )
+        np.testing.assert_allclose(linear.getA()[:, -2:], numeric, atol=1e-7)
+
+    def test_turns_reject_disagreement_and_outliers(self):
+        fit = MountFit()
+        for sign in [1, -1, 1, -1, 1, -1]:
+            fit.observe(mounting([0.24 * sign, 0.0])[0][:, 1])
+        self.assertIsNone(fit.prior)
+        for invalid in (None, -DOWN, np.full(3, np.nan)):
+            fit.observe(invalid)
+        self.assertEqual(len(fit.axes), 6)
+        angles = [0.12, -0.06]
+        for _ in range(10):
+            fit.observe(mounting(angles)[0][:, 1])
+        np.testing.assert_allclose(fit.angles, angles)
+
+    def test_pure_turns_calibrate_without_changing_scale_or_crossing_gaps(self):
+        rows = "".join(f"{i / 10} 0 0 {i * 0.15}\n" for i in range(7))
+        wheels = WheelOdometry(io.StringIO(rows + "2.0 0 0 1.2\n"), mode="joint")
+        graph = JointGraph(wheels, None, 0.2, wheel_tilt="auto")
+        graph.scale = 1.3
+        down = mounting([0.12, -0.04])[0][:, 1]
+        graph.turns = Mock()
+        graph.turns.update.side_effect = [None, *([down] * 6), None]
+        for i in range(7):
+            pose, _, support = graph.update(i / 10, None, None, None, None, None, 0)
+            self.assertEqual(support, 0)
+            self.assertEqual(graph.tilt_stats()["wheel_tilt_active"], i >= 5)
+        expected = gtsam.Rot3.Expmap(-0.9 * down).matrix()
+        np.testing.assert_allclose(pose[:3, :3], expected, atol=1e-6)
+        self.assertEqual(graph.scale, 1.3)
+        graph.update(2.0, None, None, None, pose, None, 0)
+        graph.turns.reset.assert_called_once()
+        self.assertEqual(len(graph.views), 1)
+        np.testing.assert_allclose(graph.tilt_stats()["wheel_down"], down)
+
+    def test_shared_tilt_corrects_pose_and_separates_bias_with_metric_scale(self):
+        # Simulate an independent camera with known pitch, roll and lever arm.
+        angles = np.array([0.14, -0.07])
+        c = gtsam.Rot3.Rz(angles[1]).compose(gtsam.Rot3.Rx(angles[0])).matrix()
+        mount = np.eye(4)
+        mount[:3, :3] = c
+        step = gtsam.Pose3.Expmap(np.array([0.0, 0.19, 0.0, 0.1, 0.0, 0.3])).matrix()
+        wheels = [np.linalg.matrix_power(step, i) for i in range(9)]
+        truth = [mount @ w @ mount.T for w in wheels]
+        raw = truth[1].copy()
+        raw[:3, 3] /= 1.4
+        links = [(k, k + 1, raw, 1.0, None) for k in range(8)]
+        bias = np.array([0.4, 0.2, -0.2])
+        gravity = [(k, c @ DOWN + bias, 0.1) for k in range(9)]
+        for observations in ([], gravity):
+            fit = MountFit()
+            fit.angles = angles + 0.03
+            fit.prior = (fit.angles.copy(), 0.05)
+            solved, scales, offset = solve_window(
+                wheels, [0.0] * 9, wheels, links, gravity=observations, mount=fit
+            )
+            np.testing.assert_allclose(fit.angles, angles, atol=0.01)
+            np.testing.assert_allclose(solved[-1], truth[-1], atol=0.02)
+            self.assertAlmostEqual(np.exp(scales[-1]), 1.4, delta=0.01)
+            if observations:
+                np.testing.assert_allclose(offset, bias, atol=0.07)
+            else:
+                self.assertIsNone(offset)
 
 
 @unittest.skipUnless(HAS_GTSAM, "GTSAM required for joint graph tests")
