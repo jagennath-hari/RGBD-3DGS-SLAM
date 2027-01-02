@@ -290,6 +290,29 @@ SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks \
   --wheel-offset 0.1,-0.04 --wheel-fusion joint
 ```
 
+#### Gravity comparison
+
+Adding `--accelerometer` did not consistently reduce tilt error. The table
+compares the earlier joint runs (`5da1c8e`) with gravity enabled (`b06cbc8`),
+using the same cached inputs, settings and GPU per drive as above. Tilt RMSE
+measures the angle between the estimated and reference vertical directions
+in camera coordinates after the same SE(3) alignment used for ATE.
+
+| Pioneer | ATE cm, off → on | Tilt RMSE °, off → on | Surface F1 %, off → on |
+| --- | ---: | ---: | ---: |
+| 360 | 18.37 → 18.68 | 5.08 → 5.25 | 43.96 → 47.19 |
+| SLAM | 35.97 → 36.14 | 4.64 → 4.83 | 57.40 → 54.57 |
+| SLAM2 | 50.72 → 49.49 | 5.87 → 5.93 | 34.13 → 34.64 |
+| SLAM3 | 33.11 → 32.20 | 5.08 → 4.91 | 47.95 → 44.89 |
+| Mean | 34.54 → 34.13 | 5.17 → 5.23 | 45.86 → 45.32 |
+
+The graph used a current gravity measurement on 7,461 of 8,803 frames.
+Including older views, 8,615 solves contained gravity factors. All frames
+were mapped. SLAM3 frame 249 used wheels and gravity without raster refinement.
+Mean Chamfer distance fell from 20.50 to 19.37 cm and PSNR rose from 16.50 to
+16.52 dB. Large scale changes fell from 227 to 226. With one run per drive
+and mixed results, leave gravity off unless evaluating it for your camera.
+
 ### Pioneer SLAM reconstruction baseline
 
 Download the [Pioneer SLAM bag](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_slam.bag)
