@@ -148,8 +148,9 @@ def audit_graph_keyframe(row, counts, wheels):
     counts["refinement_steps"] += steps
 
 
-def _audit_validation(row, loop_only):
+def _audit_validation(row, mode):
     """Only an accepted trial can produce a map correction, including motion-only retries."""
+    loop_only = mode != "validate-graph"
     checks = row.get("isam_validation", [])
     problem = f"Invalid graph validation at {row['index']}"
     require(isinstance(checks, list) and len(checks) <= (1 if loop_only else 2), problem)
@@ -169,20 +170,26 @@ def _audit_validation(row, loop_only):
         if check.get("reason") == "support":
             require(not accepted, problem)
         else:
-            maximum = 0.5 if loop_only else 6.0
+            if mode == "validate-xfeat":
+                matches = check.get("matches")
+                require(type(matches) is int and 12 * loops <= matches <= 128 * loops, problem)
+                maximum = 32.0
+            else:
+                maximum = (0.5 if loop_only else 6.0) + 1e-6
             before, after = check.get("before"), check.get("after")
             require(
                 check.get("reason") == ("pass" if accepted else "residual")
                 and type(check.get("views")) is int
                 and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
-                and all(
-                    type(x) in (float, int) and 0 <= x <= maximum + 1e-6 for x in (before, after)
-                ),
+                and all(type(x) in (float, int) and 0 <= x <= maximum for x in (before, after)),
                 problem,
             )
             # A view-specific regression can veto an otherwise acceptable mean.
-            bound = before + 0.001 if loop_only else 1.01 * before + 0.005
-            require(not accepted or after <= bound + 1e-6, problem)
+            if mode == "validate-xfeat":
+                bound = before + 0.25
+            else:
+                bound = (before + 0.001 if loop_only else 1.01 * before + 0.005) + 1e-6
+            require(not accepted or after <= bound, problem)
     committed = int(row["isam_loops"] > 0 if loop_only else "corrections" in row)
     require(sum(c["accepted"] for c in checks) == committed, problem)
     return len(checks), len(checks) - committed
@@ -209,9 +216,10 @@ def final_rows(rows, report):
     )
     graph = report.get("splat_graph", False)
     experiments = report.get("experiments") or []
-    loop_only = "validate-loops" in experiments
-    validate = loop_only or "validate-graph" in experiments
-    require(not loop_only or "validate-graph" not in experiments, "Conflicting graph checks")
+    modes = ("validate-graph", "validate-loops", "validate-xfeat")
+    selected = [mode for mode in modes if mode in experiments]
+    require(len(selected) <= 1, "Conflicting graph checks")
+    validate = selected[0] if selected else None
     require(not validate or graph, "Graph validation requires a graph")
     checks = vetoes = 0
     wheels = report.get("wheel_odometry", False)
@@ -312,7 +320,7 @@ def final_rows(rows, report):
         if graph and new:
             audit_graph_keyframe(row, counts, wheels)
             if validate:
-                checked, vetoed = _audit_validation(row, loop_only)
+                checked, vetoed = _audit_validation(row, validate)
                 checks += checked
                 vetoes += vetoed
             else:

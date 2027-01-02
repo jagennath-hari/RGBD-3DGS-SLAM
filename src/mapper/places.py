@@ -90,6 +90,7 @@ class PlaceMemory:
         self.steps = []
         self.odometry = []
         self.revisits = []
+        self.held_matches = {}
         self.uncertain = False
         self.experiments = {
             "register",
@@ -97,6 +98,7 @@ class PlaceMemory:
             "overlap",
             "validate-graph",
             "validate-loops",
+            "validate-xfeat",
         } & set(os.getenv("SPLAT_EXPERIMENTS", "").split(","))
 
         self.graph = None
@@ -136,6 +138,10 @@ class PlaceMemory:
                 from loop_registration import validate_loops
 
                 loop_validator = partial(validate_loops, self, mapper)
+            elif "validate-xfeat" in self.experiments:
+                from xfeat_validation import validate_xfeat
+
+                loop_validator = partial(validate_xfeat, self.graph_poses, self.held_matches)
             deltas, stats = self.graph.update(
                 self.graph_poses,
                 (wheel, self.visual_step),
@@ -197,6 +203,7 @@ class PlaceMemory:
                 step[2] = inverse(poses[step[0]]) @ poses[step[1]]
 
         revisits = []
+        self.held_matches.clear()
         drifted = []
         staged = []
         # Recent views and the mapping window already constrain each other.
@@ -266,8 +273,27 @@ class PlaceMemory:
 
     def match(self, old, features, pixels, intrinsics, shape):
         """Measure old_from_current with PnP on the depth of the old keyframe."""
+        index = old
         old = self.features[old]
         first, second = self.matcher.match(old, features, shape)
+        # Never reduce the matches used for adjacent-keyframe odometry.
+        if "validate-xfeat" in self.experiments and index < len(self.views) - 2:
+            from xfeat_validation import split_matches
+
+            train, held = split_matches(
+                first, second, old["valid"], features["valid"], pixels, shape, MIN_INLIERS
+            )
+            if len(held):
+                a, b = first[held], second[held]
+                self.held_matches[index] = (
+                    old["points"][a],
+                    old["keypoints"].double().cpu().numpy()[a],
+                    old["intrinsics"],
+                    features["points"][b],
+                    pixels[b],
+                    intrinsics,
+                )
+                first, second = first[train], second[train]
         keep = old["valid"][first]
         if keep.sum() < MIN_INLIERS:
             return None

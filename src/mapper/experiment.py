@@ -102,7 +102,11 @@ def train(args, run, report, output):
     if experiments:
         report["experiments"] = sorted(set(experiments.split(",")) - {""})
         report["experiment_counts"] = Counter()
-        validate = bool({"validate-graph", "validate-loops"}.intersection(report["experiments"]))
+        validate = bool(
+            {"validate-graph", "validate-loops", "validate-xfeat"}.intersection(
+                report["experiments"]
+            )
+        )
         if validate:
             report["experiment_counts"].update(graph_checks=0, graph_vetoes=0)
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")

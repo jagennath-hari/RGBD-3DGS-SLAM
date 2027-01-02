@@ -38,7 +38,7 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
     def test_correction_validation_requires_the_incremental_graph(self):
-        for name in ("validate-graph", "validate-loops"):
+        for name in ("validate-graph", "validate-loops", "validate-xfeat"):
             with self.assertRaises(SystemExit):
                 self.parse(name, "--revisit")
             self.assertTrue(self.parse(name, "--splat-graph").splat_graph)

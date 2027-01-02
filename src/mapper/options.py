@@ -100,6 +100,7 @@ def parse_args(argv=None):
             "region-tracks",
             "validate-graph",
             "validate-loops",
+            "validate-xfeat",
             "jointdepth",
             "transmit",
             "dual",
@@ -109,7 +110,7 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
-    validation = experiments & {"validate-graph", "validate-loops"}
+    validation = experiments & {"validate-graph", "validate-loops", "validate-xfeat"}
     if len(validation) > 1:
         parser.error("Select only one graph validation method")
     if validation and not args.splat_graph:
