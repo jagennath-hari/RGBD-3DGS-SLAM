@@ -169,16 +169,20 @@ def _audit_validation(row, loop_only):
         if check.get("reason") == "support":
             require(not accepted, problem)
         else:
+            maximum = 0.5 if loop_only else 6.0
+            before, after = check.get("before"), check.get("after")
             require(
                 check.get("reason") == ("pass" if accepted else "residual")
                 and type(check.get("views")) is int
                 and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
                 and all(
-                    type(x) in (float, int) and math.isfinite(x) and x >= 0
-                    for x in (check.get("before"), check.get("after"))
+                    type(x) in (float, int) and 0 <= x <= maximum + 1e-6 for x in (before, after)
                 ),
                 problem,
             )
+            # A view-specific regression can veto an otherwise acceptable mean.
+            bound = before + 0.001 if loop_only else 1.01 * before + 0.005
+            require(not accepted or after <= bound + 1e-6, problem)
     committed = int(row["isam_loops"] > 0 if loop_only else "corrections" in row)
     require(sum(c["accepted"] for c in checks) == committed, problem)
     return len(checks), len(checks) - committed

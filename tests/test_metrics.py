@@ -239,7 +239,14 @@ class AdjustmentTest(unittest.TestCase):
             experiments=["validate-graph"], experiment_counts=dict(graph_checks=2, graph_vetoes=1)
         )
         final_rows(self.rows, self.report)
-        for invalid in ([], [veto], [retry, veto], [veto, retry | dict(after=float("nan"))]):
+        for invalid in (
+            [],
+            [veto],
+            [retry, veto],
+            [veto, retry | dict(after=float("nan"))],
+            [veto, retry | dict(before=0.10, after=0.45)],
+            [veto, retry | dict(before=7.0)],
+        ):
             rows = [self.rows[0], self.rows[1] | dict(isam_validation=invalid), self.rows[2]]
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 final_rows(rows, self.report)
