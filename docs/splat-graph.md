@@ -102,6 +102,54 @@ The baseline used the local joint solver at `f1199d9` with the same wheel offset
 | Assigned % ↑ | 55.7253 | 54.5494 | -1.1759 | 56.4310 | 53.8247 | -2.6064 | 1/4 |
 | Tracking skipped ↓ | 0.2500 | 0.2500 | +0.0000 | 0.0000 | 0.0000 | +0.0000 | 0/4 |
 
+## Can held-out XFeat matches reject a bad correction?
+
+**Rotation was easier to check than translation.** The experimental
+[`validate-xfeat` check](inputs.md#validate-loops-with-held-out-xfeat-matches)
+compares two poses by bidirectional pixel error. Predicted depth and matches
+can share a systematic error. A smaller residual can still give a worse pose.
+
+| Increase in relative error | Harmful changes rejected | Harmful changes accepted | Reverse improvements kept |
+| --- | ---: | ---: | ---: |
+| ≥ 2 cm | 590 / 713 (82.7%) | 123 | 622 / 713 (87.2%) |
+| ≥ 5 cm | 398 / 442 (90.0%) | 44 | 403 / 442 (91.2%) |
+| ≥ 1° | 811 / 829 (97.8%) | 18 | 811 / 829 (97.8%) |
+| ≥ 3° | 513 / 516 (99.4%) | 3 | 513 / 516 (99.4%) |
+
+Of the 123 missed translation regressions in the first row, 86 were along
+the old camera's optical axis. Across all three axes, at least one harmful
+translation passed on 35 of 49 pairs. The thresholds overlap. These are
+repeated tests on the same observations, so the percentages describe this
+stress test only. They do not measure false place recognition in live SLAM.
+
+### Stress test protocol
+
+1. Select the 72 loop edges accepted in the four full-frame Pioneer wheel
+   runs at `768e3b5` above. Skip one edge whose keyframe ID is ambiguous.
+   Re-extract XFeat matches for the selected pairs using mapper `137da07`,
+   RTX A6000 GPU 1, cached 640 × 480 RGB and FoundationGeo depth with each
+   frame's logged scale and intrinsics. Keep the original graph's selection
+   separate from the new fit.
+2. Use the production spatial split, refit PnP and require
+   the usual cycle confidence of at least 0.55. Of 71 pairs, 49 retained
+   enough support (360, SLAM, SLAM2 and SLAM3 contributed 8, 27, 9 and 5).
+   They provided 5,517 held-out matches. Exclude the other 22 from the
+   rejection counts.
+3. Starting from each refitted old-from-current pose, add ±2, 5, 10 or 20 cm
+   along each old camera axis, or rotate ±1, 3, 5 or 10° about each current
+   camera axis. Change one component at a time. Run the unmodified validator
+   in both directions, giving 4,704 decisions before filtering by severity.
+4. Only after the decisions, interpolate TUM reference poses at both frame
+   timestamps (maximum gap 0.1 s). Compare the resulting relative transform
+   with each hypothesis. Classify by the change in translation error norm or
+   rotation angle against the reference, independent of the injected offset.
+   Each harmful change has an equally helpful reverse. The table tests the
+   validator in isolation, before accounting for attenuation by iSAM2.
+
+The [GTSAM regression test](../tests/test_keyframe_graph.py) also checks
+that a rejected loop leaves no factor behind on the next update and that an
+equally large helpful correction can still reduce drift.
+
 ## Repeat the experiment
 
 Use the [full-frame reconstruction settings](full-frame.md#run-the-same-settings)

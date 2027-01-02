@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -15,6 +16,7 @@ if HAS_GTSAM:
     from gtsam.symbol_shorthand import X
 
     from keyframe_graph import KeyframeGraph, _render_factor, _render_system
+    from xfeat_validation import validate_xfeat
 
 
 def pose(x=0.0):
@@ -136,6 +138,53 @@ class KeyframeTests(unittest.TestCase):
             if delta is not None:
                 poses = list(delta @ poses)
         np.testing.assert_allclose(np.linalg.det(self.backend.previous[:, :3, :3]), 1, atol=1e-8)
+
+    def test_xfeat_checks_the_solved_loop_against_independent_observations(self):
+        # The tracker overestimates travel by 12 cm. Both candidate closures
+        # differ from the tracked endpoint by the same amount.
+        poses = np.stack([pose(i * 0.1) for i in range(7)])
+        truth = 0.48
+        intrinsics = (480.0, 480.0, 320.0, 240.0)
+        xy = np.mgrid[-0.5:0.5:6j, -0.4:0.4:5j].reshape(2, -1).T
+        old = np.column_stack((xy, 2.0 + xy[:, 0] ** 2))
+        new = old - [truth, 0, 0]
+
+        def project(points):
+            return points[:, :2] / points[:, 2:] * intrinsics[:2] + intrinsics[2:]
+
+        held = {0: (old, project(old), intrinsics, new, project(new), intrinsics)}
+        validate = partial(validate_xfeat, poses, held)
+
+        def solve(measured, validator):
+            graph = KeyframeGraph()
+            for k in range(6):
+                graph.update(poses[: k + 1], None, [], None, False)
+            delta, stats = graph.update(
+                poses, None, [[0, 6, pose(measured), 1.0]], None, False, loop_validator=validator
+            )
+            return graph, delta, stats
+
+        _, harmful, baseline = solve(0.72, None)
+        self.assertEqual(baseline["isam_loops"], 1)
+        self.assertGreater(harmful[-1, 0, 3], 0)
+
+        graph, delta, rejected = solve(0.72, validate)
+        self.assertEqual(rejected["isam_validation"][0]["reason"], "residual")
+        self.assertEqual(rejected["isam_rejected_loops"], 1)
+        self.assertIsNone(delta)
+        self.assertEqual(graph.accepted_loops, [])
+        self.assertEqual(graph.isam.getFactorsUnsafe().size(), 7)
+        graph.update([*poses, pose(0.7)], None, [], None, False)
+        np.testing.assert_allclose(graph.previous[-1], pose(0.7), atol=1e-7)
+
+        graph, delta, accepted = solve(truth, validate)
+        check = accepted["isam_validation"][0]
+        self.assertEqual(check["reason"], "pass")
+        self.assertLess(check["after"], check["before"])
+        self.assertEqual(accepted["isam_loops"], 1)
+        self.assertEqual(graph.isam.getFactorsUnsafe().size(), 8)
+        endpoint = (delta @ poses)[-1, 0, 3]
+        self.assertLess(abs(endpoint - truth), abs(poses[-1, 0, 3] - truth))
 
     def test_vetoed_loop_retries_motion_and_never_reappears(self):
         poses = [pose()]
