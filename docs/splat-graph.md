@@ -253,6 +253,9 @@ final Gaussians assigned a region. The change rate only includes Gaussians
 assigned at both refreshes. Check online and final ATE separately on every
 drive so that loop corrections cannot conceal a tracking regression.
 
+See [online map quality](map-quality.md) for the appearance, rasterization
+and region experiments using this baseline.
+
 ## Repeat the experiment
 
 Use the [full-frame reconstruction settings](full-frame.md#run-the-same-settings)
