@@ -1,5 +1,6 @@
 """Exposure-corrected live snapshots and bounded RGB-D confidence."""
 
+import json
 import math
 import tempfile
 import unittest
@@ -12,10 +13,28 @@ import torch
 from gaussian_splatting_slam.tracking_loss import TrackingLoss
 from gaussian_splatting_slam.uncertainty import mapping_losses, reliability
 
-from live_map import DisplayExposure, publish
+from live_map import DisplayExposure, deferred_path, publish
 
 
 class ConfidenceChecks(unittest.TestCase):
+    def test_deferred_path_keeps_local_updates_and_nonkeyframe_offsets(self):
+        poses = np.tile(np.eye(4), (3, 1, 1))
+        poses[:, 0, 3] = [0, 0.2, 0.4]
+        rows = [
+            dict(timestamp=i, keyframe=i < 2, world_from_cv=pose.tolist())
+            for i, pose in enumerate(poses)
+        ]
+        poses[1, 0, 3] = 0.3
+        rows[-1]["keyframe_updates"] = [dict(index=1, world_from_cv=poses[1].tolist())]
+        deltas = np.tile(np.eye(4), (2, 1, 1))
+        deltas[1, 0, 3] = 0.1
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "trajectory.jsonl"
+            log.write_text("\n".join(map(json.dumps, rows)))
+            stamps, corrected = deferred_path(log, deltas.tolist())
+        np.testing.assert_array_equal(stamps, [0, 1, 2])
+        np.testing.assert_allclose(corrected[:, 0, 3], [0, 0.4, 0.5])
+
     def test_detached_shared_weights(self):
         x = torch.tensor([0.0, 0.2, 1.0], device="cuda", requires_grad=True)
         w = reliability(x, x, torch.ones_like(x), torch.ones_like(x), x >= 0)

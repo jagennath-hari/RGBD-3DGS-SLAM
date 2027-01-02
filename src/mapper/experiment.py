@@ -257,6 +257,32 @@ def train(args, run, report, output):
 
         display = DisplayExposure()
     preview_splats = os.environ.get("SPLATSLAM_PREVIEW_SPLATS") == "1"
+
+    def publish_view(entry, rgb, depth, *, final_path=None):
+        nonlocal live_view, preview
+        try:
+            from live_map import publish
+
+            publish(
+                mapper.model,
+                tracker.pose,
+                entry,
+                rgb,
+                depth,
+                total_frames,
+                (entry["index"] + 1) / (time.perf_counter() - start),
+                tracker.near_plane,
+                display=display,
+                preview=preview,
+                preview_splats=preview_splats,
+                region_ids=mapper.surface_ids if args.semantics else None,
+                final=final_path,
+            )
+        except (OSError, RuntimeError, ValueError, ImportError) as error:
+            print(f"Viewer updates disabled: {error}", flush=True)
+            live_view = False
+            preview = None
+
     with (run / "trajectory.jsonl").open("w") as log:
         while True:
             before = time.perf_counter()
@@ -382,27 +408,7 @@ def train(args, run, report, output):
             report[peak_key] = allocated / 2**20
             progress_due = total_frames and (i == 0 or (i + 1) % 10 == 0 or i + 1 == total_frames)
             if live_view or (preview and progress_due):
-                try:
-                    from live_map import publish
-
-                    publish(
-                        mapper.model,
-                        tracker.pose,
-                        entry,
-                        rgb,
-                        depth,
-                        total_frames,
-                        (i + 1) / (time.perf_counter() - start),
-                        tracker.near_plane,
-                        display=display,
-                        preview=preview,
-                        preview_splats=preview_splats,
-                        region_ids=mapper.surface_ids if args.semantics else None,
-                    )
-                except (OSError, RuntimeError, ValueError, ImportError) as error:
-                    print(f"Viewer updates disabled: {error}", flush=True)
-                    live_view = False
-                    preview = None
+                publish_view(entry, rgb, depth)
             if output:
                 from ros_output import write_update
 
@@ -437,6 +443,8 @@ def train(args, run, report, output):
     if args.semantics and (i != total_frames or deferred):
         mapper.refresh_regions(force=True)
     save_map(mapper, entry, run, tracker.pose.tolist())
+    if deferred and final and (live_view or preview):
+        publish_view(entry, rgb, depth, final_path=(run / "trajectory.jsonl", final["corrections"]))
     report.update(
         frames=i,
         interrupted=interrupted,

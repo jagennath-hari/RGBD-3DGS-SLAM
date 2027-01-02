@@ -82,6 +82,14 @@ class ViewerTests(unittest.TestCase):
                 self.assertEqual(panel.getpixel((400, 100)), (80, 80, 80))
                 self.assertNotEqual(panel.getpixel((100, 400)), panel.getpixel((400, 400)))
             np.testing.assert_allclose(np.array(preview.path)[:, 0], [0.001, 0.01, 0.613])
+            with np.load(snapshot) as data:
+                final = dict(data)
+            poses = np.tile(np.eye(4), (613, 1, 1))
+            poses[:, 0, 3] = np.linspace(0, 1, 613)
+            np.savez(snapshot, **final, final_poses=poses)
+            self.assertIsNotNone(preview.read())
+            self.assertIsNone(preview.read())
+            np.testing.assert_allclose(preview.path, poses[:, :3, 3])
 
     def test_growing_map_and_free_orbit(self):
         server = MagicMock()
@@ -121,6 +129,18 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(view.map.set_gaussians.call_args.kwargs["centers"].shape, (1, 3))
         self.assertEqual(len(view.paths[0]), 3)
         self.assertEqual(len(view.paths[1]), 0)
+        view.update(frame)
+        self.assertEqual(len(view.paths[0]), 3)
+        # A deferred solve replaces all sampled positions at the same final frame.
+        corrected = np.tile(np.eye(4), (3, 1, 1))
+        corrected[:, 0, 3] = [0, 0.3, 0.8]
+        view.reference = MagicMock()
+        view.reference.position.side_effect = lambda t, pose: np.array([t, 0, 0])
+        frame.update(pose=corrected[-1], final_poses=corrected, final_stamps=[0.0, 0.1, 0.2])
+        view.update(frame)
+        np.testing.assert_allclose(view.paths[0], corrected[:, :3, 3])
+        np.testing.assert_allclose(np.array(view.paths[1])[:, 0], frame["final_stamps"])
+        np.testing.assert_allclose(client.camera.position, [0.8, 0, 0])
 
     def test_notebook_finishes_on_last_snapshot_and_downloads_only_to_requester(self):
         server = MagicMock()
