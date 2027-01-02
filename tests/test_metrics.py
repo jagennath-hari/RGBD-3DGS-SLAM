@@ -229,6 +229,64 @@ class AdjustmentTest(unittest.TestCase):
                 self.rows[:2] + [self.rows[2] | dict(corrections=[pose(0), pose(0)])], self.report
             )
 
+    def test_deferred_graph_corrects_after_all_local_updates(self):
+        self.report.update(
+            revisit=True,
+            motion_mode="orb-xfeat",
+            splat_graph=True,
+            graph_depth_scales=[1.0, 1.0],
+            experiments=["deferred", "graph-scale", "switches", "multiview-warp", "loop-ba"],
+            graph_counts=dict(
+                keyframes=2, rendered=0, factors=7, loops=1, corrections=1, refinement_steps=2
+            ),
+            graph_final=dict(
+                corrections=[pose(0), pose(0.125)],
+                graph_refinement_steps=2,
+                graph_refinement_views=2,
+                graph_warp_blended=8,
+                graph_ba_steps=2,
+                graph_ba_keyframe=1,
+            ),
+        )
+        for i, row in enumerate(self.rows[:2]):
+            row.update(
+                revisits=[{"keyframe": 0}] if i else [],
+                isam_loops=i,
+                isam_visual=bool(i),
+                isam_wheel=False,
+                isam_render_rank=0,
+                isam_factors=5 if i else 2,
+                isam_pose_sigma=[0.01] * 6,
+                isam_scale_factors=3 if i else 1,
+                isam_scale=1.0,
+                isam_scale_sigma=0.05,
+                isam_depth_ratio_used=bool(i),
+                isam_switches=[0.8] * i,
+            )
+        final, details = final_rows(self.rows, self.report)
+        self.assertEqual(details["map_corrections"], 1)
+        self.assertEqual([r["world_from_cv"][0][3] for r in final], [0, 0.625, 2.125])
+        self.assertEqual([r["world_from_cv"][0][3] for r in self.rows], [0, 1, 2])
+        for change in (
+            dict(isam_switches=[1.01]),
+            dict(isam_scale=0.0),
+            dict(isam_scale_sigma=float("nan")),
+            dict(isam_scale_factors=1),
+            dict(corrections=[pose(0), pose(0.25)]),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows([self.rows[0], self.rows[1] | change, self.rows[2]], self.report)
+        for change in (
+            dict(graph_ba_keyframe=0),
+            dict(graph_ba_steps=3),
+            dict(corrections=[pose(0)]),
+            dict(graph_warp_blended=-1),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                final_rows(
+                    self.rows, self.report | dict(graph_final=self.report["graph_final"] | change)
+                )
+
     def test_rgbd_requires_both_adjustments(self):
         for flag in ("bundle_adjustment", "exposure_adjustment"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

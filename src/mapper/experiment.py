@@ -152,6 +152,7 @@ def train(args, run, report, output):
 
         accelerometer = Accelerometer(args.accelerometer)
         report["accelerometer"] = True
+    deferred = "deferred" in mapper.experiments
     tracker = MapTracker(
         args.tracking_steps,
         keyframe_mode=keyframe_mode,
@@ -160,7 +161,7 @@ def train(args, run, report, output):
         stable_projection=args.stable_projection,
         exposure=args.exposure,
         rgbd_preset=args.rgbd_preset,
-        hold_pnp=args.revisit,
+        hold_pnp=args.revisit and not deferred,
         accelerometer=accelerometer,
         wheel_tilt=args.wheel_tilt,
         wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
@@ -415,7 +416,22 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
-    if args.semantics and i != total_frames:
+    if "graph-scale" in mapper.experiments:
+        report["graph_depth_scales"] = places.graph.scales.tolist()
+    if deferred:
+        final = places.finalize(mapper, tracker)
+        report["graph_final"] = final
+        if final:
+            report["graph_counts"].update(
+                corrections=1, refinement_steps=final["graph_refinement_steps"]
+            )
+            report["experiment_counts"]["graph_updates"] += 1
+            # Non-keyframe cameras are not in PlaceMemory. Align the last
+            # evaluation camera with its corrected pose in the map checkpoint.
+            if not entry["keyframe"]:
+                axes = tracker.pose.new_tensor([1, -1, -1, 1])
+                camera.camera_to_worlds[0].copy_(tracker.pose[:3] * axes)
+    if args.semantics and (i != total_frames or deferred):
         mapper.refresh_regions(force=True)
     save_map(mapper, entry, run, tracker.pose.tolist())
     report.update(

@@ -1,4 +1,6 @@
-"""Local RGB-D information from one frozen Gaussian render at the tracked pose."""
+"""Local RGB-D information from the frozen Gaussian map at the tracked pose."""
+
+import math
 
 import numpy as np
 import torch
@@ -25,7 +27,46 @@ def warp_jacobian(u, v, z, dx, dy, intrinsics):
 
 
 @torch.no_grad()
-def normal_equations(rendered, alpha, batch, intrinsics, near_plane):
+def raster_jacobian(scene, predicted, v, u, exposure):
+    """Differentiate the CUDA raster by centered differences on all six Pose3 axes.
+
+    FrozenMap moves the splats around the camera centre in world axes. A
+    positive camera-frame right increment therefore moves them by -R times
+    the increment. Its rotation kernel uses normalize([1, delta / 2]).
+    Reuse the same detached SH colours and depth tie groups as the tracker.
+    """
+    from gaussian_splatting_slam.tracking_loss import apply_exposure
+
+    def sample(delta):
+        rgb, depth, alpha = scene.render(delta)
+        pixels = torch.cat((apply_exposure(rgb[v, u], exposure), depth[v, u, None]), 1)
+        return pixels, alpha[v, u]
+
+    # About 1/8 pixel at the optical axis for a surface two metres away.
+    angle = 0.125 / max(scene.projection[2:4])
+    distance = 2 * angle
+    axes = -scene.pose[:3, :3].T
+    perturbations = torch.block_diag(axes * (2 * math.tan(angle / 2)), axes * distance)
+    stable = torch.ones(len(v), device=v.device, dtype=torch.bool)
+    columns = []
+    for axis, delta in enumerate(perturbations):
+        plus, a = sample(delta)
+        minus, b = sample(-delta)
+        # A change of visibility or depth ordering can produce a discontinuous
+        # jump. Allow 10% of the local variation plus a small absolute floor
+        # for flat regions (subpixel RGB and submillimetre depth at 2 m).
+        diff = plus - minus
+        curvature = (plus + minus - 2 * predicted).abs() - 0.1 * diff.abs()
+        stable &= (a > 0.8) & (b > 0.8)
+        stable &= (curvature[:, :3].amax(1) < 0.0006) & (
+            curvature[:, 3] < 0.0002 * (1 + predicted[:, 3])
+        )
+        columns.append(diff / (2 * (angle if axis < 3 else distance)))
+    return torch.stack(columns, -1), stable
+
+
+@torch.no_grad()
+def normal_equations(rendered, alpha, batch, intrinsics, near_plane, *, scene=None, exposure=None):
     """Return H, g, supported pixel count for H delta = -g, or None on low coverage."""
     h, w = alpha.shape
     if min(h, w) < 6:
@@ -42,24 +83,27 @@ def normal_equations(rendered, alpha, batch, intrinsics, near_plane):
     rgb = batch["image"][v, u].to(z.dtype) / 255
     residual = predicted - torch.cat((rgb, observed), dim=1)
 
-    # Hold the sampling lattice fixed. Mask occlusion boundaries instead of
-    # letting foreground/background differences become large pose derivatives.
     valid = (alpha[v, u] > 0.8) & (z > near_plane) & (observed[:, 0] > near_plane)
     valid &= residual[:, 3].abs() < 0.10 + 0.2 * z
-    neighbors = []
-    for i, j in ((v, u - 1), (v, u + 1), (v - 1, u), (v + 1, u)):
-        sample = rendered[i, j]
-        valid &= (alpha[i, j] > 0.8) & ((sample[:, 3] - z).abs() < 0.03 + 0.03 * z)
-        neighbors.append(sample)
-    left, right, top, bottom = neighbors
-    jac = warp_jacobian(
-        u.to(z.dtype),
-        v.to(z.dtype),
-        z.clamp_min(near_plane),
-        (right - left) / 2,
-        (bottom - top) / 2,
-        intrinsics,
-    )
+    if scene is not None:
+        jac, stable = raster_jacobian(scene, predicted, v, u, exposure)
+        valid &= stable
+    else:
+        # The warp assumes all four neighbours lie on the same visible surface.
+        neighbors = []
+        for i, j in ((v, u - 1), (v, u + 1), (v - 1, u), (v + 1, u)):
+            sample = rendered[i, j]
+            valid &= (alpha[i, j] > 0.8) & ((sample[:, 3] - z).abs() < 0.03 + 0.03 * z)
+            neighbors.append(sample)
+        left, right, top, bottom = neighbors
+        jac = warp_jacobian(
+            u.to(z.dtype),
+            v.to(z.dtype),
+            z.clamp_min(near_plane),
+            (right - left) / 2,
+            (bottom - top) / 2,
+            intrinsics,
+        )
     valid &= torch.isfinite(residual).all(1) & torch.isfinite(jac.flatten(1)).all(1)
 
     # Cauchy IRLS, with one shared color budget for the correlated RGB channels.
@@ -80,8 +124,8 @@ def normal_equations(rendered, alpha, batch, intrinsics, near_plane):
 
 
 @torch.no_grad()
-def render_measurement(model, pose, intrinsics, batch, near_plane, exposure):
-    """Render before inserting this frame, with the tracker exposure and optical pose."""
+def render_measurement(model, pose, intrinsics, batch, near_plane, exposure, *, direct=False):
+    """Render before insertion. Direct mode adds twelve CUDA renders per keyframe."""
     from gaussian_splatting_slam.raster_tracking import FrozenMap
     from gaussian_splatting_slam.tracking_loss import apply_exposure
 
@@ -98,4 +142,12 @@ def render_measurement(model, pose, intrinsics, batch, near_plane, exposure):
     )
     rgb, depth, alpha = scene.render(pose.new_zeros(6))
     prediction = torch.cat((apply_exposure(rgb, exposure), depth[..., None]), dim=-1)
-    return normal_equations(prediction, alpha, batch, intrinsics, near_plane)
+    return normal_equations(
+        prediction,
+        alpha,
+        batch,
+        intrinsics,
+        near_plane,
+        scene=scene if direct else None,
+        exposure=exposure,
+    )

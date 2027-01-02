@@ -157,3 +157,134 @@ class GraphCorrectionTests(unittest.TestCase):
         self.assertEqual(self.apply()["graph_refinement_steps"], 1)
         self.assertGreater(self.model.features_dc.mean().item(), 0)
         self.assertIsNone(self.model.means.grad)
+
+        # Both loop endpoints may be CPU history entries in a deferred solve.
+        self.places.experiments.add("loop-ba")
+        for camera in self.places.views:
+            camera.fx, camera.fy = view.fx, view.fy
+            camera.cx, camera.cy = view.cx, view.cy
+            camera.height, camera.width = view.height, view.width
+            historical = {k: v.cpu() for k, v in sample.items() if k in ("image", "depth_image")}
+            historical.update(exposure=torch.zeros(2), landmarks=object())
+            self.mapper.history.append((camera, historical))
+        self.mapper.window.clear()
+        self.deltas[1] = np.eye(4)
+        original = self.mapper._joint_losses
+
+        def checked(view, sample, pose):
+            self.assertNotIn("landmarks", sample)
+            self.assertTrue(all(sample[k].is_cuda for k in ("image", "depth_image", "exposure")))
+            return original(view, sample, pose)
+
+        self.mapper._joint_losses = checked
+        self.places.features = [dict(intrinsics=(120.0, 120.0, 64.0, 48.0))] * 2
+        self.places.experiments.add("multiview-warp")
+        result = self.apply([(0, 1, np.eye(4), 1)])
+        self.assertGreater(result["graph_ba_steps"], 0)
+        self.assertGreater(result["graph_warp_blended"], 0)
+        self.assertIn("landmarks", self.mapper.history[0][1])
+
+    def _loop(self):
+        self.places.experiments.add("loop-ba")
+        self.deltas[1] = np.eye(4)
+        for index, camera in enumerate(self.places.views):
+            camera.fx = camera.fy = torch.tensor(60.0)
+            camera.cx = camera.cy = torch.tensor(48.0)
+            camera.height = camera.width = torch.tensor(96)
+            sample = dict(image=torch.zeros(96, 96, 3), depth_image=torch.full((96, 96, 1), 2.0))
+            self.mapper.history.append((camera, sample))
+        self.mapper.window = [self.mapper.history.pop()]
+        self.tracker.pose[2, 3] = 0.3
+        return [(0, 1, np.eye(4), 1)]
+
+    def _loop_loss(self, goal):
+        def losses(view, sample, pose):
+            z = view.camera_to_worlds[0, 2, 3]
+            if pose is not None:
+                z = z - pose.translation[2] + pose.rotation.sum() * 0
+            return dict(
+                loss=(z - goal).square()
+                + (self.model.means[1, 0] - 1 - goal).square()
+                + self.model.features_dc.square().sum()
+            )
+
+        return losses
+
+    def test_loop_ba_propagates_only_endpoint_and_its_followers(self):
+        loops = self._loop()
+        self.mapper._joint_losses = self._loop_loss(0.1)
+        report = self.apply(loops)
+        self.assertEqual(report["graph_ba_steps"], 2)
+        self.assertEqual(report["graph_ba_keyframe"], 1)
+        self.assertAlmostEqual(report["corrections"][1][2][3], 0.001)
+        np.testing.assert_allclose(self.places.pose(0), np.eye(4))
+        np.testing.assert_allclose(self.places.pose(1), report["corrections"][1])
+        self.assertAlmostEqual(self.tracker.pose[2, 3].item(), 0.301)
+        self.assertAlmostEqual(self.model.means[1, 0].item(), 1.0005, places=6)
+
+    def test_loop_ba_rolls_back_pose_and_map_when_loss_rises(self):
+        loops = self._loop()
+        self.mapper._joint_losses = self._loop_loss(1e-5)
+        report = self.apply(loops)
+        self.assertEqual(report["graph_ba_steps"], 0)
+        self.assertNotIn("graph_ba_keyframe", report)
+        np.testing.assert_allclose(self.places.pose(1), np.eye(4))
+        self.assertEqual(self.model.means[1, 0].item(), 1)
+
+    def test_deferred_loop_before_latest_keeps_tracker_pose(self):
+        loops = self._loop()
+        self.mapper._joint_losses = self._loop_loss(0.1)
+        self.mapper.history.extend(self.mapper.window)
+        self.mapper.window.clear()
+        last = self.places.views[-1]
+        self.places.views.append(SimpleNamespace(camera_to_worlds=last.camera_to_worlds.clone()))
+        self.deltas = np.repeat(np.eye(4)[None], 3, axis=0)
+        report = self.apply(loops)
+        self.assertEqual(report["graph_ba_keyframe"], 1)
+        self.assertAlmostEqual(report["corrections"][1][2][3], 0.001)
+        np.testing.assert_allclose(report["corrections"][2], np.eye(4))
+        self.assertAlmostEqual(self.tracker.pose[2, 3].item(), 0.3)
+
+    def test_loop_ba_disallows_mismatched_geometry(self):
+        loops = self._loop()
+        self.mapper.history[0][1]["depth_image"].fill_(4)
+        self.mapper._joint_losses = self._loop_loss(0.1)
+        report = self.apply(loops)
+        self.assertEqual(report["graph_ba_steps"], 0)
+        np.testing.assert_allclose(self.places.pose(1), np.eye(4))
+
+    def test_depth_scale_is_applied_once_about_camera_centres(self):
+        self.places.graph = SimpleNamespace(scales=np.array([1.0, 1.2]))
+        self.deltas[1] = np.eye(4)
+        self.model.scales = torch.zeros_like(self.model.means)
+        self.places.views[1].camera_to_worlds[0, 0, 3] = 0.5
+        self.mapper.history.append((self.places.views[1], dict(depth_image=torch.ones(1))))
+        state = self.mapper.optimizer.state[self.model.means]
+        state.update(exp_avg=torch.ones(2, 3), exp_avg_sq=torch.ones(2, 3))
+        for factor in (1.2, 1.2, 0.9):
+            self.places.graph.scales[1] = factor
+            self.apply()
+            self.assertAlmostEqual(self.model.means[1, 0].item(), 0.5 * (1 + factor), places=6)
+            self.assertAlmostEqual(self.model.scales[1, 0].exp().item(), factor, places=6)
+            self.assertAlmostEqual(
+                self.mapper.history[0][1]["depth_image"].item(), factor, places=6
+            )
+            self.assertAlmostEqual(state["exp_avg"][1, 0].item(), 1 / factor, places=6)
+            self.assertAlmostEqual(state["exp_avg_sq"][1, 0].item(), 1 / factor**2, places=6)
+
+    def test_warp_blends_only_visible_depth_consistent_points(self):
+        self.places.experiments.add("multiview-warp")
+        self.places.features = [dict(intrinsics=(64.0, 64.0, 48.0, 48.0))] * 2
+        self.mapper.owner.zero_()
+        self.model.means.data.copy_(torch.tensor([[0.0, 0.0, 2.0], [0.0, 0.0, 4.0]]))
+        self.mapper.history.append(
+            (self.places.views[1], dict(depth_image=torch.full((96, 96, 1), 2.0)))
+        )
+        report = self.apply()
+        self.assertEqual(report["graph_warp_blended"], 1)
+        torch.testing.assert_close(
+            self.model.means, torch.tensor([[0.7, 0.0, 2.0], [0.0, 0.0, 4.0]])
+        )
+        torch.testing.assert_close(self.model.quats.norm(dim=1), torch.ones(2))
+        self.assertGreater(self.model.quats[0, 3].item(), 0.0)
+        self.assertEqual(self.model.quats[1, 3].item(), 0.0)

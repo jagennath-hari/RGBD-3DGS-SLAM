@@ -175,6 +175,7 @@ def evaluate(run, dest, data, report, paths, stride, *, stop=lambda: False):
         "revisit",
         "splat_graph",
         "graph_counts",
+        "graph_depth_scales",
         "wheel_odometry",
         "wheel_fusion",
         "wheel_depth",

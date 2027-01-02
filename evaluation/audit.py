@@ -99,7 +99,7 @@ def replay_profile(report):
     return profile
 
 
-def audit_graph_keyframe(row, counts, wheels):
+def audit_graph_keyframe(row, counts, wheels, experiments):
     """Account for the factors actually admitted to iSAM2, including fallback edges."""
     i = row["index"]
     rank = row.get("isam_render_rank")
@@ -110,6 +110,36 @@ def audit_graph_keyframe(row, counts, wheels):
     rejected = row.get("isam_rejected_step", False)
     sigma = row.get("isam_pose_sigma")
     corrected = "corrections" in row
+    extra = row.get("isam_scale_factors", 0)
+    if "graph-scale" in experiments:
+        scale = row.get("isam_scale")
+        uncertainty = row.get("isam_scale_sigma")
+        used = row.get("isam_depth_ratio_used")
+        require(
+            type(used) is bool
+            and (not used or visual)
+            and type(extra) is int
+            and extra == (2 + int(used) if i else 1)
+            and type(scale) in (int, float)
+            and 2 / 3 <= scale <= 1.5
+            and type(uncertainty) in (int, float)
+            and math.isfinite(uncertainty)
+            and uncertainty >= 0,
+            f"Invalid depth scale constraint at {i}",
+        )
+    else:
+        require(
+            not any(key.startswith(("isam_scale", "isam_depth_ratio")) for key in row),
+            f"Unexpected graph scale at {i}",
+        )
+    if "switches" in experiments:
+        switches = row.get("isam_switches", [])
+        require(
+            isinstance(switches, list)
+            and len(switches) == loops
+            and all(type(v) in (int, float) and 0 <= v <= 1 for v in switches),
+            f"Invalid loop switches at {i}",
+        )
     require(
         all(type(v) is bool for v in (wheel, visual, rejected))
         and (not wheel or wheels)
@@ -117,7 +147,7 @@ def audit_graph_keyframe(row, counts, wheels):
         and 0 <= rank <= 6
         and min(loops, rejected_loops) >= 0
         and loops + rejected_loops <= len(row["revisits"])
-        and factors == max(1, wheel + visual) + int(rank > 0) + loops
+        and factors == max(1, wheel + visual) + int(rank > 0) + loops + extra
         and (i or not (wheel or visual or rank or loops or rejected or corrected))
         and (not rejected or not (wheel or visual or rank or loops or corrected))
         and isinstance(sigma, list)
@@ -130,6 +160,16 @@ def audit_graph_keyframe(row, counts, wheels):
         and (not rank or (type(row["isam_render_count"]) is int and row["isam_render_count"] > 0)),
         f"Invalid render support at {i}",
     )
+    audit_refinement(row, corrected, loops, counts["keyframes"] + 1, experiments, i)
+    counts["keyframes"] += 1
+    counts["rendered"] += int(rank > 0)
+    counts["factors"] += factors
+    counts["loops"] += loops
+    counts["corrections"] += int(corrected)
+    counts["refinement_steps"] += row.get("graph_refinement_steps", 0)
+
+
+def audit_refinement(row, corrected, loops, keyframes, experiments, i):
     steps, views = row.get("graph_refinement_steps", 0), row.get("graph_refinement_views", 0)
     require(
         ("graph_refinement_steps" in row) == ("graph_refinement_views" in row) == corrected
@@ -140,12 +180,32 @@ def audit_graph_keyframe(row, counts, wheels):
         and (not steps or views),
         f"Invalid graph refinement at {i}",
     )
-    counts["keyframes"] += 1
-    counts["rendered"] += int(rank > 0)
-    counts["factors"] += factors
-    counts["loops"] += loops
-    counts["corrections"] += int(corrected)
-    counts["refinement_steps"] += steps
+    ba = row.get("graph_ba_steps", 0)
+    target = row.get("graph_ba_keyframe")
+    blended = row.get("graph_warp_blended", 0)
+    require(
+        type(ba) is int
+        and 0 <= ba <= steps
+        and (not ba or (loops and type(target) is int and 0 < target < keyframes))
+        and ("graph_ba_keyframe" in row) == bool(ba)
+        and ("graph_ba_steps" not in row or (corrected and "loop-ba" in experiments))
+        and type(blended) is int
+        and blended >= 0
+        and ("graph_warp_blended" not in row or (corrected and "multiview-warp" in experiments)),
+        f"Invalid post-loop update at {i}",
+    )
+
+
+def apply_deltas(result, owners, deltas, where):
+    require(
+        isinstance(deltas, list)
+        and owners
+        and len(deltas) == owners[-1] + 1
+        and all(rigid(delta) for delta in deltas),
+        f"Invalid corrections at {where}",
+    )
+    for past, owner in zip(result, owners):
+        past["world_from_cv"] = compose(deltas[owner], past["world_from_cv"])
 
 
 def final_rows(rows, report):
@@ -168,6 +228,13 @@ def final_rows(rows, report):
         "Revisits require the RGB-D preset with orb-xfeat",
     )
     graph = report.get("splat_graph", False)
+    experiments = report.get("experiments", ())
+    deferred = "deferred" in experiments
+    require(
+        ("graph_final" in report) == deferred
+        and (not deferred or (graph and isinstance(report["graph_final"], dict))),
+        "Invalid deferred graph output",
+    )
     wheels = report.get("wheel_odometry", False)
     require(
         type(graph) is bool
@@ -264,23 +331,32 @@ def final_rows(rows, report):
             f"Unexpected revisit at {i}",
         )
         if graph and new:
-            audit_graph_keyframe(row, counts, wheels)
+            audit_graph_keyframe(row, counts, wheels, experiments)
         if "corrections" in row:
-            deltas = row["corrections"]
-            # Unlike loop-only optimization, iSAM2 can move cameras from
-            # odometry and frozen RGB-D factors alone.
             require(
-                new
-                and (graph or row.get("revisits"))
-                and isinstance(deltas, list)
-                and len(deltas) == owners[-1] + 1
-                and all(rigid(delta) for delta in deltas),
-                f"Invalid corrections at {i}",
+                new and not deferred and (graph or row.get("revisits")),
+                f"Unexpected corrections at {i}",
             )
-            # Each frame moves with the last keyframe up to it.
-            for past, owner in zip(result, owners):
-                past["world_from_cv"] = compose(deltas[owner], past["world_from_cv"])
+            apply_deltas(result, owners, row["corrections"], i)
             corrections += 1
+    if deferred and report["graph_final"]:
+        final = report["graph_final"]
+        audit_refinement(
+            final, True, counts["loops"], counts["keyframes"], experiments, "finalization"
+        )
+        apply_deltas(result, owners, final.get("corrections"), "finalization")
+        corrections += 1
+        counts["corrections"] += 1
+        counts["refinement_steps"] += final["graph_refinement_steps"]
+    if "graph-scale" in experiments:
+        scales = report.get("graph_depth_scales")
+        require(
+            graph
+            and isinstance(scales, list)
+            and len(scales) == counts["keyframes"]
+            and all(type(v) in (float, int) and 2 / 3 <= v <= 1.5 for v in scales),
+            "Invalid final graph depth scales",
+        )
     if graph:
         recorded = report["graph_counts"]
         require(
