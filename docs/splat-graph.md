@@ -5,9 +5,11 @@ final trajectory error fell from 27.58 to 20.68 cm across 18 RGB-only runs.
 Median surface F1 rose from 40.21% to 44.72%. Both metrics improved on the
 same 7 of 18 sequences. On FR3 Teddy, ATE fell from 33.37 to 9.90 cm while F1 fell from 14.58% to 6.99%.
 
-**Keep the graph optional.** With wheel fusion, mean final ATE improved
+**Keep the graph optional.** In the initial wheel comparison at `768e3b5`, mean final ATE improved
 by 1.20 cm but mean online ATE worsened by 8.16 cm. All four drives lost
 PSNR. Pioneer SLAM3 had the largest regression in both ATE and surface F1.
+The [Pioneer loop comparison](#pioneer-loop-comparison) tests two later
+validation methods with the graph enabled in both runs.
 
 ## How to read the results
 
@@ -184,6 +186,72 @@ The separate four-drive pair test above also exposed a trade-off without
 wheel context. Adding the adaptive depth check raised harmful translation
 rejections from 590 to 602 of 713, but reduced useful reversals kept from
 622 to 562. This is a reason to keep the method optional.
+
+## Pioneer loop comparison
+
+Both configurations use wheel odometry for pose and depth scale, gravity,
+automatic mount tilt and the incremental Gaussian graph. **XFeat** checks
+loop corrections on matches withheld from PnP. **Fusion** adds the depth
+grid and local wheel checks. These names describe the loop decision only.
+
+We ran each pair at stride 1 on RTX A6000 GPU 1 with cached 640 × 480
+FoundationGeo TensorRT predictions, inferred intrinsics, ORB with XFeat
+fallback, up to 60 tracking updates, local BA, exposure and semantics.
+SLAM, SLAM2 and SLAM3 used `142c12c`. The 360 pair reuses the first XFeat
+run at `137da07` and a Fusion run whose mapper source matches `142c12c`.
+Each drive has equal weight. Timing includes a pause on SLAM, so we omit FPS.
+
+We verified matching RGB timestamps for all 8,803 frames per configuration.
+Each scored 8,658 pose matches and 5,564 depth pairs. Each cell below shows
+**XFeat / Fusion**. The table uses one run per configuration and drive.
+
+| Pioneer | Frames | Final ATE cm ↓ | Online ATE cm ↓ | Surface F1 % ↑ | PSNR dB ↑ | Region ID changes % ↓ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 360 | 1,225 | 7.21 / 7.77 | 14.82 / 17.19 | 55.93 / 55.06 | 17.35 / 17.32 | 2.31 / 2.25 |
+| SLAM | 2,921 | 34.25 / 40.34 | 55.47 / 58.19 | 64.57 / 59.86 | 15.03 / 15.98 | 1.50 / 1.60 |
+| SLAM2 | 2,113 | 29.13 / 68.66 | 65.35 / 68.61 | 52.74 / 36.22 | 17.11 / 16.14 | 1.68 / 1.56 |
+| SLAM3 | 2,544 | 62.01 / 55.02 | 61.78 / 54.91 | 60.30 / 49.37 | 14.80 / 14.54 | 1.32 / 1.48 |
+| Mean | | 33.15 / 42.95 | 49.35 / 49.72 | 58.39 / 50.13 | 16.07 / 15.99 | 1.70 / 1.72 |
+
+XFeat had lower final ATE on three drives and higher F1 on all four.
+Mean Chamfer distance was 15.87 / 18.00 cm. The two runs assigned regions
+to 54.38 / 55.10% of final Gaussians on average. On SLAM, Fusion gained
+0.95 dB and assigned more regions (53.23% versus 49.62% of Gaussians).
+The small average differences in PSNR and ID stability need repeated runs.
+
+The runs can propose different loops. On SLAM2 the XFeat run accepted
+large corrections at frames 1,984 and 2,000. The Fusion run had no proposals
+at those frames. Replaying the XFeat graph states through Fusion accepted
+both corrections. The full-run gap cannot be attributed to vetoes alone.
+
+In a separate CPU replay of the 55 XFeat batches from the three SLAM drives,
+we injected the same offsets as in the [360 stress test](#combined-loop-validation).
+Of 5,280 trials, two stopped before the validator. Fusion rejected 545 of 737
+harmful changes, compared with 495 for XFeat. It retained 831 of 1,058 useful
+changes, compared with 944 for XFeat. The remaining 3,483 were small or mixed.
+These trials share graph states and do not estimate live failure rates.
+
+### Fixed baseline for mapping experiments
+
+Use the XFeat configuration below for the next Pioneer map comparisons.
+Keep tracking, loop validation, inferred intrinsics and wheel settings
+fixed. Substitute the matching sequence, wheel file and accelerometer file
+for each drive. The launcher runs FoundationGeo during replay.
+
+```bash
+SPLAT_EXPERIMENTS=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-xfeat \
+  ./run.sh --gpu 1 --headless --no-ros --sequence fr2-pioneer-slam \
+  --motion-prior orb-xfeat --tracking-steps 60 --splat-graph \
+  --wheels wheels.txt --wheel-offset 0.1,-0.04 --wheel-fusion joint \
+  --wheel-depth --wheel-tilt auto \
+  --accelerometer data/rgbd_dataset_freiburg2_pioneer_slam/accelerometer.txt
+```
+
+Compare observed-view PSNR, SSIM and LPIPS together with surface F1 and
+Chamfer distance. Pair the region ID change rate with the fraction of
+final Gaussians assigned a region. The change rate only includes Gaussians
+assigned at both refreshes. Check online and final ATE separately on every
+drive so that loop corrections cannot conceal a tracking regression.
 
 ## Repeat the experiment
 
