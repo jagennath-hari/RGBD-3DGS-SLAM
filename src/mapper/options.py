@@ -102,6 +102,9 @@ def parse_args(argv=None):
             "color-refine",
             "color-ls",
             "selective-sh",
+            "quadratic-sh",
+            "brush-split",
+            "detail-budget",
             "absgrad",
             "ssim-loss",
             "residual-seeds",
@@ -122,12 +125,21 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
-    if experiments & {"color-ls", "selective-sh", "residual-seeds"} and experiments & {
+    if {"brush-split", "structure-split"} <= experiments:
+        parser.error("Select one Gaussian split policy")
+    if {"quadratic-sh", "selective-sh"} <= experiments:
+        parser.error("Select one spherical harmonic order")
+    if experiments & {
+        "color-ls",
+        "selective-sh",
+        "quadratic-sh",
+        "residual-seeds",
+    } and experiments & {
         "ray",
         "dual",
     }:
         parser.error("Color fitting and residual seeding require the standard RGB-D projection")
-    if experiments & {"color-ls", "selective-sh"} and "color-refine" in experiments:
+    if experiments & {"color-ls", "selective-sh", "quadratic-sh"} and "color-refine" in experiments:
         parser.error("Choose either color-refine or least-squares color fitting")
     validation = experiments & GRAPH_VALIDATORS
     if len(validation) > 1:

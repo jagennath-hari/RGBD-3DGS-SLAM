@@ -68,7 +68,7 @@ class ReconstructionOptions(unittest.TestCase):
         for incompatible in ("ray", "dual"):
             with self.subTest(mode=incompatible), self.assertRaises(SystemExit):
                 self.parse(f"residual-seeds,{incompatible}")
-        for solve in ("color-ls", "selective-sh"):
+        for solve in ("color-ls", "selective-sh", "quadratic-sh"):
             args = self.parse(f"{modes},{solve}", backend="sensor")
             self.assertTrue(args.rgbd_preset)
             self.assertEqual(args.tracking_steps, 60)
@@ -77,6 +77,14 @@ class ReconstructionOptions(unittest.TestCase):
             for incompatible in ("ray", "dual", "color-refine"):
                 with self.subTest(mode=incompatible), self.assertRaises(SystemExit):
                     self.parse(f"{solve},{incompatible}")
+
+    def test_detail_experiments_are_independent_of_tracking(self):
+        args = self.parse("brush-split,quadratic-sh,absgrad,detail-budget", "--splat-graph")
+        self.assertEqual(args.tracking_steps, 60)
+        self.assertEqual(args.motion_prior, "orb-xfeat")
+        for pair in ("brush-split,structure-split", "selective-sh,quadratic-sh"):
+            with self.subTest(pair=pair), self.assertRaises(SystemExit):
+                self.parse(pair)
 
     def test_wheel_depth_only_scales_predictions(self):
         wheels = ("--wheels", "wheels.txt")

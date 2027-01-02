@@ -125,3 +125,28 @@ class ColorSolveChecks(unittest.TestCase):
         result = self.solve(True)
         self.assertEqual(result["color_ls_accepted"], 1)
         self.assertEqual(result["sh_updated"], 0)
+
+    @patch.dict(os.environ, SPLAT_EXPERIMENTS="quadratic-sh")
+    def test_second_order_fitting_and_rigid_graph_correction(self):
+        from gaussian_splatting_slam.tracking_raster import mapping_rgb
+        from places import move_map
+
+        for (_, sample), value in zip(self.window, (95, 102, 105, 109)):
+            sample["image"].fill_(value)
+        model = self.model
+        model.quats = model.means.new_tensor([[1, 0, 0, 0]])
+        with patch.object(color_solve, "_project_tiles", return_value=projection([2.0])):
+            result = color_solve.refine(model, self.window, 0.2, quadratic=True)
+        self.assertEqual(result["sh2_updated"], 1)
+        self.assertTrue(model.features_rest[:, 3:8].any())
+        self.assertFalse(model.features_rest[:, 8:].any())
+        center = self.window[-1][0].camera_to_worlds[0, :, 3]
+        direction = F.normalize(model.means - center)
+        coeffs = torch.cat([model.features_dc[:, None], model.features_rest], 1)
+        reference = (spherical_harmonics(2, direction, coeffs) + 0.5).clamp_min(0)
+        torch.testing.assert_close(mapping_rgb(model, center), reference)
+        delta = np.eye(4)[None]
+        delta[0, :3, :3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
+        move_map(model, model.means.new_zeros(1, dtype=torch.long), delta)
+        moved = center.new_tensor(delta[0, :3, :3]) @ center
+        torch.testing.assert_close(mapping_rgb(model, moved), reference)

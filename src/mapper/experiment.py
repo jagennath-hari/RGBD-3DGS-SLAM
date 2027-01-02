@@ -134,6 +134,7 @@ def train(args, run, report, output):
             mapper_class = OwnedMapper
     mapper = mapper_class(
         keyframe_mode=keyframe_mode,
+        max_points=120000 if "detail-budget" in report.get("experiments", ()) else 60000,
         keyframe_steps=extra,
         joint_window=args.joint_window,
         seed_spacing=args.seed_spacing,
@@ -359,6 +360,7 @@ def train(args, run, report, output):
                     "color_ls_attempted",
                     "color_ls_accepted",
                     "sh_updated",
+                    "sh2_updated",
                     "mip_adjusted",
                     "adaptive_pairs",
                 ):

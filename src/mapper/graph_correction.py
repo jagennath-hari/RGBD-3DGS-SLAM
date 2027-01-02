@@ -48,10 +48,10 @@ def validate_correction(places, mapper, deltas, loops):
         features_dc=model.features_dc,
         geometry_logits=getattr(model, "geometry_logits", None),
     )
-    if "selective-sh" in os.getenv("SPLAT_EXPERIMENTS", "").split(",") and hasattr(
-        model, "features_rest"
-    ):
-        trial.features_rest = model.features_rest[:, :3].clone()
+    modes = os.getenv("SPLAT_EXPERIMENTS", "").split(",")
+    if ("selective-sh" in modes or "quadratic-sh" in modes) and hasattr(model, "features_rest"):
+        terms = 8 if "quadratic-sh" in modes else 3
+        trial.features_rest = model.features_rest[:, :terms].clone()
     owner = mapper.owner
     if owner is None:
         owner = model.means.new_zeros(len(model.means), dtype=torch.long)

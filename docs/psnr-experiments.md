@@ -80,3 +80,200 @@ Inspect `evaluation/report.json` under the run directory. The
 `experiment_counts` fields include color attempts and acceptances,
 directional row updates, width adjustments and adaptive view selections.
 A row can be updated multiple times.
+
+## Brush splits and second-order color
+
+The first-person clips on the README use older full-sequence maps. At
+640 × 480 the plant already has blurred leaf boundaries and the globe
+appears in more than one location. Check the raw renders before judging
+the WebP encoder. Our comparison uses the same timestamps in shorter
+sequences to measure local detail separately from long-term retention.
+
+| Option | Method |
+| --- | --- |
+| `brush-split` | Replace each selected parent with two children, including small splats that would otherwise be cloned. |
+| `quadratic-sh` | Fit degree-one and degree-two color coefficients with the depth-gated solver. |
+| `detail-budget` | Raise the map limit from 60,000 to 120,000 Gaussians. The optimizer can use fewer. |
+
+**Splitting.** We adapted the [split rule in Brush](https://github.com/ArthurBrussee/brush/blob/532458cac6414a948b95e4fe388d3ce965b23655/crates/brush-train/src/train.rs#L669-L771)
+to our existing RGB-D candidate selection, maintenance schedule and capacity
+limit. For local widths `s`, compute the per-axis shrink factors
+`q = 1 − (1 − 1/√2) s² / max(s²)`. Give both children widths `s q`
+and offset them in opposite directions by `s √(1 − q²)` in the parent
+coordinate system. This preserves the centroid and variance along each
+parent axis. Off-diagonal covariance can change. Child opacity uses
+`1 − (1 − α)^(1/√2)` clamped to [1/255, 254/255]. The RGB-D mapper
+does not implement Brush's optional screen-extent cap or its separate
+[selection and replacement policy](https://github.com/ArthurBrussee/brush/blob/532458cac6414a948b95e4fe388d3ce965b23655/crates/brush-train/src/train.rs#L526-L621).
+Choose either this split rule or J.
+
+**Direction-dependent color.** Choose M or `quadratic-sh`. The latter
+uses the same three fitting views, visibility and acceptance checks. It
+estimates one regularized direction in the eight-dimensional nonconstant
+SH basis per update. The color coefficients rotate with each graph
+correction, including the second-order component. This changes the
+appearance model. The spatial primitives remain 3D Gaussian ellipsoids.
+The `sh2_updated` counter sums changed rows across accepted updates.
+The saved checkpoint and PLY retain directional appearance.
+
+For example, run the detail configuration on the full Plant sequence.
+
+```bash
+base=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-xfeat
+detail=brush-split,absgrad,ssim-loss,residual-seeds,detail-budget
+SPLAT_EXPERIMENTS="$base,$detail,quadratic-sh" ./run.sh --gpu 1 --headless --no-ros \
+  --sequence fr1-plant --splat-graph
+```
+
+## Comparison protocol
+
+We used GPU 1 on one RTX A6000 with 640 × 480 FoundationGeo TensorRT
+replays, semantic features, seed 42, ORB with XFeat fallback, XFeat loop
+validation and the incremental iSAM2 graph. Each frame has up to 60 pose
+updates. The first frame has 1,050 mapping steps. Subsequent frames use
+one mapping step, or ten for a keyframe. The tests used identical cached
+packets per selection. The demo commands above regenerate the predictions.
+Concurrent GPU sharing and cached inference preclude FPS and peak VRAM
+comparisons. Each cell comes from one run.
+
+Image metrics average all scored raw RGB views after map reload, using
+each run's own final estimated cameras. These are observed views and can
+include training keyframes. PSNR is in dB. Depth MAE uses matched sensor
+depth at estimated cameras. MAE and rigidly aligned trajectory RMSE are
+in centimeters. F1 is a percentage at 10 cm. Assigned is the percentage
+of final Gaussians with a region ID. ID changes measure churn between
+successive assignments. Neither is labeled segmentation accuracy.
+Color counts accepted steps over attempts.
+
+### Object detail at native resolution
+
+Each clip starts a new map, with no frame skipping or wheel input. The
+cached camera intrinsics come from the beginning of the original RGB
+stream. Frame numbers are zero-based and crop bounds exclude the far
+edge. The following measurements use five fixed crops per object. Each
+crop includes surrounding context to capture ghost copies.
+
+| Clip | Inclusive source frames | Crop frames | Horizontal pixels | Vertical pixels |
+| --- | --- | --- | --- | --- |
+| FR1 Plant | 190–310 | 256, 258, 260, 262, 264 | [75, 375) | [120, 466) |
+| FR3 Office | 92–252 | 179, 181, 183, 185, 187 | [0, 330) | [0, 190) |
+
+Crop PSNR averages per-view `−10 log10(mean((RGB − input)²))` on
+unit-range RGB before display encoding. The rest of the image metrics
+cover all 121 or 161 views. The split and SH rows change only one option
+from the baseline. Detail combines the split rule, G, H, I and the
+larger capacity limit with the indicated SH order. The final variant
+also enables the existing conservative `prune` policy.
+
+| Clip | Mode | Crop PSNR ↑ | PSNR ↑ | SSIM ↑ | LPIPS ↓ | MAE ↓ | F1 ↑ | ATE ↓ | Assigned ↑ | Final splats |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plant | base | 20.94 | 20.34 | 0.6564 | 0.3581 | 50.31 | 12.89 | 11.03 | 82.89 | 20,334 |
+| Plant | split | 22.28 | 21.12 | 0.6796 | 0.3220 | 51.24 | 11.91 | 11.00 | 84.70 | 25,775 |
+| Plant | SH1 | 24.08 | 21.38 | 0.6940 | 0.3192 | 51.58 | 12.54 | 10.94 | 84.91 | 24,481 |
+| Plant | SH2 | 23.93 | 21.34 | 0.6937 | 0.3233 | 50.33 | 13.35 | 10.92 | 84.18 | 25,449 |
+| Plant | detail + SH1 | 24.55 | 21.54 | 0.7109 | 0.3013 | 54.56 | 13.19 | 10.95 | 85.04 | 34,824 |
+| Plant | detail + SH2 | 24.29 | 21.66 | 0.7179 | 0.2850 | 53.52 | 11.76 | 10.79 | 86.18 | 35,690 |
+| Plant | detail + SH2 + prune | 23.86 | 22.19 | 0.7266 | 0.2324 | 52.99 | 15.37 | 11.21 | 83.69 | 120,000 |
+| Office | base | 24.34 | 24.31 | 0.8279 | 0.1833 | 36.60 | 33.01 | 9.90 | 89.69 | 34,725 |
+| Office | split | 23.99 | 24.30 | 0.8290 | 0.1741 | 35.63 | 33.11 | 8.72 | 88.45 | 36,896 |
+| Office | SH1 | 25.95 | 25.85 | 0.8411 | 0.1678 | 36.21 | 26.19 | 9.80 | 90.21 | 36,252 |
+| Office | SH2 | 26.27 | 25.66 | 0.8353 | 0.1734 | 36.75 | 29.35 | 9.76 | 89.71 | 35,814 |
+| Office | detail + SH1 | 26.17 | 26.21 | 0.8654 | 0.1378 | 35.77 | 24.90 | 9.36 | 89.84 | 51,843 |
+| Office | detail + SH2 | 25.94 | 26.41 | 0.8666 | 0.1370 | 35.27 | 26.85 | 9.88 | 90.24 | 52,727 |
+| Office | detail + SH2 + prune | 26.22 | 25.55 | 0.8424 | 0.1300 | 36.16 | 28.04 | 9.98 | 92.60 | 120,000 |
+
+**What this tells us.** The split rule alone raised mean plant crop
+PSNR by 1.34 dB and lowered the globe crop by 0.35 dB. Detail + SH1
+gave the strongest plant crop. SH2 alone gave the strongest globe crop.
+Both SH modes include the constant color fit, so comparing either with
+the baseline does not isolate the effect of the angular coefficients.
+The SH1 and SH2 rows compare the harmonic orders directly.
+
+Conservative pruning retained 120,000 Gaussians in each clip and
+produced the lowest LPIPS. On Office its surface F1 fell from 33.01% to
+28.04%. Even the best whole-clip Office PSNR, 26.41 dB with detail +
+SH2, came with a 6.16 percentage point F1 drop. None of these results
+justifies promoting a configuration to the default.
+
+The [older full maps](full-frame.md) loaded at the same cameras gave
+13.20 dB for the plant and 15.77 dB for the globe crops. The local
+baseline already rendered a single globe. The older maps had different
+tracking settings and far more subsequent updates. Their scores are
+context only. These clips cannot establish whether detail will survive
+the rest of a full sequence or a later revisit.
+
+## Cross-sequence comparisons
+
+These runs use the original 60,000-Gaussian limit. FH and FI combine
+two options. All combines G through M, including the F solver within M.
+This uses J for splitting and first-order color. It is a separate
+experiment from the Brush and SH2 comparisons above. Desk uses RGB
+alone. Pioneer uses joint wheel fusion, wheel depth scaling, automatic
+tilt, offset (0.1, −0.04) m and accelerometer input.
+
+The baseline used [155d459](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/155d459)
+with [50783fc](https://github.com/jagennath-hari/SplatSLAM/commit/50783fc).
+F–M were built during development of
+[e5ab981](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/e5ab981)
+and [f2fefe5](https://github.com/jagennath-hari/SplatSLAM/commit/f2fefe5).
+The object runs add the [detail mapper](https://github.com/jagennath-hari/SplatSLAM/commit/3cd59cb)
+to that integration. Some development images report the preceding Git
+revision. We reran affected directional comparisons after correcting
+coefficient rotation and residual rendering. All reported runs passed
+the timestamp audit. Incomplete attempts are excluded.
+
+### FR1 Desk at stride 1
+
+| Mode | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Depth MAE ↓ | F1 ↑ | Online ATE ↓ | Final ATE ↓ | Assigned ↑ | ID changes ↓ | Color |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 18.458 | 0.7090 | 0.3071 | 17.78 | 57.47 | 16.60 | 16.74 | 84.01 | 2.64 | — |
+| F | 20.183 | 0.7037 | 0.3244 | 18.53 | 56.06 | 17.61 | 17.56 | 85.35 | 2.30 | 127/139 |
+| All | 20.329 | 0.7315 | 0.2877 | 18.27 | 55.53 | 16.57 | 16.32 | 84.65 | 2.95 | 123/139 |
+
+613 scored RGB views and 206 matched depth views per run.
+
+### FR1 Desk at stride 8
+
+| Mode | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Depth MAE ↓ | F1 ↑ | Online ATE ↓ | Final ATE ↓ | Assigned ↑ | ID changes ↓ | Color |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 19.257 | 0.7116 | 0.3077 | 18.47 | 69.16 | 16.99 | 16.77 | 80.34 | 3.23 | — |
+| F | 20.736 | 0.7176 | 0.3161 | 18.54 | 68.02 | 16.96 | 16.80 | 77.34 | 3.03 | 55/72 |
+| G | 19.157 | 0.7096 | 0.3079 | 18.35 | 71.06 | 17.11 | 16.75 | 82.63 | 2.33 | — |
+| H | 19.051 | 0.7369 | 0.2794 | 18.62 | 68.93 | 16.30 | 16.20 | 74.86 | 3.41 | — |
+| I | 19.373 | 0.7100 | 0.3008 | 18.01 | 73.71 | 16.69 | 16.22 | 82.36 | 2.82 | — |
+| J | 19.275 | 0.7078 | 0.3095 | 18.44 | 69.27 | 16.81 | 16.66 | 80.72 | 2.95 | — |
+| K | 19.199 | 0.7120 | 0.3026 | 18.12 | 70.07 | 17.01 | 16.77 | 79.41 | 3.13 | — |
+| L | 19.261 | 0.7067 | 0.3073 | 18.53 | 69.86 | 17.25 | 17.00 | 80.81 | 3.56 | — |
+| M | 20.728 | 0.7157 | 0.3165 | 18.60 | 67.83 | 16.85 | 16.65 | 78.37 | 2.70 | 57/72 |
+| FH | 20.819 | 0.7528 | 0.2684 | 18.43 | 67.63 | 16.15 | 16.02 | 72.56 | 3.29 | 59/72 |
+| FI | 20.791 | 0.7185 | 0.3128 | 18.33 | 68.49 | 16.64 | 16.55 | 79.94 | 3.14 | 58/72 |
+| All | 20.617 | 0.7428 | 0.2842 | 18.58 | 69.15 | 16.15 | 16.17 | 78.00 | 2.96 | 59/72 |
+
+77 scored RGB views and 25 matched depth views per run.
+
+### Pioneer 360 at stride 8
+
+| Mode | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Depth MAE ↓ | F1 ↑ | Online ATE ↓ | Final ATE ↓ | Assigned ↑ | ID changes ↓ | Color |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 18.827 | 0.6917 | 0.6060 | 42.08 | 76.27 | 12.22 | 7.41 | 59.77 | 2.40 | — |
+| F | 18.845 | 0.6905 | 0.6066 | 40.80 | 67.35 | 14.67 | 7.93 | 62.12 | 1.45 | 47/60 |
+| G | 18.612 | 0.6880 | 0.6199 | 45.73 | 78.28 | 18.88 | 7.12 | 61.29 | 2.19 | — |
+| H | 18.578 | 0.6929 | 0.5780 | 43.02 | 74.03 | 10.42 | 7.95 | 62.15 | 2.05 | — |
+| I | 18.194 | 0.6749 | 0.6140 | 48.75 | 57.19 | 11.74 | 8.07 | 70.02 | 2.01 | — |
+| J | 18.424 | 0.6836 | 0.6191 | 41.17 | 73.12 | 14.13 | 8.01 | 60.70 | 1.58 | — |
+| K | 18.447 | 0.6854 | 0.6218 | 40.65 | 74.73 | 13.86 | 8.32 | 58.14 | 1.44 | — |
+| L | 18.524 | 0.6876 | 0.6243 | 43.06 | 72.14 | 13.22 | 7.93 | 60.73 | 2.19 | — |
+| M | 18.775 | 0.6903 | 0.6121 | 43.44 | 67.98 | 14.33 | 7.92 | 61.57 | 1.66 | 48/60 |
+| FH | 18.900 | 0.6958 | 0.5739 | 42.35 | 74.45 | 10.86 | 7.71 | 61.73 | 3.06 | 47/61 |
+| FI | 18.958 | 0.6937 | 0.5946 | 44.89 | 79.47 | 12.17 | 8.90 | 72.19 | 1.50 | 48/67 |
+| All | 19.070 | 0.7021 | 0.5602 | 42.26 | 75.50 | 11.59 | 7.60 | 70.45 | 1.48 | 55/70 |
+
+154 scored RGB views and 105 matched depth views per run.
+
+**Decision.** Keep these settings optional. On all 613 Desk frames, All
+raised PSNR by 1.87 dB and reduced final ATE by 0.42 cm, while depth MAE
+increased by 0.49 cm and F1 fell by 1.94 percentage points. At stride 8,
+FH gave the highest Desk PSNR. On Pioneer, All improved PSNR by 0.24 dB
+and reduced ID changes from 2.40% to 1.48%, but lost 0.77 F1 points
+and increased final ATE by 0.19 cm. Single runs cannot establish whether
+the small trajectory differences are reproducible.

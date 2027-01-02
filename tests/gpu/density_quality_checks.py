@@ -1,5 +1,6 @@
 """RGB-D checks for per-pixel detail, insertion and structured splitting."""
 
+import math
 import os
 import unittest
 from types import SimpleNamespace
@@ -12,6 +13,47 @@ from gaussian_splatting_slam.tracking_raster import render_channels
 
 
 class DensityQualityChecks(unittest.TestCase):
+    def test_brush_splits_small_high_gradient_rows_within_capacity(self):
+        # The highest-gradient parent has a 90-degree rotation about Z.
+        scales = torch.tensor([0.01, 0.02, 0.04])
+        model = SimpleNamespace(
+            means=torch.eye(3),
+            quats=torch.tensor([[1.0, 0, 0, 1]]).repeat(3, 1),
+            scales=scales.log().repeat(3, 1),
+            opacities=torch.logit(torch.full((3, 1), 0.75)),
+            geometry_logits=torch.logit(torch.full((3, 1), 0.4)),
+            features_dc=torch.eye(3),
+            features_rest=torch.ones(3, 3, 3),
+        )
+
+        def plan(capacity, brush, transmit=False):
+            control = DensityControl(
+                model.means, True, False, native=True, brush=brush, transmit=transmit
+            )
+            control.stats[:, :2] = torch.tensor([[1, 1], [3, 1], [4, 2]])
+            return control.plan(model, 1, False, capacity, None, None, return_parents=True)
+
+        self.assertEqual(plan(4, False)[2:4], (1, 0))
+        self.assertEqual(plan(3, True)[2:4], (0, 0))
+        for transmit in (False, True):
+            keep, extra, clones, splits, pruned, source = plan(4, True, transmit)
+            self.assertEqual((clones, splits, pruned), (0, 1, 0))
+            self.assertEqual(keep.tolist(), [True, False, True])
+            self.assertEqual(source.tolist(), [1, 1])
+            self.assertEqual(int(keep.sum()) + len(source), 4)
+            for name in ("quats", "features_dc", "features_rest"):
+                torch.testing.assert_close(extra[name], getattr(model, name)[source])
+            p = 1 / math.sqrt(2)
+            widths = 1 - (1 - p) * torch.tensor([1 / 16, 1 / 4, 1])
+            x, y, z = scales * (1 - widths.square()).sqrt()
+            delta = torch.stack((-y, x, z))
+            torch.testing.assert_close(extra["means"][0], model.means[1] - delta)
+            torch.testing.assert_close(extra["means"][1], model.means[1] + delta)
+            torch.testing.assert_close(extra["scales"].exp(), (scales * widths).expand(2, -1))
+            for name, alpha in (("opacities", 0.75), ("geometry_logits", 0.4)):
+                expected = torch.full((2, 1), 1 - (1 - alpha) ** p)
+                torch.testing.assert_close(extra[name].sigmoid(), expected)
+
     def test_opposing_gradients_are_retained_only_for_density(self):
         def render(modes, surface):
             xy = torch.tensor([[1.0, 0.0]], device="cuda", requires_grad=True)
