@@ -63,6 +63,21 @@ class ReconstructionOptions(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.parse("validate-xfeat,validate-fusion", "--splat-graph")
 
+    def test_rgbd_appearance_and_density_modes(self):
+        modes = "absgrad,ssim-loss,residual-seeds,structure-split,mip-floor,adaptive-views"
+        for incompatible in ("ray", "dual"):
+            with self.subTest(mode=incompatible), self.assertRaises(SystemExit):
+                self.parse(f"residual-seeds,{incompatible}")
+        for solve in ("color-ls", "selective-sh"):
+            args = self.parse(f"{modes},{solve}", backend="sensor")
+            self.assertTrue(args.rgbd_preset)
+            self.assertEqual(args.tracking_steps, 60)
+            self.assertEqual(args.mapping_steps, 1)
+            self.assertEqual(args.keyframe_steps, 10)
+            for incompatible in ("ray", "dual", "color-refine"):
+                with self.subTest(mode=incompatible), self.assertRaises(SystemExit):
+                    self.parse(f"{solve},{incompatible}")
+
     def test_wheel_depth_only_scales_predictions(self):
         wheels = ("--wheels", "wheels.txt")
         self.assertTrue(self.parse("", *wheels, "--wheel-depth").wheel_depth)

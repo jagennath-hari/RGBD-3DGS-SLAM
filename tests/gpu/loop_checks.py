@@ -156,6 +156,7 @@ class LoopChecks(unittest.TestCase):
 
     def test_joint_replay_preserves_view_budget(self):
         mapper = object.__new__(OwnedMapper)
+        mapper.replay = None
         sample = dict(image=torch.ones(1), depth_image=torch.ones(1))
         mapper.model = SimpleNamespace(means=torch.zeros(1))
         mapper.window = [(0, sample)]

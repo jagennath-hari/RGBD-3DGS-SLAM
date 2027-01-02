@@ -37,7 +37,13 @@ def deform_keyframe(mapper, places, scale):
     rows = rows[visible]
     factor = factor[visible, None]
     model.means[rows] = center + (model.means[rows] - center) * factor
-    model.scales[rows] += factor.log()
+    log_factor = factor.log()
+    model.scales[rows] += log_factor
+    # Pixel pitch is stored in log metres. Keep its ratio to the splat size
+    # fixed through a depth correction. Unobserved rows remain at +inf.
+    sampling_floor = getattr(mapper, "sampling_floor", None)
+    if sampling_floor is not None:
+        sampling_floor.minimum[rows] += log_factor
     for param in (model.means, model.scales):
         state = mapper.optimizer.state.get(param, {})
         for name in ("exp_avg", "exp_avg_sq"):
@@ -45,6 +51,8 @@ def deform_keyframe(mapper, places, scale):
                 state[name][rows] = 0
     if mapper.density is not None:
         mapper.density.stats[rows, :3] = 0
+        if getattr(mapper.density, "detail", None) is not None:
+            mapper.density.detail[rows] = 0
 
     sample["depth_image"] = (depth * field)[..., None]
     sample.pop("observed", None)

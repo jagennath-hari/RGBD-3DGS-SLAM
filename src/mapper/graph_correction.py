@@ -1,5 +1,6 @@
 """Validate and apply keyframe graph corrections to the live RGB-D reconstruction."""
 
+import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -47,6 +48,10 @@ def validate_correction(places, mapper, deltas, loops):
         features_dc=model.features_dc,
         geometry_logits=getattr(model, "geometry_logits", None),
     )
+    if "selective-sh" in os.getenv("SPLAT_EXPERIMENTS", "").split(",") and hasattr(
+        model, "features_rest"
+    ):
+        trial.features_rest = model.features_rest[:, :3].clone()
     owner = mapper.owner
     if owner is None:
         owner = model.means.new_zeros(len(model.means), dtype=torch.long)

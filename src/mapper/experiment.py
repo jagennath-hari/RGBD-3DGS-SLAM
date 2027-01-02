@@ -355,6 +355,15 @@ def train(args, run, report, output):
                 if "color-refine" in report["experiments"]:
                     for key in ("color_refine_attempted", "color_refine_accepted"):
                         counts[key] += entry.get(key, 0)
+                for key in (
+                    "color_ls_attempted",
+                    "color_ls_accepted",
+                    "sh_updated",
+                    "mip_adjusted",
+                    "adaptive_pairs",
+                ):
+                    if key in entry:
+                        counts[key] += entry[key]
                 counts["refined_frames"] += int(entry.get("depth_refined", False))
                 counts["deformed_rows"] += entry.get("deformed_gaussians", 0)
                 counts["graph_updates"] += int("corrections" in entry)

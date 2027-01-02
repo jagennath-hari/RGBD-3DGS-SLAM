@@ -100,6 +100,14 @@ def parse_args(argv=None):
             "viewcolor",
             "inverse-seeds",
             "color-refine",
+            "color-ls",
+            "selective-sh",
+            "absgrad",
+            "ssim-loss",
+            "residual-seeds",
+            "structure-split",
+            "mip-floor",
+            "adaptive-views",
             "ray",
             "normal",
             "uncertain",
@@ -114,6 +122,13 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
+    if experiments & {"color-ls", "selective-sh", "residual-seeds"} and experiments & {
+        "ray",
+        "dual",
+    }:
+        parser.error("Color fitting and residual seeding require the standard RGB-D projection")
+    if experiments & {"color-ls", "selective-sh"} and "color-refine" in experiments:
+        parser.error("Choose either color-refine or least-squares color fitting")
     validation = experiments & GRAPH_VALIDATORS
     if len(validation) > 1:
         parser.error("Select only one graph validation method")

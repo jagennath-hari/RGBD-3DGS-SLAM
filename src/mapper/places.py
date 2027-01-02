@@ -358,6 +358,14 @@ def move_map(model, owner, deltas):
     matrices = torch.as_tensor(deltas, dtype=model.means.dtype, device=model.means.device)
     own = matrices[owner]
     model.means.copy_(torch.einsum("nij,nj->ni", own[:, :3, :3], model.means) + own[:, :3, 3])
+    if "selective-sh" in os.getenv("SPLAT_EXPERIMENTS", "").split(",") and hasattr(
+        model, "features_rest"
+    ):
+        # Rotate first-order coefficients in gsplat's (-y, z, -x) basis.
+        basis = matrices.new_tensor([[0, -1, 0], [0, 0, 1], [-1, 0, 0]])
+        rotations = basis @ matrices[:, :3, :3] @ basis.T
+        sh = model.features_rest[:, :3]
+        sh.copy_(torch.bmm(rotations[owner], sh))
     turns = Rotation.from_matrix(deltas[:, :3, :3]).as_quat()[:, [3, 0, 1, 2]]
     w, v = torch.as_tensor(turns).to(matrices)[owner].split((1, 3), dim=1)
     qw, qv = model.quats.split((1, 3), dim=1)

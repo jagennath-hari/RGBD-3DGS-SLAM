@@ -1,5 +1,7 @@
 # Online map quality
 
+See also the [RGB-D experiments for observed-view PSNR](psnr-experiments.md).
+
 These five experiments are opt-in. The [XFeat and iSAM2 baseline](splat-graph.md#fixed-baseline-for-mapping-experiments)
 keeps the same camera model, motion prior, loop checks and 60-step tracking
 budget. The estimated poses can still change because the next frame tracks
