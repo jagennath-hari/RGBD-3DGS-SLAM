@@ -168,6 +168,10 @@ class KeyframeGraph:
         params = g.ISAM2Params()
         params.relinearizeSkip = 1
         params.setRelinearizeThreshold(0.01)
+        if "graph-scale" in self.experiments:
+            # The joint scale/pose system can be weakly constrained during
+            # pure rotation. QR avoids squaring its condition number.
+            params.setFactorization("QR")
         self.isam = g.ISAM2(params)
         self.previous = np.empty((0, 4, 4))
         self.deferred_loops = []
@@ -233,27 +237,49 @@ class KeyframeGraph:
 
         # Trial the new factors on a copy of the Bayes tree. A rejected
         # correction must not return on the next iSAM2 relinearization.
-        trial = g.ISAM2(self.isam)
-        trial.update(graph, initial)
         stats["isam_factors"] = graph.size()
+        trial = g.ISAM2(self.isam)
         switches = []
-        if loops:
-            switches = self._loops(trial, k, before if deferred else poses, loops, stats)
-
-        estimate = trial.calculateEstimate()
-        solved = np.array([estimate.atPose3(X(i)).matrix() for i in range(k + 1)])
-        delta = solved @ inverse(before)
-        # Compare displacements at camera centres, not world-frame translation
-        # entries which can be large for a small correction far from the origin.
-        shift = np.max(np.linalg.norm(solved[:, :3, 3] - before[:, :3, 3], axis=1))
-        angle = np.arccos(
-            np.clip((np.trace(delta[:, :3, :3], axis1=1, axis2=2) - 1) / 2, -1, 1)
-        ).max()
-        limit_m, limit_rad = (1.5, 0.45) if stats["isam_loops"] else (0.06, 0.06)
-        rejected = k > 0 and not (shift <= limit_m and angle <= limit_rad)
-        if scale_enabled:
-            logs = np.array([estimate.atDouble(S(i)) for i in range(k + 1)])
-            rejected |= not np.all(np.abs(logs) <= np.log(1.5))
+        try:
+            trial.update(graph, initial)
+            if loops:
+                try:
+                    switches = self._loops(trial, k, before if deferred else poses, loops, stats)
+                except RuntimeError as error:
+                    if "Indeterminant linear system" not in str(error):
+                        raise
+                    # Discard the failed loop trial. The local factors already
+                    # solved successfully, so replay them on a fresh tree.
+                    trial = g.ISAM2(self.isam)
+                    trial.update(graph, initial)
+                    self.accepted_loops = []
+                    stats.update(
+                        isam_singular=True,
+                        isam_rejected_loops=len(loops),
+                        isam_loops=0,
+                        isam_factors=graph.size(),
+                    )
+            estimate = trial.calculateEstimate()
+            solved = np.array([estimate.atPose3(X(i)).matrix() for i in range(k + 1)])
+            delta = solved @ inverse(before)
+            # Check the displacement of each camera centre rather than the
+            # translation component of a rotation about a distant point.
+            shift = np.max(np.linalg.norm(solved[:, :3, 3] - before[:, :3, 3], axis=1))
+            angle = np.arccos(
+                np.clip((np.trace(delta[:, :3, :3], axis1=1, axis2=2) - 1) / 2, -1, 1)
+            ).max()
+            limit_m, limit_rad = (1.5, 0.45) if stats["isam_loops"] else (0.06, 0.06)
+            rejected = k > 0 and not (shift <= limit_m and angle <= limit_rad)
+            if scale_enabled:
+                logs = np.array([estimate.atDouble(S(i)) for i in range(k + 1)])
+                rejected |= not np.all(np.abs(logs) <= np.log(1.5))
+        except RuntimeError as error:
+            # A failed update can leave the trial Bayes tree unusable. Keep
+            # the committed graph and insert only the local tracking step.
+            if not k or "Indeterminant linear system" not in str(error):
+                raise
+            rejected = True
+            stats["isam_singular"] = True
         if rejected:
             self.accepted_loops = []
             fallback = g.NonlinearFactorGraph()

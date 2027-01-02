@@ -5,6 +5,7 @@ import sys
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -249,6 +250,40 @@ class GraphExperimentTests(unittest.TestCase):
         )
         self.assertEqual(stats["isam_loops"], 1)
         np.testing.assert_allclose(delta[-1] @ poses[-1], pose(2.3), atol=1e-6)
+
+    def test_singular_loop_keeps_the_valid_motion_factors(self):
+        graph = KeyframeGraph({"graph-scale", "switches"})
+        graph.update([pose()], None, [], None, False, deferred=True)
+        self.assertEqual(graph.isam.params().getFactorization(), "QR")
+        loop = [0, 1, pose(0.1), 1.0]
+
+        def singular(*_):
+            graph.accepted_loops.append(loop)
+            raise RuntimeError(
+                "Indeterminant linear system detected while working near variable x61"
+            )
+
+        with patch.object(graph, "_loops", side_effect=singular):
+            delta, stats = graph.update(
+                [pose(), pose(0.1)], (pose(0.1), pose(0.1)), [loop], None, False, deferred=True
+            )
+        self.assertTrue(stats["isam_singular"])
+        self.assertTrue(stats["isam_wheel"] and stats["isam_visual"])
+        self.assertEqual(stats["isam_rejected_loops"], 1)
+        self.assertEqual(stats["isam_factors"], 4)
+        self.assertEqual(graph.final_loops(), [])
+        np.testing.assert_allclose(delta[-1], pose(), atol=1e-8)
+        graph.update([pose(), pose(0.1), pose(0.2)], None, [], None, False, deferred=True)
+        with patch.object(graph, "_loops", side_effect=RuntimeError("unrelated")):
+            with self.assertRaisesRegex(RuntimeError, "unrelated"):
+                graph.update(
+                    [pose(), pose(0.1), pose(0.2), pose(0.3)],
+                    None,
+                    [[0, 3, pose(0.3), 1]],
+                    None,
+                    False,
+                    deferred=True,
+                )
 
     def test_final_loop_selection_uses_latest_estimate(self):
         backend = KeyframeGraph({"switches"})
