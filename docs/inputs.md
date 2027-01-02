@@ -217,6 +217,8 @@ replace `--wheel-fusion joint` with `--wheel-fusion graph --wheel-depth`.
 
 #### Incremental Gaussian keyframe graph
 
+See the [full-frame comparison](splat-graph.md) for localization and reconstruction results.
+
 Use `--splat-graph` to add a persistent GTSAM iSAM2 graph to RGB-D tracking.
 It includes revisit detection. With wheels it requires joint fusion.
 For RGB alone, `--revisit` by itself retains the existing batch solver.

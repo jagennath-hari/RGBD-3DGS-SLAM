@@ -18,7 +18,7 @@ and refines recent camera poses together with the map.
 | Build images or run developer checks | [Docker](../docker/README.md) and [tests](../tests/README.md) |
 | Save a PLY, score trajectories or measure image quality | [Export and evaluation](splatslam-evaluation.md) |
 | Choose a motion prior | [ORB, PnP and XFeat](orb-pnp.md) |
-| Correct drift when the camera returns to a place | [Revisited places](revisits.md) |
+| Correct drift when the camera returns to a place | [Revisited places](revisits.md) and [iSAM2 results](splat-graph.md) |
 | Compare all 18 RGB-only sequences and four paired Pioneer runs | [Full-frame TUM benchmark](full-frame.md) |
 | Compare earlier tracking and depth settings | [FoundationGeo replays on TUM](tum-comparison.md) |
 

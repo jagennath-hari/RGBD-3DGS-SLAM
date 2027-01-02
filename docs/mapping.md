@@ -27,6 +27,7 @@ Use the standalone launcher for `--start` and `--frames`.
 | `--raster-overlap` | Off | Use per-Gaussian contributions to decide keyframe overlap and eviction. |
 | `--scheduled-pruning` | Off | Use depth support to protect surfaces during opacity resets and cap scheduled online deletions at 2% per pass. |
 | `--tracking-steps` | 12 | Maximum Adam updates for camera motion per frame after the first. Keyframe profiles default to 60 with `orb-pnp` or `orb-xfeat` and 100 otherwise. |
+| `--splat-graph` | Off | Add [incremental GTSAM corrections](inputs.md#incremental-gaussian-keyframe-graph) using RGB-D rendering, matched poses and optional joint wheel fusion. Includes revisits. |
 | `--revisit` | Off | Recognize places seen before and correct the camera path and the map when they have drifted. Requires the default RGB-D profile and `orb-xfeat`. See [Revisited places](revisits.md). |
 | `--fixed-camera` | Off | Use one FoundationGeo camera for the full sequence. Average predictions from the first five selected RGB frames or all available frames for a shorter replay. |
 | `--intrinsics` | Estimated | Use a known `FX,FY,CX,CY` calibration in pixels for a replay instead of the FoundationGeo camera. Replaces `--fixed-camera`. |
