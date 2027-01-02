@@ -250,6 +250,22 @@ class GraphExperimentTests(unittest.TestCase):
         self.assertEqual(stats["isam_loops"], 1)
         np.testing.assert_allclose(delta[-1] @ poses[-1], pose(2.3), atol=1e-6)
 
+    def test_final_loop_selection_uses_latest_estimate(self):
+        backend = KeyframeGraph({"switches"})
+        backend.update([pose()], None, [], None, False, deferred=True)
+        _, stats = backend.update(
+            [pose(), pose(0.1)], None, [[0, 1, pose(0.1), 1.0]], None, False, deferred=True
+        )
+        self.assertGreater(stats["isam_switches"][0], 0.99)
+        self.assertEqual(len(backend.final_loops()), 1)
+        # Later evidence moves the endpoint, suppressing this initially good edge.
+        graph = g.NonlinearFactorGraph()
+        graph.add(
+            g.PriorFactorPose3(X(1), g.Pose3(pose(0.6)), g.noiseModel.Isotropic.Sigma(6, 1e-4))
+        )
+        backend.isam.update(graph, g.Values())
+        self.assertEqual(backend.final_loops(), [])
+
     def test_adaptive_visual_covariance_respects_render_and_cycle_confidence(self):
         def estimate(experiments, confidence):
             backend = KeyframeGraph(experiments)

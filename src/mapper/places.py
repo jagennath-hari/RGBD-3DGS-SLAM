@@ -110,7 +110,6 @@ class PlaceMemory:
             )
             self.graph = KeyframeGraph(experiments=self.experiments)
             self.pending = None
-            self.accepted = []
             self.experiments.add("confidence")
 
     def update(self, mapper, tracker, view, rgb, depth, entry):
@@ -153,7 +152,6 @@ class PlaceMemory:
                 # The live trajectory and its Gaussian map stay in the local
                 # frame. Never pass a loop correction back into the next seed.
                 self.pending = deltas
-                self.accepted.extend(loops)
                 return stats
             if (
                 deltas is None
@@ -193,7 +191,10 @@ class PlaceMemory:
             if "graph-scale" not in self.experiments or np.allclose(self.graph.scales, 1):
                 return {}
             deltas = np.tile(np.eye(4), (len(self.views), 1, 1))
-        return apply_correction(self, mapper, tracker, deltas, self.accepted)
+        loops = self.graph.final_loops()
+        result = apply_correction(self, mapper, tracker, deltas, loops)
+        result["graph_active_loops"] = len(loops)
+        return result
 
     def observe(self, view, rgb, depth, intrinsics, window, measurements=None, *, mapper=None):
         """Add a keyframe. Return one world correction per keyframe, or None, and the revisits."""

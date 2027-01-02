@@ -240,6 +240,7 @@ class AdjustmentTest(unittest.TestCase):
                 keyframes=2, rendered=0, factors=7, loops=1, corrections=1, refinement_steps=2
             ),
             graph_final=dict(
+                graph_active_loops=1,
                 corrections=[pose(0), pose(0.125)],
                 graph_refinement_steps=2,
                 graph_refinement_views=2,

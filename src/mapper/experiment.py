@@ -416,8 +416,6 @@ def train(args, run, report, output):
         mapping_progress(i, total_frames, entry["gaussians"], start)
     if interrupted:
         print(f"Replay interrupted after {i} frames. Saving map and metrics.", flush=True)
-    if "graph-scale" in mapper.experiments:
-        report["graph_depth_scales"] = places.graph.scales.tolist()
     if deferred:
         final = places.finalize(mapper, tracker)
         report["graph_final"] = final
@@ -431,6 +429,11 @@ def train(args, run, report, output):
             if not entry["keyframe"]:
                 axes = tracker.pose.new_tensor([1, -1, -1, 1])
                 camera.camera_to_worlds[0].copy_(tracker.pose[:3] * axes)
+    if "graph-scale" in mapper.experiments:
+        # A rejected update can leave the newest keyframe at its original
+        # depth. Export only the scale changes actually applied to the map.
+        applied = getattr(places, "applied_scales", [])
+        report["graph_depth_scales"] = list(applied) + [1.0] * (len(places.views) - len(applied))
     if args.semantics and (i != total_frames or deferred):
         mapper.refresh_regions(force=True)
     save_map(mapper, entry, run, tracker.pose.tolist())

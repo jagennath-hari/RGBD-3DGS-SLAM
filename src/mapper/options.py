@@ -142,6 +142,10 @@ def parse_args(argv=None):
         bool(os.getenv("SPLATSLAM_DEPTH_TOPIC")) or os.getenv("DEPTH_BACKEND") == "sensor"
     )
     depth_refinement = experiments & (refinement | {"jointdepth"})
+    if {"landmarks", "graph-scale"} <= experiments and "deferred" not in experiments:
+        parser.error(
+            "Use deferred with graph-scale and landmarks to keep live landmark depths consistent"
+        )
     if "graph-scale" in experiments and (sensor_depth or depth_refinement):
         parser.error("Graph scale requires predicted depth without separate depth refinement")
     if args.wheel_fusion == "joint":

@@ -104,6 +104,9 @@ class ReconstructionOptions(unittest.TestCase):
                 self.parse(modes, "--splat-graph", **source)
         with self.assertRaises(SystemExit):
             self.parse("graph-scale,multiview", "--splat-graph")
+        with self.assertRaises(SystemExit):
+            self.parse("graph-scale,landmarks", "--splat-graph")
+        self.parse("graph-scale,landmarks,deferred", "--splat-graph")
 
     def test_joint_wheel_fusion_requires_compatible_replay(self):
         joint = ("--wheel-fusion", "joint")

@@ -341,8 +341,13 @@ def final_rows(rows, report):
             corrections += 1
     if deferred and report["graph_final"]:
         final = report["graph_final"]
+        active_loops = final.get("graph_active_loops")
+        require(
+            type(active_loops) is int and 0 <= active_loops <= counts["loops"],
+            "Invalid final loop count",
+        )
         audit_refinement(
-            final, True, counts["loops"], counts["keyframes"], experiments, "finalization"
+            final, True, active_loops, counts["keyframes"], experiments, "finalization"
         )
         apply_deltas(result, owners, final.get("corrections"), "finalization")
         corrections += 1

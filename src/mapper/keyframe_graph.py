@@ -170,6 +170,7 @@ class KeyframeGraph:
         params.setRelinearizeThreshold(0.01)
         self.isam = g.ISAM2(params)
         self.previous = np.empty((0, 4, 4))
+        self.deferred_loops = []
         self.accepted_loops = []
 
     def update(
@@ -275,8 +276,14 @@ class KeyframeGraph:
         else:
             self.isam = trial
             for factor, sigma in switches:
-                r = factor.unwhitenedError(estimate) / sigma
-                stats["isam_switches"].append(float(16 / (16 + r @ r)))
+                stats["isam_switches"].append(self._switch(estimate, factor, sigma))
+            if deferred:
+                self.deferred_loops.extend(
+                    zip(
+                        self.accepted_loops,
+                        switches if switched else [None] * len(self.accepted_loops),
+                    )
+                )
         if scale_enabled:
             # A fallback still relinearizes old constraints. Keep the map
             # within the trusted range even if those old estimates drift.
@@ -297,6 +304,20 @@ class KeyframeGraph:
         if rejected or (shift < 1e-5 and angle < 1e-5):
             return None, stats
         return delta, stats
+
+    @staticmethod
+    def _switch(estimate, factor, sigma):
+        r = factor.unwhitenedError(estimate) / sigma
+        return float(16 / (16 + r @ r))
+
+    def final_loops(self):
+        """Recheck old switches after the last relinearization before warping the map."""
+        estimate = self.isam.calculateEstimate()
+        return [
+            edge
+            for edge, pair in self.deferred_loops
+            if pair is None or self._switch(estimate, *pair) >= 0.5
+        ]
 
     def _motion(
         self,
