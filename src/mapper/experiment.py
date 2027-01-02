@@ -352,6 +352,9 @@ def train(args, run, report, output):
                         counts["graph_vetoes"] += int(not check["accepted"])
                 if "pnp-guard" in report["experiments"]:
                     counts["guarded_frames"] += int(entry.get("pnp_weight", 0) > 0)
+                if "color-refine" in report["experiments"]:
+                    for key in ("color_refine_attempted", "color_refine_accepted"):
+                        counts[key] += entry.get(key, 0)
                 counts["refined_frames"] += int(entry.get("depth_refined", False))
                 counts["deformed_rows"] += entry.get("deformed_gaussians", 0)
                 counts["graph_updates"] += int("corrections" in entry)

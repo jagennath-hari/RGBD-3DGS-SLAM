@@ -97,7 +97,26 @@ def associate_centers(means, accepted, pose, intrinsics, depth, labels, memory, 
     rows = torch.where(inside & (groups >= 0) & (obs > 0) & ((z - obs).abs() < 0.03 + 0.06 * obs))[
         0
     ]
-    groups = groups[rows]
+    return pool_associations(rows, groups[rows], memory, proposals)
+
+
+def footprint_winners(accepted, mass, labels, votes):
+    """Select a clear local majority on the same visible surface as the descriptor."""
+    if not labels.shape[1]:
+        empty = mass.new_empty((0,), dtype=torch.long)
+        return empty, empty
+    best, slot = votes.max(dim=1)
+    # Don't let one tiny labeled patch speak for a mostly unlabeled footprint.
+    # Abstain on full histograms, where additional groups may have been dropped.
+    reliable = (
+        accepted & (labels[:, -1] < 0) & (best > 0.60 * votes.sum(dim=1)) & (best >= 0.25 * mass)
+    )
+    rows = torch.where(reliable)[0]
+    return rows, labels[rows, slot[rows]].long()
+
+
+def pool_associations(rows, groups, memory, proposals):
+    """Check local votes against multiview descriptors before assigning IDs."""
     compatible, descriptors = memory.pool(rows, groups, proposals)
     pairs = torch.stack((rows, groups), dim=1).cpu().numpy()[compatible]
     return pairs[:, 0], pairs[:, 1], descriptors

@@ -37,6 +37,22 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertEqual(args.motion_prior, "orb-xfeat")
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
+    def test_mapping_experiments_preserve_tracking_and_require_region_inputs(self):
+        mapping = "inverse-seeds,color-refine,subtiles"
+        self.assertFalse(self.parse(mapping, backend="sensor").semantics)
+        for name in ("footprint-ids", "region-confidence"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                self.parse(name)
+            self.assertTrue(self.parse(name, "--semantics").semantics)
+        args = self.parse(
+            mapping + ",region-tracks,footprint-ids,region-confidence,validate-xfeat",
+            "--semantics",
+            "--splat-graph",
+        )
+        self.assertEqual(args.motion_prior, "orb-xfeat")
+        self.assertEqual(args.tracking_steps, 60)
+        self.assertTrue(args.splat_graph)
+
     def test_correction_validation_requires_the_incremental_graph(self):
         for name in ("validate-graph", "validate-loops", "validate-xfeat", "validate-fusion"):
             with self.assertRaises(SystemExit):

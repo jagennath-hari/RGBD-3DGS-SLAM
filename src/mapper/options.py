@@ -80,27 +80,31 @@ def parse_args(argv=None):
     experiments = set(os.environ.get("SPLAT_EXPERIMENTS", "").split(",")) - {""}
     refinement = {"spatial", "multiview"}
     loop = {"register", "confidence", "overlap", "deform"}
+    regions = {"region-tracks", "footprint-ids", "region-confidence"}
     unknown = (
         experiments
         - refinement
         - loop
+        - regions
         - GRAPH_VALIDATORS
         - {
             "coverage",
             "prune",
             "surface",
             "tiles",
+            "subtiles",
             "stable",
             "normalized",
             "fused",
             "fused-adam",
             "viewcolor",
+            "inverse-seeds",
+            "color-refine",
             "ray",
             "normal",
             "uncertain",
             "landmarks",
             "pnp-guard",
-            "region-tracks",
             "jointdepth",
             "transmit",
             "dual",
@@ -115,8 +119,8 @@ def parse_args(argv=None):
         parser.error("Select only one graph validation method")
     if validation and not args.splat_graph:
         parser.error("Graph validation requires --splat-graph")
-    if "region-tracks" in experiments and not args.semantics:
-        parser.error("Region tracking requires --semantics")
+    if experiments & regions and not args.semantics:
+        parser.error("Region experiments require --semantics")
     if args.motion_prior is None and args.rgbd_preset:
         args.motion_prior = "orb-xfeat"
     elif args.motion_prior == "none":

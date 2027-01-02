@@ -2,9 +2,10 @@
 
 import math
 import unittest
+from types import SimpleNamespace
 
 import torch
-from gaussian_splatting_slam.online import OnlineMapper
+from gaussian_splatting_slam.online import OnlineMapper, keyframe_seeds
 from gaussian_splatting_slam.raster_tracking import FrozenMap
 from gaussian_splatting_slam.tracking_loss import TrackingLoss, apply_exposure
 
@@ -12,6 +13,23 @@ from scene import MapTracker
 
 
 class ExposureChecks(unittest.TestCase):
+    def test_new_keyframe_colors_invert_camera_exposure(self):
+        pose = torch.eye(4, device="cuda")
+        camera = SimpleNamespace(
+            camera_to_worlds=pose[None], fx=pose[0, 0], fy=pose[1, 1], cx=pose[0, 1], cy=pose[1, 0]
+        )
+        # Every pixel has the same color so random seed selection is immaterial.
+        batch = dict(
+            image=torch.full((16, 16, 3), 60, device="cuda", dtype=torch.uint8),
+            depth_image=pose.new_ones(16, 16, 1),
+            exposure=pose.new_tensor([math.log(0.5), 10 / 255]),
+        )
+        _, colors, _ = keyframe_seeds(camera, batch, initial=False, inverse_exposure=True)
+        self.assertEqual(colors.shape, (2, 3))
+        torch.testing.assert_close(colors, torch.full_like(colors, 100))
+        _, legacy, _ = keyframe_seeds(camera, batch, initial=False)
+        torch.testing.assert_close(legacy, torch.full_like(colors, 40))
+
     def test_affine_gradient_and_unclipped_values(self):
         rgb = torch.tensor([0.1, 0.2, 0.9], device="cuda", requires_grad=True)
         coefficients = rgb.new_tensor([math.log(2.0), -0.3], requires_grad=True)
