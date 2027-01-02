@@ -137,6 +137,46 @@ class KeyframeTests(unittest.TestCase):
                 poses = list(delta @ poses)
         np.testing.assert_allclose(np.linalg.det(self.backend.previous[:, :3, :3]), 1, atol=1e-8)
 
+    def test_vetoed_loop_retries_motion_and_never_reappears(self):
+        poses = [pose()]
+        for i in range(1, 5):
+            poses.append(pose(i * 0.1))
+            self.backend.update(poses, None, [], None, False)
+        poses.append(pose(0.5))
+        loop = [0, 5, pose(0.39), 1.0]
+        delta, stats = self.backend.update(
+            poses,
+            (pose(0.11), None),
+            [loop],
+            None,
+            False,
+            validate=lambda d, edges: dict(accepted=not edges),
+        )
+        self.assertEqual([c["loops"] for c in stats["isam_validation"]], [1, 0])
+        self.assertEqual(stats["isam_loops"], 0)
+        self.assertTrue(stats["isam_wheel"])
+        self.assertEqual(self.backend.accepted_loops, [])
+        self.assertEqual(self.backend.isam.getFactorsUnsafe().size(), 6)
+        self.assertAlmostEqual(delta[-1, 0, 3], 0.01, places=5)
+        poses = list(delta @ poses)
+        self.backend.update(poses + [pose(0.61)], None, [], None, False)
+        np.testing.assert_allclose(self.backend.previous[-1], pose(0.61), atol=1e-6)
+
+    def test_validation_failure_keeps_only_the_tracked_step(self):
+        delta, stats = self.backend.update(
+            [pose(), pose(0.1)],
+            (pose(0.12), None),
+            [],
+            None,
+            False,
+            validate=lambda d, edges: dict(accepted=False),
+        )
+        self.assertIsNone(delta)
+        self.assertTrue(stats["isam_rejected_step"])
+        self.assertFalse(stats["isam_wheel"])
+        self.assertEqual(len(stats["isam_validation"]), 1)
+        np.testing.assert_allclose(self.backend.previous[-1], pose(0.1), atol=1e-7)
+
     def test_large_update_rolls_back_to_a_connected_chain(self):
         delta, stats = self.backend.update([pose(), pose(0.1)], (pose(0.3), None), [], None, False)
         self.assertIsNone(delta)

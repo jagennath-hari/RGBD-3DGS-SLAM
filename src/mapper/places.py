@@ -1,6 +1,7 @@
 """Recognize places seen before and move the keyframes and the map to agree with them."""
 
 import os
+from functools import partial
 
 import numpy as np
 import torch
@@ -90,7 +91,7 @@ class PlaceMemory:
         self.odometry = []
         self.revisits = []
         self.uncertain = False
-        self.experiments = {"register", "confidence", "overlap"} & set(
+        self.experiments = {"register", "confidence", "overlap", "validate-graph"} & set(
             os.getenv("SPLAT_EXPERIMENTS", "").split(",")
         )
 
@@ -120,15 +121,19 @@ class PlaceMemory:
             view, rgb, depth, entry["intrinsics"], mapper.window, measurements, mapper=mapper
         )
         if self.graph is not None:
-            from graph_correction import apply_correction
+            from graph_correction import apply_correction, validate_correction
 
             wheel = tracker.joint.keyframe_measurement() if tracker.joint is not None else None
+            validate = None
+            if "validate-graph" in self.experiments:
+                validate = partial(validate_correction, self, mapper)
             deltas, stats = self.graph.update(
                 self.graph_poses,
                 (wheel, self.visual_step),
                 self.revisits[before:],
                 mapper.render_factor,
                 uncertain,
+                validate=validate,
             )
             stats["revisits"] = revisits
             if deltas is not None:

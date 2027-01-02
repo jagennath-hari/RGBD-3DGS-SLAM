@@ -1,10 +1,89 @@
-"""Apply keyframe graph corrections to the live RGB-D reconstruction."""
+"""Validate and apply keyframe graph corrections to the live RGB-D reconstruction."""
+
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
 from places import move_map
+
+
+def _validation_errors(original, proposed, sample, near_plane):
+    """Compare identical pixels. Losing a previously covered surface costs maximum error."""
+    from gaussian_splatting_slam.tracking_loss import apply_exposure
+
+    image, opacity = original
+    depth = sample["depth_image"][..., 0].to(image.device)
+    rgb = sample["image"].to(image.device) / 255
+    valid = (opacity >= 0.8) & torch.isfinite(depth) & (depth > near_plane)
+    count = valid.sum()
+
+    def score(packed, alpha):
+        color = apply_exposure(packed[..., :3], sample.get("exposure"))
+        z = packed[..., 3] / alpha.clamp_min(1e-6)
+        photo = (color - rgb).abs().mean(-1) / 0.08
+        geometry = (z - depth).abs() / (0.02 + 0.04 * depth)
+        cost = photo.clamp_max(3) + geometry.clamp_max(3)
+        cost = torch.where(alpha >= 0.5, cost, 6.0)
+        finite = torch.isfinite(alpha).all() & torch.isfinite(packed).all()
+        mean = torch.where(valid, cost, 0).sum() / count.clamp_min(1)
+        return torch.where(finite, mean, float("inf"))
+
+    return torch.stack((count / valid.numel(), score(*original), score(*proposed)))
+
+
+@torch.no_grad()
+def validate_correction(places, mapper, deltas, loops):
+    """Render trial geometry without touching live parameters, camera poses or Adam state."""
+    from gaussian_splatting_slam.joint_raster import render_joint
+
+    model = mapper.model
+    trial = SimpleNamespace(
+        means=model.means.clone(),
+        quats=model.quats.clone(),
+        scales=model.scales,
+        opacities=model.opacities,
+        features_dc=model.features_dc,
+        geometry_logits=getattr(model, "geometry_logits", None),
+    )
+    owner = mapper.owner
+    if owner is None:
+        owner = model.means.new_zeros(len(model.means), dtype=torch.long)
+    move_map(trial, owner, deltas)
+
+    # Always check the newest keyframe, its predecessor and each distinct loop anchor.
+    last = len(places.views) - 1
+    indices = {last, last - 1, *(edge[0] for edge in loops)}
+    samples = {id(v): s for group in (mapper.window, mapper.history) for v, s in group}
+    errors = []
+    for i in sorted(indices):
+        view = places.views[i]
+        sample = samples.get(id(view))
+        if sample is None:
+            return dict(accepted=False, reason="support")
+        camera = view.camera_to_worlds
+        delta = camera.new_tensor(deltas[i])
+        moved = SimpleNamespace(**vars(view))
+        moved.camera_to_worlds = delta[:3, :3] @ camera
+        moved.camera_to_worlds[..., 3] += delta[:3, 3]
+        original = render_joint(model, view, None, mapper.near_plane, packed=True)
+        proposed = render_joint(trial, moved, None, mapper.near_plane, packed=True)
+        errors.append(_validation_errors(original, proposed, sample, mapper.near_plane))
+    support, before, after = torch.stack(errors).cpu().numpy().T
+    if not np.isfinite([support, before, after]).all() or min(support) < 0.05:
+        return dict(accepted=False, reason="support")
+    # Allow raster noise and small tradeoffs between views, but no large local regression.
+    accepted = after.mean() <= 1.01 * before.mean() + 0.005 and np.all(
+        after <= 1.05 * before + 0.005
+    )
+    return dict(
+        accepted=bool(accepted),
+        reason="pass" if accepted else "residual",
+        views=len(errors),
+        before=float(before.mean()),
+        after=float(after.mean()),
+    )
 
 
 def _transport_moments(mapper, deltas):

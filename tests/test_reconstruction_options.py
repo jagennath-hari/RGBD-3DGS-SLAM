@@ -37,6 +37,11 @@ class ReconstructionOptions(unittest.TestCase):
         self.assertEqual(args.motion_prior, "orb-xfeat")
         self.assertFalse(self.parse("normalized", backend="sensor").revisit)
 
+    def test_correction_validation_requires_the_incremental_graph(self):
+        with self.assertRaises(SystemExit):
+            self.parse("validate-graph", "--revisit")
+        self.assertTrue(self.parse("validate-graph", "--splat-graph").splat_graph)
+
     def test_wheel_depth_only_scales_predictions(self):
         wheels = ("--wheels", "wheels.txt")
         self.assertTrue(self.parse("", *wheels, "--wheel-depth").wheel_depth)

@@ -98,6 +98,7 @@ def parse_args(argv=None):
             "landmarks",
             "pnp-guard",
             "region-tracks",
+            "validate-graph",
             "jointdepth",
             "transmit",
             "dual",
@@ -107,6 +108,8 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
+    if "validate-graph" in experiments and not args.splat_graph:
+        parser.error("Graph validation requires --splat-graph")
     if "region-tracks" in experiments and not args.semantics:
         parser.error("Region tracking requires --semantics")
     if args.motion_prior is None and args.rgbd_preset:

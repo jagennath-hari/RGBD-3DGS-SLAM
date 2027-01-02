@@ -95,7 +95,7 @@ class KeyframeGraph:
         self.previous = np.empty((0, 4, 4))
         self.accepted_loops = []
 
-    def update(self, poses, measurements, loops, render, uncertain):
+    def update(self, poses, measurements, loops, render, uncertain, *, validate=None):
         self.accepted_loops = []
         poses = np.asarray(poses, dtype=float)
         k = len(self.previous)
@@ -146,20 +146,19 @@ class KeyframeGraph:
         trial = g.ISAM2(self.isam)
         trial.update(graph, initial)
         stats["isam_factors"] = graph.size()
+        motion_only = None
         if loops:
+            if validate is not None:
+                motion_only = g.ISAM2(trial)
             self._loops(trial, k, poses, loops, stats)
 
-        estimate = trial.calculateEstimate()
-        solved = np.array([estimate.atPose3(X(i)).matrix() for i in range(k + 1)])
-        delta = solved @ inverse(before)
-        # Compare displacements at camera centres, not world-frame translation
-        # entries which can be large for a small correction far from the origin.
-        shift = np.max(np.linalg.norm(solved[:, :3, 3] - before[:, :3, 3], axis=1))
-        angle = np.arccos(
-            np.clip((np.trace(delta[:, :3, :3], axis1=1, axis2=2) - 1) / 2, -1, 1)
-        ).max()
-        limit_m, limit_rad = (1.5, 0.45) if stats["isam_loops"] else (0.06, 0.06)
-        rejected = k > 0 and not (shift <= limit_m and angle <= limit_rad)
+        solved, delta, rejected = self._proposal(trial, before, stats, validate)
+        if rejected and motion_only is not None and self.accepted_loops:
+            # Retest the original sensor update without any of the trial loop factors.
+            trial = motion_only
+            self.accepted_loops = []
+            stats.update(isam_rejected_loops=len(loops), isam_loops=0, isam_factors=graph.size())
+            solved, delta, rejected = self._proposal(trial, before, stats, validate)
         if rejected:
             self.accepted_loops = []
             fallback = g.NonlinearFactorGraph()
@@ -182,9 +181,30 @@ class KeyframeGraph:
         covariance = self.isam.marginalCovariance(X(k))
         stats["isam_pose_sigma"] = np.sqrt(np.maximum(0.0, np.diag(covariance))).tolist()
         self.previous = solved
-        if rejected or (shift < 1e-5 and angle < 1e-5):
+        if rejected:
             return None, stats
         return delta, stats
+
+    def _proposal(self, trial, before, stats, validate):
+        estimate = trial.calculateEstimate()
+        solved = np.array([estimate.atPose3(X(i)).matrix() for i in range(len(before))])
+        delta = solved @ inverse(before)
+        # Test displacement at camera centres, independent of the choice of origin.
+        shift = np.max(np.linalg.norm(solved[:, :3, 3] - before[:, :3, 3], axis=1))
+        angle = np.arccos(
+            np.clip((np.trace(delta[:, :3, :3], axis1=1, axis2=2) - 1) / 2, -1, 1)
+        ).max()
+        if shift < 1e-5 and angle < 1e-5:
+            return solved, None, False
+        limit_m, limit_rad = (1.5, 0.45) if stats["isam_loops"] else (0.06, 0.06)
+        if not (shift <= limit_m and angle <= limit_rad):
+            return solved, None, True
+        if validate is not None:
+            check = validate(delta, self.accepted_loops)
+            stats.setdefault("isam_validation", []).append(dict(check, loops=stats["isam_loops"]))
+            if not check["accepted"]:
+                return solved, None, True
+        return solved, delta, False
 
     def _loops(self, trial, k, poses, loops, stats):
         """Check only new, geometrically verified links against pose uncertainty."""

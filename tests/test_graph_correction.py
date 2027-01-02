@@ -14,7 +14,7 @@ HAS_MAPPER = find_spec("gaussian_splatting_slam") is not None
 if HAS_MAPPER:
     import torch
 
-    from graph_correction import apply_correction
+    from graph_correction import _validation_errors, apply_correction, validate_correction
     from places import PlaceMemory
 
 
@@ -54,6 +54,14 @@ class GraphCorrectionTests(unittest.TestCase):
 
     def apply(self, loops=()):
         return apply_correction(self.places, self.mapper, self.tracker, self.deltas, loops)
+
+    def test_disappearing_pixels_cannot_reduce_validation_loss(self):
+        image = torch.zeros(4, 4, 4)
+        image[..., 3] = 1
+        opacity = torch.ones(4, 4)
+        sample = dict(image=image[..., :3], depth_image=image[..., 3:])
+        result = _validation_errors((image, opacity), (image, opacity * 0), sample, 0.2)
+        torch.testing.assert_close(result, torch.tensor([1.0, 0.0, 6.0]))
 
     def test_owned_map_cameras_moments_and_local_frame(self):
         state = self.mapper.optimizer.state
@@ -152,6 +160,22 @@ class GraphCorrectionTests(unittest.TestCase):
         self.mapper.experiments = set()
         self.mapper.normalize_depth = True
         self.mapper._joint_losses = OnlineMapper._joint_losses.__get__(self.mapper)
+        first = self.places.views[0]
+        for key in ("fx", "fy", "cx", "cy", "height", "width"):
+            setattr(first, key, getattr(view, key))
+        self.mapper.history.append((first, sample))
+        originals = [p.clone() for p in (self.model.means, self.model.quats, view.camera_to_worlds)]
+
+        def validate(d):
+            return validate_correction(self.places, self.mapper, d, [])
+
+        self.assertFalse(validate(self.deltas)["accepted"])
+        self.assertTrue(validate(np.stack([np.eye(4)] * 2))["accepted"])
+        for value, old in zip(
+            (self.model.means, self.model.quats, view.camera_to_worlds), originals
+        ):
+            torch.testing.assert_close(value, old, rtol=0, atol=0)
+        self.mapper.history.clear()
         self.deltas[1] = np.eye(4)
         self.deltas[1, 0, 3] = 0.001
         self.assertEqual(self.apply()["graph_refinement_steps"], 1)
