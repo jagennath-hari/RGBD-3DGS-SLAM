@@ -31,6 +31,17 @@ class ReconstructionOptions(unittest.TestCase):
                 ]
             )
 
+    def test_mapper_seed(self):
+        with patch.dict(os.environ, clear=True), redirect_stderr(io.StringIO()):
+            self.assertEqual(parse_args([]).seed, 42)
+            for seed in (0, 41, 43, 2**32 - 1):
+                os.environ["SPLAT_SEED"] = str(seed)
+                self.assertEqual(parse_args([]).seed, seed)
+            for invalid in ("", "-1", "42.0", "seed", str(2**32)):
+                os.environ["SPLAT_SEED"] = invalid
+                with self.subTest(seed=invalid), self.assertRaises(SystemExit):
+                    parse_args([])
+
     def test_combination_keeps_tracking_budget(self):
         args = self.parse("spatial,fused,register,confidence,overlap,deform", "--revisit")
         self.assertEqual(args.tracking_steps, 60)
@@ -77,6 +88,16 @@ class ReconstructionOptions(unittest.TestCase):
             for incompatible in ("ray", "dual", "color-refine"):
                 with self.subTest(mode=incompatible), self.assertRaises(SystemExit):
                     self.parse(f"{solve},{incompatible}")
+
+    def test_online_detail_retains_tracking_and_rejects_ambiguous_color_models(self):
+        modes = (
+            "persistent-stats,reserve-growth,protect-children,frequency-split,"
+            "contrast-children,adaptive-sh,spatial-texture,brush-split"
+        )
+        self.assertEqual(self.parse(modes).tracking_steps, 60)
+        for other in ("selective-sh", "quadratic-sh", "color-refine", "dual", "ray"):
+            with self.subTest(other=other), self.assertRaises(SystemExit):
+                self.parse(f"{modes},{other}")
 
     def test_detail_experiments_are_independent_of_tracking(self):
         args = self.parse("brush-split,quadratic-sh,absgrad,detail-budget", "--splat-graph")

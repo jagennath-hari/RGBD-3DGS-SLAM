@@ -277,3 +277,115 @@ FH gave the highest Desk PSNR. On Pioneer, All improved PSNR by 0.24 dB
 and reduced ID changes from 2.40% to 1.48%, but lost 0.77 F1 points
 and increased final ATE by 0.19 cm. Single runs cannot establish whether
 the small trajectory differences are reproducible.
+
+## Online detail and adaptive appearance
+
+These experiments use [SplatSLAM 8d63b7d](https://github.com/jagennath-hari/SplatSLAM/commit/8d63b7dd5368fab1bef889b0611bafae2469c018).
+In the previous detail + SH2 test, 84% of Plant splits and 86% of Office
+splits happened on frame zero. The first subsequent maintenance pass
+removed 67.7% and 54.9% of the respective maps. Those totals describe
+turnover. They cannot identify which children survived.
+
+| Add to `SPLAT_EXPERIMENTS` | Behavior |
+| --- | --- |
+| `persistent-stats` | Clear bootstrap statistics on the first subsequent keyframe. Preserve surviving rows across insertions until the next density update. |
+| `reserve-growth` | Limit first-frame growth to one third of capacity, keeping existing seeds. Later views can use the full budget. |
+| `protect-children` | Protect split children from opacity pruning with one net depth agreement in their first 150 steps and two later. Only visible input keyframes count. Conflicts, opacity below 0.05 or size over 0.6 m disqualify them. Capacity eviction still applies. |
+| `frequency-split` | A CUDA stencil measures missing RGB contrast at one and two pixels. Rank visible splats using depth-gated contributions and the second strongest vote among up to four distinct recent keyframes. |
+| `contrast-children` | Initialize opposing colors from exposure-corrected samples at both projected child centers. Require consistent contrast and depth in at least two keyframes. |
+| `spatial-texture` | Fit affine RGB slopes over a 3 × 3 stencil and bake them into child colors. Accepted fits override direct contrast estimates. Both preserve the pair's mean color. |
+| `adaptive-sh` | Attempt a depth-gated color update each mapped frame once three keyframes exist. Use up to five fit cameras and reserve the penultimate camera for validation. Allow degrees one, two and three at 3, 4 and 5 supported views with angular spans of at least 3°, 6° and 12°. |
+
+The directional update uses centered basis gradients with a bounded step.
+Acceptance requires reduced raw and depth-supported image error on both
+the newest and withheld keyframes. Graph corrections rotate all three bands.
+The free-orbit point preview displays constant color. The saved map and
+scored renders include directional coefficients. Texture baking adds no
+atlas or extra renderer requirement. Report counters count updates, so
+two methods may update the same pair.
+
+The design draws on [Brush's refinement statistics](https://github.com/ArthurBrussee/brush/blob/532458cac6414a948b95e4fe388d3ce965b23655/crates/brush-train/src/stats.rs#L39-L50),
+[Improved-GS](https://arxiv.org/abs/2508.12313),
+[CAFe-GS](https://github.com/InterDigitalInc/CAFe-GS) and
+[Content-Aware Texturing](https://arxiv.org/abs/2512.02621).
+We use the existing RGB-D rasterizer. The frequency score uses local
+contrast differences with occlusion and depth checks. The spatial model
+only exists at split time.
+
+### Running the comparison
+
+Use the same base and seed for each pair. The example uses all frames of
+FR1 Plant. The object measurements below use the shorter selections defined
+in [Object detail](#object-detail-at-native-resolution).
+
+```bash
+base=viewcolor,landmarks,transmit,pnp-guard,region-tracks,validate-xfeat
+detail=brush-split,absgrad,ssim-loss,residual-seeds,detail-budget
+growth=persistent-stats,reserve-growth,protect-children
+multiview=$base,$detail,$growth,adaptive-sh,frequency-split,contrast-children,spatial-texture
+SPLAT_SEED=42 SPLAT_EXPERIMENTS="$base" ./run.sh --gpu 1 --headless --no-ros \
+    --sequence fr1-plant --splat-graph
+SPLAT_SEED=42 SPLAT_EXPERIMENTS="$multiview" ./run.sh --gpu 1 --headless --no-ros \
+    --sequence fr1-plant --splat-graph
+```
+
+For conservative pruning, append `,prune` to the multiview list. Use
+`adaptive-sh`, `quadratic-sh` or `selective-sh` individually. Frequency
+and child color options require standard projection, as does color fitting.
+
+### Object comparison
+
+We used the same cached packets, GPU 1 (RTX A6000), 640 × 480 RGB,
+seed 42, depth weight 0.1, semantic regions, XFeat loop checks, iSAM2
+and 60 tracking updates as above. These are single runs from development
+builds. Their recorded revisions may precede the edits. We checked the
+input hashes, timestamps, frame counts and per-experiment counters.
+The baseline has 60k slots. The detail comparisons have 120k. Growth
+adds the first three options to Detail SH2. Growth adaptive replaces
+SH2 with adaptive fitting. Multiview also enables frequency selection,
+child contrast and spatial texture.
+
+Reject a setting if final ATE rises by more than 2 cm on any tested
+sequence relative to the matched baseline. Deltas use unrounded values.
+F1 and ID changes are percentages. Depth MAE, final ATE and its change
+are in cm. Crop and whole-image PSNR are in dB.
+
+| Sequence | Mode | PSNR ↑ | Crop ↑ | SSIM ↑ | LPIPS ↓ | Depth MAE ↓ | F1 ↑ | ATE ↓ | Δ ATE | ID changes ↓ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| fr1-plant | Base | 20.34 | 20.94 | 0.6564 | 0.3581 | 50.31 | 12.89 | 11.03 | +0.00 | 3.61 |
+| fr1-plant | Detail SH2 | 21.66 | 24.29 | 0.7179 | 0.2850 | 53.52 | 11.76 | 10.79 | -0.24 | 2.29 |
+| fr1-plant | Growth SH2 | 21.88 | 24.89 | 0.7227 | 0.2639 | 52.84 | 11.82 | 11.00 | -0.03 | 2.12 |
+| fr1-plant | Growth adaptive | 22.08 | 25.29 | 0.7256 | 0.2644 | 52.47 | 11.76 | 10.95 | -0.08 | 2.21 |
+| fr1-plant | Multiview | 21.85 | 25.11 | 0.7186 | 0.2803 | 54.47 | 11.11 | 11.05 | +0.03 | 2.29 |
+| fr1-plant | Multiview + prune | 22.48 | 24.46 | 0.7337 | 0.2291 | 51.14 | 15.15 | 11.23 | +0.20 | 2.26 |
+| fr3-office | Base | 24.31 | 24.34 | 0.8279 | 0.1833 | 36.60 | 33.01 | 9.90 | +0.00 | 4.50 |
+| fr3-office | Detail SH2 | 26.41 | 25.94 | 0.8666 | 0.1370 | 35.27 | 26.85 | 9.88 | -0.01 | 3.47 |
+| fr3-office | Growth SH2 | 25.35 | 24.74 | 0.8400 | 0.1363 | 37.08 | 31.68 | 9.43 | -0.47 | 3.13 |
+| fr3-office | Growth adaptive | 25.82 | 25.09 | 0.8468 | 0.1325 | 36.21 | 28.60 | 10.20 | +0.31 | 2.18 |
+| fr3-office | Multiview | 25.95 | 26.20 | 0.8490 | 0.1351 | 37.92 | 30.31 | 10.71 | +0.82 | 2.61 |
+| fr3-office | Multiview + prune | 27.00 | 27.61 | 0.8704 | 0.1231 | 37.56 | 26.93 | 10.51 | +0.62 | 2.48 |
+
+Both clips met the trajectory tolerance in all these runs. Conservative
+pruning gave the best whole-image PSNR. It also improved Plant F1 by
+2.26 points, while Office F1 fell by 6.08 points. The highest plant crop
+score came from Growth adaptive. For the globe it came from Multiview +
+prune. The extra coverage can blur fine details in one scene and retain
+them in another.
+
+As a separate check, we scored the strongest 10% of input edges by
+Sobel gradient magnitude on luma in the five saved 8-bit RGB crops,
+excluding the outer pixel border. Mean PSNR on those pixels rose from
+15.81 to 19.14 dB for Plant with Multiview, or to 17.94 dB with the
+additional pruning option. Office increased from 19.33 to 19.59 or
+21.21 dB respectively. These masks also include background edges and
+are sensitive to camera alignment.
+
+### Wider validation
+
+At stride 8, Multiview raised FR1 Desk PSNR from 19.26 to 21.18 dB
+and lowered final ATE from 16.77 to 16.35 cm across 77 frames. Surface
+F1 moved from 69.16% to 67.91%. On 154 wheel-assisted Pioneer 360 frames,
+PSNR rose from 18.83 to 19.26 dB, final ATE rose from 7.41 to 7.67 cm
+and F1 moved from 76.27% to 79.72%. The earlier [Pioneer repeats](map-quality.md#replay-results)
+show substantial variation. Keep these options experimental until repeated
+runs establish that the gains hold.

@@ -359,16 +359,22 @@ def move_map(model, owner, deltas):
     own = matrices[owner]
     model.means.copy_(torch.einsum("nij,nj->ni", own[:, :3, :3], model.means) + own[:, :3, 3])
     modes = os.getenv("SPLAT_EXPERIMENTS", "").split(",")
-    if ("selective-sh" in modes or "quadratic-sh" in modes) and hasattr(model, "features_rest"):
+    if {"selective-sh", "quadratic-sh", "adaptive-sh"}.intersection(modes) and hasattr(
+        model, "features_rest"
+    ):
         # Rotate first-order coefficients in gsplat's (-y, z, -x) basis.
         basis = matrices.new_tensor([[0, -1, 0], [0, 0, 1], [-1, 0, 0]])
         rotations = basis @ matrices[:, :3, :3] @ basis.T
         sh = model.features_rest[:, :3]
         sh.copy_(torch.bmm(rotations[owner], sh))
-        if "quadratic-sh" in modes:
+        if "quadratic-sh" in modes or "adaptive-sh" in modes:
             from gaussian_splatting_slam.sh2 import rotate2_
 
             rotate2_(model.features_rest[:, 3:8], matrices[:, :3, :3], owner)
+        if "adaptive-sh" in modes:
+            from gaussian_splatting_slam.sh3 import rotate3_
+
+            rotate3_(model.features_rest[:, 8:15], matrices[:, :3, :3], owner)
     turns = Rotation.from_matrix(deltas[:, :3, :3]).as_quat()[:, [3, 0, 1, 2]]
     w, v = torch.as_tensor(turns).to(matrices)[owner].split((1, 3), dim=1)
     qw, qv = model.quats.split((1, 3), dim=1)

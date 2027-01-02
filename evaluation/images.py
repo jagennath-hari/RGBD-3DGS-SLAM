@@ -48,7 +48,7 @@ def load_map(run, dataset):
         if logits.shape != model.opacities.shape or not torch.isfinite(logits).all():
             raise ValueError("Invalid geometry opacity")
         model.geometry_logits = logits.to(model.means)
-    if "quadratic-sh" in report.get("experiments", ()):
+    if {"quadratic-sh", "adaptive-sh"}.intersection(report.get("experiments", ())):
         model.config.sh_degree_interval = 1
     model.step_cb(state["step"] - 1)
     model.eval()

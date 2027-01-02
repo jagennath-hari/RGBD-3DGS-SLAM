@@ -65,6 +65,13 @@ SPLAT_EXPERIMENTS="$base,$extra" ./run.sh --gpu 1 --headless --no-ros \
   --accelerometer data/rgbd_dataset_freiburg2_pioneer_360/accelerometer.txt
 ```
 
+For a paired Pioneer 360 comparison, repeat the command above at
+`SPLAT_SEED=41`, `42` and `43`. For each seed, first set
+`SPLAT_EXPERIMENTS="$base"`, then `SPLAT_EXPERIMENTS="$base,color-refine,footprint-ids"`
+(B+D). Keep the same wheel data and stride. Compare each pair using the
+`seed` in `evaluation/report.json`. This sets the mapper's Python, NumPy
+and PyTorch seeds (default 42). CUDA reductions can still vary.
+
 ## Replay results
 
 We tested [mapper 95718f2](https://github.com/jagennath-hari/RGBD-3DGS-SLAM/commit/95718f2)

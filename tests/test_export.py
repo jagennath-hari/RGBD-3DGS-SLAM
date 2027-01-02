@@ -52,7 +52,7 @@ class ExportTest(unittest.TestCase):
             np.loadtxt(path), [123.4, 2, 3, 4, 0, 0, np.sqrt(0.5), np.sqrt(0.5)]
         )
 
-    def test_report_preserves_wheel_depth_setting(self):
+    def test_report_preserves_seed_and_wheel_depth_setting(self):
         with (
             patch.dict("sys.modules", torch=MagicMock()),
             patch.object(export, "plot"),
@@ -60,9 +60,12 @@ class ExportTest(unittest.TestCase):
         ):
             for setting in ({"wheel_depth": True}, {"wheel_depth": False}, {}):
                 with self.subTest(setting=setting):
-                    metrics = dict(frames=1, mapping_seconds=1.0, wheel_odometry=True, **setting)
+                    metrics = dict(
+                        frames=1, mapping_seconds=1.0, wheel_odometry=True, seed=0, **setting
+                    )
                     export.evaluate(self.root, self.root, self.root, metrics, {}, 1)
                     report = json.loads((self.root / "report.json").read_text())
+                    self.assertEqual(report["seed"], 0)
                     if setting:
                         self.assertIs(report["wheel_depth"], setting["wheel_depth"])
                     else:

@@ -63,6 +63,10 @@ def parse_args(argv=None):
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args(argv)
+    seed = os.getenv("SPLAT_SEED", "42")
+    if not seed.isdecimal() or len(seed) > 10 or int(seed) >= 2**32:
+        parser.error("SPLAT_SEED must be an integer from 0 to 4294967295")
+    args.seed = int(seed)
     if not args.wheels and (args.wheel_fusion or args.wheel_offset != (0.0, 0.0)):
         parser.error("Wheel fusion and camera offset require --wheels")
     if args.wheels and not args.wheel_fusion:
@@ -105,6 +109,13 @@ def parse_args(argv=None):
             "quadratic-sh",
             "brush-split",
             "detail-budget",
+            "persistent-stats",
+            "reserve-growth",
+            "protect-children",
+            "frequency-split",
+            "contrast-children",
+            "adaptive-sh",
+            "spatial-texture",
             "absgrad",
             "ssim-loss",
             "residual-seeds",
@@ -127,19 +138,14 @@ def parse_args(argv=None):
         parser.error("Reconstruction experiments require splatslam-rgbd")
     if {"brush-split", "structure-split"} <= experiments:
         parser.error("Select one Gaussian split policy")
-    if {"quadratic-sh", "selective-sh"} <= experiments:
+    harmonics = {"selective-sh", "quadratic-sh", "adaptive-sh"}
+    fitting = harmonics | {"color-ls"}
+    detail = {"frequency-split", "contrast-children", "spatial-texture"}
+    if len(harmonics & experiments) > 1:
         parser.error("Select one spherical harmonic order")
-    if experiments & {
-        "color-ls",
-        "selective-sh",
-        "quadratic-sh",
-        "residual-seeds",
-    } and experiments & {
-        "ray",
-        "dual",
-    }:
-        parser.error("Color fitting and residual seeding require the standard RGB-D projection")
-    if experiments & {"color-ls", "selective-sh", "quadratic-sh"} and "color-refine" in experiments:
+    if experiments & (fitting | detail | {"residual-seeds"}) and experiments & {"ray", "dual"}:
+        parser.error("Color fitting and detail estimation require the standard RGB-D projection")
+    if experiments & fitting and "color-refine" in experiments:
         parser.error("Choose either color-refine or least-squares color fitting")
     validation = experiments & GRAPH_VALIDATORS
     if len(validation) > 1:

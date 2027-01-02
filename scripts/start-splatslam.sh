@@ -360,6 +360,9 @@ map_rgbd=("${run[@]}" --gpus "device=$gpu" -e "DEPTH_BACKEND=$backend" -v "$(rea
 if [[ -n ${SPLAT_EXPERIMENTS:-} ]]; then
     map_rgbd+=(-e "SPLAT_EXPERIMENTS=$SPLAT_EXPERIMENTS")
 fi
+if [[ -v SPLAT_SEED ]]; then
+    map_rgbd+=(-e "SPLAT_SEED=$SPLAT_SEED")
+fi
 if [[ $sequence == live ]]; then
     inputs=(-e "SPLATSLAM_INFO_TOPIC=$info_topic" -e "SPLATSLAM_DEPTH_TOPIC=$depth_topic" -e "SPLATSLAM_DEPTH_SCALE=$depth_scale")
     predict+=("${inputs[@]}")

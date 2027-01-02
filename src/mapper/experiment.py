@@ -116,9 +116,9 @@ def train(args, run, report, output):
 
         mapper_class = RegionMapper
     region_times = []
-    random.seed(42)
-    np.random.seed(42)
-    torch.manual_seed(42)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
     keyframe_mode = args.profile != "splatslam"
     extra = args.keyframe_steps - args.mapping_steps if keyframe_mode else 0
     if args.revisit:
@@ -185,7 +185,7 @@ def train(args, run, report, output):
     if mapper.scheduled_pruning:
         report["pruning_policy"] = "rgbd" if args.rgbd_preset else "selective"
     report.update(
-        seed=42,
+        seed=args.seed,
         profile=args.profile,
         tracking_near_m=tracker.near_plane,
         stable_projection=tracker.stable_projection,
@@ -361,6 +361,10 @@ def train(args, run, report, output):
                     "color_ls_accepted",
                     "sh_updated",
                     "sh2_updated",
+                    "sh3_updated",
+                    "frequency_candidates",
+                    "contrast_pairs",
+                    "texture_pairs",
                     "mip_adjusted",
                     "adaptive_pairs",
                 ):
