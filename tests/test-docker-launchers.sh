@@ -199,12 +199,19 @@ for flag in '' --wheel-depth; do
     check_launcher_option --wheel-fusion joint
     check_launcher_option --motion-prior orb-xfeat
     [[ $(grep -Fxc -- --wheel-depth "$DOCKER_LOG") == 1 ]]
-    if grep -Fq -- accelerometer "$DOCKER_LOG"; then exit 1; fi
+    if grep -Eq -- 'accelerometer|--wheel-tilt' "$DOCKER_LOG"; then exit 1; fi
 done
 : > "$DOCKER_LOG"
+"$launcher" "${paths[@]}" "${joint[@]}" --wheel-tilt auto
+check_launcher_option --wheel-tilt auto
+if grep -Fq -- accelerometer "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-tilt invalid 2>/dev/null; then exit 1; fi
+if "$launcher" "${paths[@]}" "${joint[@]}" --wheel-fusion graph --wheel-tilt auto 2>/dev/null; then exit 1; fi
 accel="$work/my accelerometer.txt"
 printf '0 0 9.8 0\n' > "$accel"
-"$launcher" "${paths[@]}" "${joint[@]}" --accelerometer "$accel"
+"$launcher" "${paths[@]}" "${joint[@]}" --accelerometer "$accel" --wheel-tilt auto
+check_launcher_option --wheel-tilt auto
 check_launcher_option -v "$accel:/accelerometer.txt:ro"
 check_launcher_option --accelerometer /accelerometer.txt
 [[ $(grep -Fc accelerometer.txt:ro "$DOCKER_LOG") == 1 ]]

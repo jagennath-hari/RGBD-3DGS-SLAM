@@ -69,6 +69,19 @@ class ReconstructionOptions(unittest.TestCase):
             with self.subTest(flags=flags), self.assertRaises(SystemExit):
                 self.parse("", *flags, *accel)
 
+    def test_tilt_requires_joint_wheels_with_or_without_accelerometer(self):
+        wheels = ("--wheels", "wheels.txt")
+        joint = (*wheels, "--wheel-fusion", "joint")
+        self.assertIsNone(self.parse("", *joint).wheel_tilt)
+        for optional in ((), ("--accelerometer", "accel.txt")):
+            args = self.parse("", *joint, "--wheel-tilt", "auto", *optional)
+            self.assertEqual(args.wheel_tilt, "auto")
+        for flags in ((), wheels, (*wheels, "--wheel-fusion", "graph")):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                self.parse("", *flags, "--wheel-tilt", "auto")
+        with self.assertRaises(SystemExit):
+            self.parse("", *joint, "--wheel-tilt", "invalid")
+
     def test_joint_wheel_fusion_requires_compatible_replay(self):
         joint = ("--wheel-fusion", "joint")
         with self.assertRaises(SystemExit):

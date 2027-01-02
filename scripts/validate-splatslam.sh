@@ -56,7 +56,7 @@ while (($#)); do
         --motion-prior)
             [[ ${2:-} =~ ^(none|raster|orb-pnp|orb-xfeat)$ ]] || fail 'Choose orb-xfeat, orb-pnp, raster or none'
             prior=(--motion-prior "$2"); shift 2 ;;
-        --wheels|--wheel-offset|--wheel-fusion|--accelerometer)
+        --wheels|--wheel-offset|--wheel-fusion|--wheel-tilt|--accelerometer)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             wheels+=("$1" "$2"); shift 2 ;;
         --wheel-depth) wheels+=("$1"); shift ;;
@@ -90,6 +90,7 @@ Optional settings
                        (requires orb-xfeat, without --revisit)
   --wheel-depth        Scale each predicted depth image by the wheels
   --accelerometer FILE Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
+  --wheel-tilt auto    Estimate camera tilt from turns (requires --wheel-fusion joint)
   --wheel-offset X,Y   Camera position in the wheel base, in metres
   --tracking-steps N   Override the maximum pose updates per tracked frame
   --intrinsics FX,FY,CX,CY

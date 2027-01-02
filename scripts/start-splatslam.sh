@@ -36,6 +36,7 @@ Usage: scripts/start-splatslam.sh [options]
                        (splatslam-rgbd with orb-xfeat, without --revisit)
   --wheel-depth  Scale each predicted depth image by the wheels (needs --wheels and orb-xfeat)
   --accelerometer FILE  Constrain gravity with TUM accelerometer.txt (requires --wheel-fusion joint)
+  --wheel-tilt auto  Estimate camera tilt from turns (requires --wheel-fusion joint)
   --rotation-keyframes  Also select keyframes on turns above 0.1 radians
   --adaptive-seeds  Initialize Gaussian scales from local three-neighbor distances
   --densify      Split and clone Gaussians using screen-space gradients
@@ -89,6 +90,7 @@ wheels=
 accelerometer=
 wheel_offset=0,0
 wheel_fusion=
+wheel_tilt=
 wheel_depth=()
 rotation=()
 seed_spacing=8
@@ -143,11 +145,14 @@ while (($#)); do
         --build-only|--check|--calibrate-depth)
             [[ $action == train ]] || fail 'Select only one action'
             action="$1"; shift ;;
-        --wheels|--wheel-fusion|--wheel-offset|--accelerometer|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
+        --wheels|--wheel-fusion|--wheel-tilt|--wheel-offset|--accelerometer|--intrinsics|--near-plane|--profile|--motion-prior|--seed-spacing|--keyframe-steps|--depth-backend|--mode|--tracking-steps|--mapping-steps|--frames|--start|--stride|--depth-cache|--steps|--gpu|--data|--output|--cache)
             [[ -n ${2:-} && $2 != --* ]] || fail "$1 requires a value"
             case "$1" in
                 --wheels) wheels="$2" ;;
                 --accelerometer) accelerometer="$2" ;;
+                --wheel-tilt)
+                    [[ $2 == auto ]] || fail 'Choose auto for --wheel-tilt'
+                    wheel_tilt="$2" ;;
                 --wheel-fusion)
                     [[ $2 =~ ^(graph|joint|filter|scale)$ ]] || fail 'Choose graph, joint, filter or scale for --wheel-fusion'
                     wheel_fusion="$2" ;;
@@ -257,6 +262,7 @@ if [[ -n $accelerometer ]]; then
     [[ -f $accelerometer && -s $accelerometer && -r $accelerometer ]] \
         || fail 'Use --accelerometer with a readable file of timestamp_s ax ay az rows'
 fi
+[[ -z $wheel_tilt || $wheel_fusion == joint ]] || fail 'Use --wheel-tilt with --wheel-fusion joint'
 if [[ $wheel_fusion == joint ]]; then
     [[ $profile == splatslam-rgbd && ${prior[1]:-} == orb-xfeat && -z $depth_topic ]] \
         || fail 'Joint wheel fusion requires splatslam-rgbd, orb-xfeat and predicted depth'
@@ -410,6 +416,7 @@ map_rgbd+=(-e "SPLATSLAM_SEQUENCE=$sequence" -i -v "$out:/output")
 if [[ -n $wheels ]]; then
     map_rgbd+=(-v "$(realpath -- "$wheels"):/wheels.txt:ro")
     profile_args+=(--wheels /wheels.txt "--wheel-offset=$wheel_offset" --wheel-fusion "${wheel_fusion:-graph}" "${wheel_depth[@]}")
+    if [[ -n $wheel_tilt ]]; then profile_args+=(--wheel-tilt "$wheel_tilt"); fi
 fi
 if [[ -n $accelerometer ]]; then
     map_rgbd+=(-v "$(realpath -- "$accelerometer"):/accelerometer.txt:ro")

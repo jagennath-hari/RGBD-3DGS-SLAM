@@ -145,6 +145,8 @@ def train(args, run, report, output):
         rgbd_preset=args.rgbd_preset,
     )
     accelerometer = None
+    if args.wheel_tilt:
+        report["wheel_tilt"] = args.wheel_tilt
     if args.accelerometer:
         from accelerometer import Accelerometer
 
@@ -160,6 +162,7 @@ def train(args, run, report, output):
         rgbd_preset=args.rgbd_preset,
         hold_pnp=args.revisit,
         accelerometer=accelerometer,
+        wheel_tilt=args.wheel_tilt,
         wheels=WheelOdometry(args.wheels, args.wheel_offset, mode=args.wheel_fusion)
         if args.wheels
         else None,

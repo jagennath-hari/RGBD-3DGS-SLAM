@@ -124,6 +124,7 @@ class MapTracker:
         hold_pnp=False,
         wheels=None,
         accelerometer=None,
+        wheel_tilt=None,
     ):
         if (exposure or rgbd_preset) and not keyframe_mode:
             raise ValueError("Camera adjustments require a keyframe profile")
@@ -167,12 +168,17 @@ class MapTracker:
         if wheels is not None and self.orb is None:
             raise ValueError("Wheel odometry requires an ORB motion prior")
         self.wheels = wheels
+        self.wheel_tilt = wheel_tilt
         self.joint = None
         if joint:
             from joint_graph import JointGraph
 
             self.joint = JointGraph(
-                wheels, self.orb.matcher, near_plane, accelerometer=accelerometer
+                wheels,
+                self.orb.matcher,
+                near_plane,
+                accelerometer=accelerometer,
+                wheel_tilt=wheel_tilt,
             )
         self.motion_weight = 10.0 if motion_prior == "regularized" else 0.0
         self.history = deque(maxlen=6)
@@ -313,6 +319,8 @@ class MapTracker:
             stats.update(wheel_depth_scale=self.joint.scale, joint_inliers=support)
             if self.joint.accelerometer is not None:
                 stats.update(self.joint.gravity_stats())
+            if self.wheel_tilt:
+                stats.update(self.joint.tilt_stats())
         if self.refine or self.landmarks is not None:
             matches = None
             relative = None
