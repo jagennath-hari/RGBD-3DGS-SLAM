@@ -102,7 +102,8 @@ def train(args, run, report, output):
     if experiments:
         report["experiments"] = sorted(set(experiments.split(",")) - {""})
         report["experiment_counts"] = Counter()
-        if "validate-graph" in report["experiments"]:
+        validate = bool({"validate-graph", "validate-loops"}.intersection(report["experiments"]))
+        if validate:
             report["experiment_counts"].update(graph_checks=0, graph_vetoes=0)
     backend = os.environ.get("DEPTH_BACKEND", "foundationgeo-trt")
     depth_name = FOUNDATIONGEO.name
@@ -345,7 +346,7 @@ def train(args, run, report, output):
                 )
             if experiments:
                 counts = report["experiment_counts"]
-                if "validate-graph" in report["experiments"]:
+                if validate:
                     for check in entry.get("isam_validation", ()):
                         counts["graph_checks"] += 1
                         counts["graph_vetoes"] += int(not check["accepted"])

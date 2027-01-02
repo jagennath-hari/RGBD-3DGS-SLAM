@@ -148,11 +148,11 @@ def audit_graph_keyframe(row, counts, wheels):
     counts["refinement_steps"] += steps
 
 
-def _audit_validation(row):
+def _audit_validation(row, loop_only):
     """Only an accepted trial can produce a map correction, including motion-only retries."""
     checks = row.get("isam_validation", [])
     problem = f"Invalid graph validation at {row['index']}"
-    require(isinstance(checks, list) and len(checks) <= 2, problem)
+    require(isinstance(checks, list) and len(checks) <= (1 if loop_only else 2), problem)
     for n, check in enumerate(checks):
         require(isinstance(check, dict), problem)
         accepted, loops = check.get("accepted"), check.get("loops")
@@ -160,6 +160,7 @@ def _audit_validation(row):
             type(accepted) is bool
             and type(loops) is int
             and 0 <= loops <= len(row["revisits"])
+            and (not loop_only or loops > 0)
             and (not n or (checks[0]["loops"] > 0 and loops == 0))
             and (not accepted or (loops == row["isam_loops"] and n == len(checks) - 1))
             and (accepted or loops <= row.get("isam_rejected_loops", 0)),
@@ -171,14 +172,14 @@ def _audit_validation(row):
             require(
                 check.get("reason") == ("pass" if accepted else "residual")
                 and type(check.get("views")) is int
-                and 2 <= check["views"] <= 2 + loops
+                and (check["views"] == 2 * loops if loop_only else 2 <= check["views"] <= 2 + loops)
                 and all(
                     type(x) in (float, int) and math.isfinite(x) and x >= 0
                     for x in (check.get("before"), check.get("after"))
                 ),
                 problem,
             )
-    committed = int("corrections" in row)
+    committed = int(row["isam_loops"] > 0 if loop_only else "corrections" in row)
     require(sum(c["accepted"] for c in checks) == committed, problem)
     return len(checks), len(checks) - committed
 
@@ -203,7 +204,10 @@ def final_rows(rows, report):
         "Revisits require the RGB-D preset with orb-xfeat",
     )
     graph = report.get("splat_graph", False)
-    validate = "validate-graph" in report.get("experiments", [])
+    experiments = report.get("experiments") or []
+    loop_only = "validate-loops" in experiments
+    validate = loop_only or "validate-graph" in experiments
+    require(not loop_only or "validate-graph" not in experiments, "Conflicting graph checks")
     require(not validate or graph, "Graph validation requires a graph")
     checks = vetoes = 0
     wheels = report.get("wheel_odometry", False)
@@ -304,7 +308,7 @@ def final_rows(rows, report):
         if graph and new:
             audit_graph_keyframe(row, counts, wheels)
             if validate:
-                checked, vetoed = _audit_validation(row)
+                checked, vetoed = _audit_validation(row, loop_only)
                 checks += checked
                 vetoes += vetoed
             else:

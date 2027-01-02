@@ -95,7 +95,9 @@ class KeyframeGraph:
         self.previous = np.empty((0, 4, 4))
         self.accepted_loops = []
 
-    def update(self, poses, measurements, loops, render, uncertain, *, validate=None):
+    def update(
+        self, poses, measurements, loops, render, uncertain, *, validate=None, loop_validator=None
+    ):
         self.accepted_loops = []
         poses = np.asarray(poses, dtype=float)
         k = len(self.previous)
@@ -148,11 +150,20 @@ class KeyframeGraph:
         stats["isam_factors"] = graph.size()
         motion_only = None
         if loops:
-            if validate is not None:
+            if validate is not None or loop_validator is not None:
                 motion_only = g.ISAM2(trial)
             self._loops(trial, k, poses, loops, stats)
 
         solved, delta, rejected = self._proposal(trial, before, stats, validate)
+        if loop_validator is not None and self.accepted_loops and not rejected:
+            # Isolate the loop's effect by comparing with this same sensor update.
+            estimate = motion_only.calculateEstimate()
+            reference = np.array([estimate.atPose3(X(i)).matrix() for i in range(k + 1)])
+            check = loop_validator(
+                reference @ inverse(before), solved @ inverse(before), self.accepted_loops
+            )
+            stats["isam_validation"] = [dict(check, loops=stats["isam_loops"])]
+            rejected = not check["accepted"]
         if rejected and motion_only is not None and self.accepted_loops:
             # Retest the original sensor update without any of the trial loop factors.
             trial = motion_only

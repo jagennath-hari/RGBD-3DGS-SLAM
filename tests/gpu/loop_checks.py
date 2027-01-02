@@ -9,7 +9,7 @@ import torch
 from gaussian_splatting_slam.raster_tracking import FrozenMap
 from scipy.spatial.transform import Rotation
 
-from loop_registration import _increments, register
+from loop_registration import _increments, register, validate_loops
 from places import MIN_INLIERS, OwnedMapper, PlaceMemory, cycle_weight
 from pose_graph import inverse
 from scene import make_view
@@ -72,7 +72,14 @@ class LoopChecks(unittest.TestCase):
         result = register(mapper, views, poses, 0, seed, 0.2)
         self.assertIsNotNone(result)
         self.assertLess(abs(result[2, 3]), 0.02)
+        places = SimpleNamespace(views=views, graph_poses=poses, near_plane=0.2)
+        bad = poses.copy()
+        bad[-1, 2, 3] = 0.3
+        edges = [(0, 10, seed, 1)]
+        self.assertTrue(validate_loops(places, mapper, bad, poses, edges)["accepted"])
+        self.assertFalse(validate_loops(places, mapper, poses, bad, edges)["accepted"])
         mapper.owner.zero_()
+        self.assertEqual(validate_loops(places, mapper, bad, poses, edges)["reason"], "support")
         self.assertIsNone(register(mapper, views, poses, 0, seed, 0.2))
 
     def test_cycle_uncertainty_and_minority_exclusion(self):

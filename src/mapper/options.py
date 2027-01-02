@@ -99,6 +99,7 @@ def parse_args(argv=None):
             "pnp-guard",
             "region-tracks",
             "validate-graph",
+            "validate-loops",
             "jointdepth",
             "transmit",
             "dual",
@@ -108,7 +109,10 @@ def parse_args(argv=None):
         parser.error(f"Unknown reconstruction experiments: {sorted(unknown)}")
     if experiments and not args.rgbd_preset:
         parser.error("Reconstruction experiments require splatslam-rgbd")
-    if "validate-graph" in experiments and not args.splat_graph:
+    validation = experiments & {"validate-graph", "validate-loops"}
+    if len(validation) > 1:
+        parser.error("Select only one graph validation method")
+    if validation and not args.splat_graph:
         parser.error("Graph validation requires --splat-graph")
     if "region-tracks" in experiments and not args.semantics:
         parser.error("Region tracking requires --semantics")

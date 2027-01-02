@@ -91,9 +91,13 @@ class PlaceMemory:
         self.odometry = []
         self.revisits = []
         self.uncertain = False
-        self.experiments = {"register", "confidence", "overlap", "validate-graph"} & set(
-            os.getenv("SPLAT_EXPERIMENTS", "").split(",")
-        )
+        self.experiments = {
+            "register",
+            "confidence",
+            "overlap",
+            "validate-graph",
+            "validate-loops",
+        } & set(os.getenv("SPLAT_EXPERIMENTS", "").split(","))
 
         self.graph = None
         if splat_graph:
@@ -127,6 +131,11 @@ class PlaceMemory:
             validate = None
             if "validate-graph" in self.experiments:
                 validate = partial(validate_correction, self, mapper)
+            loop_validator = None
+            if "validate-loops" in self.experiments:
+                from loop_registration import validate_loops
+
+                loop_validator = partial(validate_loops, self, mapper)
             deltas, stats = self.graph.update(
                 self.graph_poses,
                 (wheel, self.visual_step),
@@ -134,6 +143,7 @@ class PlaceMemory:
                 mapper.render_factor,
                 uncertain,
                 validate=validate,
+                loop_validator=loop_validator,
             )
             stats["revisits"] = revisits
             if deltas is not None:

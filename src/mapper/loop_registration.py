@@ -70,19 +70,66 @@ def _increments(delta, forward_axes, current_axes, baseline):
     )
 
 
+def _neighborhoods(owner, old, k):
+    if owner is None or k - old < 5:
+        return None
+    split = (old + k) // 2
+    left = ((owner - old).abs() <= 5) & (owner <= split)
+    right = ((owner - k).abs() <= 5) & (owner > split)
+    if min(left.sum().item(), right.sum().item()) < 100:
+        return None
+    return left, right
+
+
+@torch.no_grad()
+def validate_loops(places, mapper, motion, candidate, loops):
+    """Check cross-view agreement between disjoint, rigid keyframe neighborhoods."""
+    samples = {id(v): s for v, s in (*mapper.history, *mapper.window)}
+    poses = places.graph_poses
+    hypotheses = (motion @ poses, candidate @ poses)
+    zero = mapper.model.means.new_zeros(6)
+    errors = []
+    for old, k, *_ in loops:
+        masks = _neighborhoods(mapper.owner, old, k)
+        if masks is None:
+            return dict(accepted=False, reason="support")
+        for i, j, mask in ((old, k, masks[0]), (k, old, masks[1])):
+            view = places.views[j]
+            sample = samples.get(id(view))
+            if sample is None:
+                return dict(accepted=False, reason="support")
+            pair = []
+            for corrected in hypotheses:
+                # Leave side i untouched and express camera j in its original world frame.
+                camera = poses[i] @ inverse(corrected[i]) @ corrected[j]
+                scene = _Submap(mapper.model, mask, camera, view, sample, places.near_plane)
+                pair.append(torch.stack(scene.score(zero)))
+            errors.append(torch.stack(pair))
+    scores = torch.stack(errors).cpu().numpy()
+    if not np.isfinite(scores).all() or min(scores[:, 1, 1]) < 0.1:
+        return dict(accepted=False, reason="support")
+    before, after = scores[:, :, 0].T
+    # Compare the mean and bound individual regressions so a single good view
+    # cannot hide a failed reverse registration. Scores are bounded by 0.5.
+    accepted = after.mean() <= before.mean() + 0.001 and np.all(after <= before + 0.01)
+    return dict(
+        accepted=bool(accepted),
+        reason="pass" if accepted else "residual",
+        views=len(errors),
+        before=float(before.mean()),
+        after=float(after.mean()),
+    )
+
+
 @torch.enable_grad()
 def register(mapper, views, poses, old, measured, near):
     """Return a refined edge only when both cross-renders improve over PnP."""
     k = len(views) - 1
     samples = {id(v): s for v, s in (*mapper.history, *mapper.window)}
-    if mapper.owner is None or k - old < 5 or any(id(views[i]) not in samples for i in (old, k)):
+    masks = _neighborhoods(mapper.owner, old, k)
+    if masks is None or any(id(views[i]) not in samples for i in (old, k)):
         return None
-    split = (old + k) // 2
-    owner = mapper.owner
-    left = ((owner - old).abs() <= 5) & (owner <= split)
-    right = ((owner - k).abs() <= 5) & (owner > split)
-    if min(left.sum().item(), right.sum().item()) < 100:
-        return None
+    left, right = masks
     reverse = inverse(measured)
     forward = _Submap(
         mapper.model, left, poses[old] @ measured, views[k], samples[id(views[k])], near
